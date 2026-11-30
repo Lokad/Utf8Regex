@@ -116,7 +116,7 @@ public sealed class Utf8ScalarProgramMetadataTests
         "category" => Utf8SliceCategoryTable.ForScalarRanges(category.Ranges),
         "predicate" => Utf8SliceCategoryTable.ForScalarPredicate(static scalar => scalar == 0x1F600),
         "assertion" => Utf8SliceAssertion.Create(body, 0, 0, false),
-        _ => Utf8SliceProgram.Create(body.Instructions, body.SetMasks, body.CategorySetMembers,
+        _ => Utf8SliceProgram.Create(Utf8ConstructionScope.CurrentBudget, body.Instructions, body.SetMasks, body.CategorySetMembers,
             body.RepeatCount, body.GroupCount, body.Assertions, body.GroupNames,
             body.HasBalancing, body.IgnoreCase, body.HasContiguousAnchor, body.HasConditionalTest, body.RightToLeft,
             body.SawLookaround, body.CanMatchEmpty, body.CaptureCatalog,

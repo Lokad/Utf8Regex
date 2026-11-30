@@ -424,6 +424,7 @@ internal sealed class Utf8SliceProgram
         (ulong)Unsafe.SizeOf<(int, int, byte[]?)>();
 
     private Utf8SliceProgram(
+        Utf8ConstructionBudget budget,
         Utf8SliceInstruction[] instructions,
         bool isNonBacktracking,
         int nonBacktrackingCaptureOpeningCount,
@@ -501,7 +502,7 @@ internal sealed class Utf8SliceProgram
         RequiresUnicodeWordBoundary = requiresUnicodeWordBoundary;
         RequiresUnicodeShorthand = requiresUnicodeShorthand;
         if (!rightToLeft && !isNonBacktracking && repeatCount != 0)
-            TerminalRepeatsWithoutRewind = Utf8SliceRunner.FindTerminalRepeatsWithoutRewind(this, Utf8ConstructionScope.CurrentBudget);
+            TerminalRepeatsWithoutRewind = Utf8SliceRunner.FindTerminalRepeatsWithoutRewind(this, budget);
         // An assertion executes at an edge chosen by its parent. It uses the
         // repeat proofs inside RunSegment and never searches for its own origin.
         if (!isRoot) return;
@@ -520,7 +521,7 @@ internal sealed class Utf8SliceProgram
                     ? literal.A + 1 : 0;
                 var proof = first.D;
                 if (proof == 0 && repeatCount != 0)
-                    proof = Utf8SliceRunner.PrepareAnchoredRepeatProof(this, Utf8ConstructionScope.CurrentBudget);
+                    proof = Utf8SliceRunner.PrepareAnchoredRepeatProof(this, budget);
                 if (proof == -1 && first.B == 0 && instructions.Length == 8 &&
                     instructions[6] is { Kind: Utf8SliceInstructionKind.Anchor, A: (int)Utf8SliceAnchorKind.End or (int)Utf8SliceAnchorKind.VeryEnd, B: 0 } &&
                     instructions[7].Kind == Utf8SliceInstructionKind.Accept &&
@@ -542,7 +543,7 @@ internal sealed class Utf8SliceProgram
                         instructions[index] is ({ Kind: Utf8SliceInstructionKind.Literal, B: 0, A: >= 0 and < 128 } or
                             { Kind: Utf8SliceInstructionKind.Set, B: 0, C: not 0 }))
                     {
-                        Utf8ConstructionScope.Checkpoint();
+                        budget.Checkpoint();
                         exactPrefix &= instructions[index].Kind == Utf8SliceInstructionKind.Literal;
                         index++;
                     }
@@ -572,7 +573,7 @@ internal sealed class Utf8SliceProgram
                 {
                     // The lowered invariant K/k mask still needs scalar
                     // folding. Its only wider equivalent is Kelvin.
-                    Utf8ConstructionScope.Checkpoint();
+                    budget.Checkpoint();
                     var mask = SetMasks[first.A].AsSpan();
                     const ulong kelvinLetters = (1UL << ('K' - 64)) | (1UL << ('k' - 64));
                     if (BinaryPrimitives.ReadUInt64LittleEndian(mask) == 0 &&
@@ -580,21 +581,20 @@ internal sealed class Utf8SliceProgram
                         LeadingByteCandidate = ('K', (byte)'k', -1, 0, 0, false, true);
                 }
                 else if (!ignoreCase || first is { Kind: Utf8SliceInstructionKind.Set, B: 0, C: 0 })
-                    LeadingByteCandidate = Utf8SliceRunner.FindLeadingByteCandidate(this, Utf8ConstructionScope.CurrentBudget);
+                    LeadingByteCandidate = Utf8SliceRunner.FindLeadingByteCandidate(this, budget);
             }
         }
         if (!rightToLeft && !isNonBacktracking && !ignoreCase && !hasContiguousAnchor && repeatCount != 0)
         {
             // The class/delimiter shape is independent of the subject and its
             // search plan. Charge for the bounded inspection before it starts.
-            var construction = Utf8ConstructionScope.CurrentBudget;
-            construction.Checkpoint();
+            budget.Checkpoint();
             var literal = Utf8SliceRunner.FindLeadingClassDelimiter(this,
                 out var leadingClass, out var literalIndex, out var gapMaximum, out var direct);
             LeadingClassDelimiter = (literal, leadingClass, literalIndex, gapMaximum, direct);
             if (direct)
                 LeadingClassWindowProof = Utf8SliceRunner.PrepareDirectClassWindow(
-                    this, leadingClass, literalIndex, (byte)literal, construction);
+                    this, leadingClass, literalIndex, (byte)literal, budget);
         }
         var leadingIndex = LeadingByteCandidate.InstructionIndex;
         LeadingScalarIsDecimal = leadingIndex >= 0 && instructions[leadingIndex].IsDecimalDigitSet;
@@ -603,19 +603,19 @@ internal sealed class Utf8SliceProgram
             RequiredBranchLiteral = Utf8SliceRunner.PrepareRequiredBranchLiteral(this);
         if (leadingIndex > 0 && repeatCount != 0)
         {
-            Utf8ConstructionScope.CurrentBudget.Checkpoint();
+            budget.Checkpoint();
             LeadingRepeatLiteralWindow = Utf8SliceRunner.GetShortRepeatLiteralWindow(this, leadingIndex);
         }
         if (LeadingScalarIsDecimal && LeadingClassDelimiter is { Direct: true, LiteralIndex: >= 0 } delimiter &&
             instructions[0] is { Kind: Utf8SliceInstructionKind.Boundary, A: 1 } boundary)
         {
-            Utf8ConstructionScope.CurrentBudget.Checkpoint();
+            budget.Checkpoint();
             FollowingDecimalLiteralWindow = Utf8SliceRunner.GetShortRepeatLiteralWindow(this, delimiter.LiteralIndex + 2);
             if (FollowingDecimalLiteralWindow is { Min: > 0, Literal: var next } &&
                 !Utf8AsciiBytePredicates.IsDigit(next) && instructions[delimiter.LiteralIndex + 2].IsDecimalDigitSet)
             {
                 var index = delimiter.LiteralIndex + 6;
-                Utf8ConstructionScope.CurrentBudget.Checkpoint();
+                budget.Checkpoint();
                 // The class delimiter has already proved forward, case-sensitive
                 // search with no contiguous anchor. Cache the remaining program tests.
                 var aligned = !readsCaptures && boundary is { B: (int)Utf8SliceWordKind.Unicode, C: 0 } &&
@@ -635,30 +635,29 @@ internal sealed class Utf8SliceProgram
             }
         }
         if (isNonBacktracking && instructions.Length > 64)
-            NonBacktrackingWideMasks = Utf8SliceRunner.PrepareWideRegularMasks(this, Utf8ConstructionScope.CurrentBudget);
+            NonBacktrackingWideMasks = Utf8SliceRunner.PrepareWideRegularMasks(this, budget);
         if (NonBacktrackingOrderedClosures.Length != 0)
-            NonBacktrackingOrderedStartBytes = Utf8SliceRunner.GetOrderedRegularStartBytes(this, Utf8ConstructionScope.CurrentBudget);
+            NonBacktrackingOrderedStartBytes = Utf8SliceRunner.GetOrderedRegularStartBytes(this, budget);
         else if (!rightToLeft && isNonBacktracking && !canMatchEmpty && instructions.Length > 64)
-            NonBacktrackingOrderedStartBytes = Utf8SliceRunner.GetWideRegularStartBytes(this, Utf8ConstructionScope.CurrentBudget);
+            NonBacktrackingOrderedStartBytes = Utf8SliceRunner.GetWideRegularStartBytes(this, budget);
         // An absolute start confines an empty match to byte zero. A terminal
         // anchor can then still exclude the last scalar on nonempty extents.
         if (!rightToLeft && !isNonBacktracking && (!canMatchEmpty || instructions is
             [{ Kind: Utf8SliceInstructionKind.Anchor, A: (int)Utf8SliceAnchorKind.Beginning, B: 0 }, ..]))
         {
-            RequiredFinalAscii = FindRequiredFinalAscii(Utf8ConstructionScope.CurrentBudget, out var unanchoredByte);
+            RequiredFinalAscii = FindRequiredFinalAscii(budget, out var unanchoredByte);
             RequiredUnanchoredFinalByte = unanchoredByte;
         }
         if (proofCompilation == Utf8BoundedProgramEmitter.Compilation.TieredBranches && !HasCaptureFreeAsciiBranch)
             proofCompilation = Utf8BoundedProgramEmitter.Compilation.None;
         var eager = proofCompilation is Utf8BoundedProgramEmitter.Compilation.Eager or Utf8BoundedProgramEmitter.Compilation.EagerOrTiered;
         if (eager || proofCompilation == Utf8BoundedProgramEmitter.Compilation.Tiered)
-            EmittedHistoryOffsets = Utf8BoundedProgramEmitter.PrepareHistoryOffsets(this, Utf8ConstructionScope.CurrentBudget);
+            EmittedHistoryOffsets = Utf8BoundedProgramEmitter.PrepareHistoryOffsets(this, budget);
         if (eager)
-            EmittedMatch = Utf8BoundedProgramEmitter.TryEmit(this, Utf8ConstructionScope.CurrentBudget);
+            EmittedMatch = Utf8BoundedProgramEmitter.TryEmit(this, budget);
         if (EmittedMatch is null && proofCompilation is not
             (Utf8BoundedProgramEmitter.Compilation.None or Utf8BoundedProgramEmitter.Compilation.Eager))
         {
-            var budget = Utf8ConstructionScope.CurrentBudget;
             if (Utf8BoundedProgramEmitter.CanTierUp(this, budget, proofCompilation))
             {
                 // Branch-only consumers recover compilation cost on searches
@@ -677,12 +676,12 @@ internal sealed class Utf8SliceProgram
                 { Kind: Utf8SliceInstructionKind.Set, B: 0, C: 1 } body, ..] &&
             setMasks[head.A].Length == 16 && setMasks[body.A].Length == 16;
 
-    internal static Utf8SliceProgram Create(Utf8SliceInstruction[] instructions, byte[][] setMasks, Utf8SliceNode.CategorySetMember[][] categorySetMembers, int repeatCount, int groupCount, Utf8SliceAssertion[] assertions, string[] groupNames, bool hasBalancing, bool ignoreCase, bool hasContiguousAnchor, bool hasConditionalTest, bool rightToLeft, bool sawLookaround, bool canMatchEmpty, Utf8CaptureCatalog? captureCatalog, bool usesInterpretedLazyLoopSemantics, bool usesLiteralClassBracketSyntax, Utf8ScalarCaseBehavior caseBehavior, bool isNonBacktracking, int nonBacktrackingCaptureOpeningCount, int[] nonBacktrackingEpsilonOrder, ulong[] nonBacktrackingEpsilonAncestors, Func<int, int>[] backreferenceLowerings,
+    // The lowering scope owns all metadata and refunds it if finalization fails.
+    internal static Utf8SliceProgram Create(Utf8ConstructionBudget budget,
+        Utf8SliceInstruction[] instructions, byte[][] setMasks, Utf8SliceNode.CategorySetMember[][] categorySetMembers, int repeatCount, int groupCount, Utf8SliceAssertion[] assertions, string[] groupNames, bool hasBalancing, bool ignoreCase, bool hasContiguousAnchor, bool hasConditionalTest, bool rightToLeft, bool sawLookaround, bool canMatchEmpty, Utf8CaptureCatalog? captureCatalog, bool usesInterpretedLazyLoopSemantics, bool usesLiteralClassBracketSyntax, Utf8ScalarCaseBehavior caseBehavior, bool isNonBacktracking, int nonBacktrackingCaptureOpeningCount, int[] nonBacktrackingEpsilonOrder, ulong[] nonBacktrackingEpsilonAncestors, Func<int, int>[] backreferenceLowerings,
         bool isRoot, (ulong[]? Closures, byte[]? Leaves, uint Conditions) nonBacktrackingOrdered = default,
         Utf8BoundedProgramEmitter.Compilation proofCompilation = default)
     {
-        using var construction = Utf8ConstructionScope.Enter();
-        var budget = construction.Budget;
         var usesCaptureOpeningJournal = captureCatalog is { HasSharedCaptureDeclarations: true };
         var canUseCompletedCapture = groupCount == 1 && !rightToLeft && !hasBalancing &&
             !hasConditionalTest && !sawLookaround && assertions.Length == 0;
@@ -816,7 +815,8 @@ internal sealed class Utf8SliceProgram
         budget.CheckBytes(ObjectBytes);
         budget.Checkpoint();
         budget.ReserveBytes(ObjectBytes);
-        var result = new Utf8SliceProgram(
+        return new Utf8SliceProgram(
+            budget,
             instructions,
             isNonBacktracking,
             nonBacktrackingCaptureOpeningCount,
@@ -853,7 +853,6 @@ internal sealed class Utf8SliceProgram
             requiresUnicodeWordBoundary,
             requiresUnicodeShorthand,
             isRoot, proofCompilation, terminalDotTail);
-        construction.Complete(); return result;
     }
 
     internal Utf8SliceInstruction[] Instructions { get; }
@@ -1620,6 +1619,7 @@ internal static class Utf8SliceLowerer
         var canMatchEmpty = directRootNullability ?? lowerer.GetFacts(root).CanMatchEmpty;
         if (directRootNullability.HasValue) lowerer.Budget.Checkpoint();
         return Utf8SliceProgram.Create(
+            lowerer.Budget,
             instructions,
             lowerer.SetMasks?.Take() ?? [],
             lowerer.CategorySetMembers?.Take() ?? [],
