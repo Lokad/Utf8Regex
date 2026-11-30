@@ -3381,33 +3381,51 @@ internal static class Utf8OwnedTreeParser
         while (frames.Count > 0)
         {
             budget.Checkpoint();
-            var index = frames.Count - 1;
-            var frame = frames[index];
+            ref var frame = ref frames.Peek();
             var node = frame.Node;
             if (frame.NextChild == 0)
+                FreezeNode(node, frames.Count == 1);
+            if (frame.NextChild == node.ChildCount)
             {
-                // Only the final tree represents live captures and anchors.
-                hasAbsoluteStart |= node.Kind is Utf8TreeNodeKind.Bol or Utf8TreeNodeKind.Beginning;
-                hasCaptureNodes |= node.Kind == Utf8TreeNodeKind.Capture && node.M > 0;
-                // A failed finite-expansion proof does not make the raw native
-                // shortcuts safe. Continue checking for impossible atoms.
-                if (!hasImpossibleAtom)
-                    hasImpossibleAtom = IsImpossibleLiteralAtom(node, budget, ref supportsFiniteLiteral);
-                if (supportsFiniteLiteral && index != 0)
-                    supportsFiniteLiteral = SupportsFiniteLiteralNode(node);
-                // Numbering and subtree rewrites have finished. Each live
-                // child vector belongs to this node and can transfer its array.
-                if (node.Children is Utf8ConstructionBuffer<Utf8TreeNode> children)
-                    node.Children = storage.Take(children);
+                frames.Pop();
+                continue;
             }
-            if (frame.NextChild < node.ChildCount)
+
+            var child = node.Child(frame.NextChild++);
+            if (child.ChildCount != 0)
             {
-                frames[index] = (node, frame.NextChild + 1);
-                frames.Push((node.Child(frame.NextChild), 0));
+                frames.Push((child, 0));
+                continue;
             }
-            else frames.Pop();
+
+            // A terminal still enters the same depth and checks interruption.
+            // Only nodes that can suspend need a continuation slot.
+            budget.EnterDepth();
+            try
+            {
+                budget.Checkpoint();
+                FreezeNode(child, isRoot: false);
+            }
+            finally { budget.LeaveDepth(); }
         }
         return (new(hasAbsoluteStart, hasCaptureNodes), (hasImpossibleAtom, supportsFiniteLiteral && !hasImpossibleAtom));
+
+        void FreezeNode(Utf8TreeNode node, bool isRoot)
+        {
+            // Only the final tree represents live captures and anchors.
+            hasAbsoluteStart |= node.Kind is Utf8TreeNodeKind.Bol or Utf8TreeNodeKind.Beginning;
+            hasCaptureNodes |= node.Kind == Utf8TreeNodeKind.Capture && node.M > 0;
+            // A failed finite-expansion proof does not make the raw native
+            // shortcuts safe. Continue checking for impossible atoms.
+            if (!hasImpossibleAtom)
+                hasImpossibleAtom = IsImpossibleLiteralAtom(node, budget, ref supportsFiniteLiteral);
+            if (supportsFiniteLiteral && !isRoot)
+                supportsFiniteLiteral = SupportsFiniteLiteralNode(node);
+            // Numbering and subtree rewrites have finished. Each live
+            // child vector belongs to this node and can transfer its array.
+            if (node.Children is Utf8ConstructionBuffer<Utf8TreeNode> children)
+                node.Children = storage.Take(children);
+        }
     }
 
     private static bool IsImpossibleLiteralAtom(Utf8TreeNode node, Utf8ConstructionBudget budget, ref bool supportsFiniteLiteral)
