@@ -1519,7 +1519,6 @@ internal static class Utf8OwnedTreeParser
                 var content = state.Pattern.CopyText(contentStart, state.Position - contentStart);
                 state.Position++;
 
-                var isPop = false;
                 var name = content;
                 string? popName = null;
                 Utf8ConstructionScope.Checkpoint();
@@ -1528,7 +1527,6 @@ internal static class Utf8OwnedTreeParser
                 {
                     name = state.Storage.Budget.CopyText(content.AsSpan(0, separator));
                     popName = state.Storage.Budget.CopyText(content.AsSpan(separator + 1));
-                    isPop = name.Length == 0;
                     if (popName.Length == 0 || popName.Contains('-'))
                     {
                         state.Fail(Utf8PatternError.InvalidCaptureName, contentStart);
@@ -1547,8 +1545,7 @@ internal static class Utf8OwnedTreeParser
 
                 frame.OpenPosition = openPosition;
                 frame.Name = name;
-                frame.PopName = popName;
-                frame.IsPop = isPop;
+                frame.GroupReference = popName;
                 frame.EntryOptions = namedEntryOptions;
                 frame.Stage = 1;
                 child = new(OwnedParseProduction.Alternation, frame.Depth + 1);
@@ -1575,10 +1572,10 @@ internal static class Utf8OwnedTreeParser
             body.Parent = group;
             node = group;
 
-            if (frame.PopName is not null)
-                state.AddBackrefFixup(new OwnedBackrefFixup(group, null, frame.OpenPosition, frame.PopName, true, false, null));
+            if (frame.GroupReference is not null)
+                state.AddBackrefFixup(new OwnedBackrefFixup(group, null, frame.OpenPosition, frame.GroupReference, true, false, null));
 
-            if (frame.IsPop)
+            if (frame.Name is "")
             {
                 group.M = -1;
                 group.N = -1;
@@ -2901,8 +2898,8 @@ internal static class Utf8OwnedTreeParser
                         Utf8ConstructionScope.Checkpoint();
                         state.Position++;
                     }
-                    frame.Digits = state.Pattern.CopyText(start, state.Position - start);
-                    if (!TryParseGroupNumber(frame.Digits, out _) || state.AtEnd || state.Pattern[state.Position] != ')')
+                    frame.GroupReference = state.Pattern.CopyText(start, state.Position - start);
+                    if (!TryParseGroupNumber(frame.GroupReference, out _) || state.AtEnd || state.Pattern[state.Position] != ')')
                     {
                         state.Fail(Utf8PatternError.InvalidConditional);
                         context.Fail();
@@ -3064,7 +3061,7 @@ internal static class Utf8OwnedTreeParser
                 branch.Parent = conditional;
             }
             if (condition is null)
-                state.AddBackrefFixup(new OwnedBackrefFixup(conditional, frame.Digits, 0, frame.Name, false, true, null));
+                state.AddBackrefFixup(new OwnedBackrefFixup(conditional, frame.GroupReference, 0, frame.Name, false, true, null));
             context.Complete(conditional);
             return false;
         }
@@ -3108,8 +3105,8 @@ internal static class Utf8OwnedTreeParser
                 body.Parent = group;
                 if (frame.Stage == 2)
                 {
-                    if (frame.IsLeadingScope && frame.Contribution != RegexOptions.None) state.LeadingGroup = group;
-                    if (frame.EnteredExplicit && state.ExplicitDepth > 0) state.ExplicitDepth--;
+                    if (frame.Contribution != RegexOptions.None) state.LeadingGroup = group;
+                    if ((frame.EntryOptions & RegexOptions.ExplicitCapture) != 0 && state.ExplicitDepth > 0) state.ExplicitDepth--;
                     state.Options = frame.SavedOptions;
                 }
                 else state.Options = frame.EntryOptions;
@@ -3117,7 +3114,7 @@ internal static class Utf8OwnedTreeParser
                 return false;
             }
 
-            frame.OpenPosition = state.Position++;
+            var openPosition = state.Position++;
             frame.Kind = Utf8TreeNodeKind.Capture;
             if (!state.AtEnd && state.Pattern[state.Position] == '?')
             {
@@ -3141,17 +3138,15 @@ internal static class Utf8OwnedTreeParser
                         context.Fail();
                         return false;
                     }
-                    frame.IsLeadingScope = depth == 0 && state.Depth0Branch == 0 && state.Depth0Atom == 0;
-                    frame.Contribution = scopeOn & ~scopeOff;
-                    if (frame.IsLeadingScope)
+                    if (depth == 0 && state.Depth0Branch == 0 && state.Depth0Atom == 0)
                     {
+                        frame.Contribution = scopeOn & ~scopeOff;
                         state.TreeSeen = (state.TreeSeen | scopeOn) & ~scopeOff;
                         state.LeadingContribution = frame.Contribution;
                     }
                     frame.SavedOptions = state.Options;
                     state.Options = frame.EntryOptions = scopedOptions;
-                    frame.EnteredExplicit = (scopedOptions & RegexOptions.ExplicitCapture) != 0;
-                    if (frame.EnteredExplicit) state.ExplicitDepth++;
+                    if ((scopedOptions & RegexOptions.ExplicitCapture) != 0) state.ExplicitDepth++;
                     frame.Kind = Utf8TreeNodeKind.Group;
                     frame.Stage = 2;
                     child = new(OwnedParseProduction.Alternation, depth + 1);
@@ -3167,7 +3162,7 @@ internal static class Utf8OwnedTreeParser
                 else
                 {
                     state.Groups++;
-                    state.RecordCapturePosition(state.Groups, frame.OpenPosition);
+                    state.RecordCapturePosition(state.Groups, openPosition);
                     if (state.IgnoreNextUnnamedGroup)
                     {
                         frame.Kind = Utf8TreeNodeKind.Group;
@@ -3482,7 +3477,7 @@ internal static class Utf8OwnedTreeParser
         _ => false,
     };
 
-    private enum OwnedParseProduction { Alternation, Concatenation, Group, NamedGroup, Lookaround, Conditional }
+    private enum OwnedParseProduction : byte { Alternation, Concatenation, Group, NamedGroup, Lookaround, Conditional }
 
     // Each suspended production occupies admitted value-array capacity. Payload
     // references borrow separately admitted parser nodes/text/scratch buffers.
@@ -3554,13 +3549,14 @@ internal static class Utf8OwnedTreeParser
 
     private struct OwnedParseFrame(OwnedParseProduction production, int depth)
     {
-        internal OwnedParseProduction Production = production;
         internal int Depth = depth;
-        internal int Stage, OpenPosition, Slot, SavedExpressionDepth;
+        internal int OpenPosition, Slot, SavedExpressionDepth;
         internal RegexOptions EntryOptions, SavedOptions, Contribution;
+        internal OwnedParseProduction Production = production;
+        internal byte Stage;
         internal Utf8TreeNodeKind Kind;
-        internal bool IsLookbehind, IsPop, IsLeadingScope, EnteredExplicit, YesIsEmpty;
-        internal string? Name, PopName, Digits;
+        internal bool IsLookbehind, YesIsEmpty;
+        internal string? Name, GroupReference;
         // A concatenation holds its first child here before spilling to Nodes.
         // A conditional uses the same slot for its leading expression.
         internal Utf8TreeNode? FirstNode, YesBranch;
