@@ -29,17 +29,19 @@ internal static class Utf8OwnedTreeParser
         diagnostic = default;
         using var construction = Utf8ConstructionScope.Enter();
         pattern.ValidateUtf8();
-        using var storage = Utf8ConstructionSession.Create(construction.Budget);
-        using var frames = Utf8ConstructionFrames<OwnedParseFrame>.Create(construction.Budget,
-            new(OwnedParseProduction.Alternation, 0));
-        // Admit the root before ParserState acquires its remaining collection
-        // storage. Context is a value, rather than a separately acquired object.
+        var budget = construction.Budget;
+        using var storage = Utf8ConstructionSession.Create(budget);
+        // The root alternation always pushes its first concatenation. Preserve
+        // incremental admission for caller-funded storage or tight depth limits.
+        var initialCapacity = !budget.HasMemoryAllowance && budget.MaximumDepth - budget.Depth >= 2 ? 2 : 1;
+        using var frames = Utf8ConstructionFrames<OwnedParseFrame>.Create(budget,
+            new(OwnedParseProduction.Alternation, 0), initialCapacity);
         var context = new OwnedParseContext(new ParserState(pattern, options, storage));
         try
         {
             while (frames.Count != 0 && !context.Failed)
             {
-                construction.Budget.Checkpoint();
+                budget.Checkpoint();
                 // Advance updates the current slot before the stack can grow or pop.
                 var suspended = Advance(ref context, ref frames.Peek(), out var child);
                 if (suspended) frames.Push(child);
