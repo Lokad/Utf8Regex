@@ -6,6 +6,22 @@ namespace Lokad.Utf8Regex.Tests;
 
 public sealed class LokadCodeRouteGuardrailTests
 {
+    [Theory]
+    [InlineData(RegexOptions.CultureInvariant)]
+    [InlineData(RegexOptions.CultureInvariant | RegexOptions.Compiled)]
+    public void DistinctAsciiHeadsUseThePreparedFamily(RegexOptions options)
+    {
+        using var regex = new Utf8Regex("[ab]{0,1}z", options);
+        ReadOnlySpan<byte> input = "xzbzéaz"u8;
+
+        Assert.Equal(Utf8CompiledEngineKind.LiteralFamily, regex.Inspection.CompiledEngineKind);
+        Assert.False(regex.Inspection.HasEmittedLiteralFamily);
+        Assert.True(regex.IsMatch(input));
+        Assert.False(regex.IsMatch("éabb"u8));
+        Assert.Equal(3, regex.Count(input));
+        Assert.Equal(new Utf8CaptureRange(1, 2), regex.Match(input));
+    }
+
     [Fact]
     public void TypeTokenFamilyStaysOnLiteralFamilyEngine()
     {

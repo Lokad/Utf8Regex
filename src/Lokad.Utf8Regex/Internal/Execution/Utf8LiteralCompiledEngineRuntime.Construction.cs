@@ -28,13 +28,15 @@ internal sealed partial class Utf8LiteralCompiledEngineRuntime
             if (compiledEngineKind is not (Utf8CompiledEngineKind.ExactLiteral or Utf8CompiledEngineKind.LiteralFamily))
                 throw new ArgumentOutOfRangeException(nameof(compiledEngineKind), "Only literal engines have a separate runtime.");
             var search = regexPlan.SearchPlan.SearchOperation;
+            var hasSmallAsciiFamily = TryCreateSmallAsciiLiteralFamily(regexPlan, usesRightToLeft, out var small, out var firstBytes);
+            // The distinct-head ASCII route handles Count, IsMatch and Match
+            // before any emitted delegate. Boundary families keep their emitter.
             // Emitted buffers and final managed copies retain their independent
             // construction admission; opaque CLR/JIT metadata stays excluded.
-            var emitted = compiledEngineKind == Utf8CompiledEngineKind.LiteralFamily &&
+            var emitted = !hasSmallAsciiFamily && compiledEngineKind == Utf8CompiledEngineKind.LiteralFamily &&
                 search.Kind != Utf8SearchOperationKind.HybridSearch &&
                 Utf8EmittedLiteralFamilyCounter.TryCreate(regexPlan.SearchPlan, search, out var counter)
                 ? counter : null;
-            _ = TryCreateSmallAsciiLiteralFamily(regexPlan, usesRightToLeft, out var small, out var firstBytes);
             _ = TryCreateLeadingUtf8SegmentLiteralFamily(regexPlan, usesRightToLeft, out var prefilter, out var automaton);
             var threeByteFamily = !prefilter.HasValue && HasThreeByteLiteralFamily(regexPlan, usesRightToLeft, budget);
             var primitive = TryCreateSmallAsciiLiteralFamilyPrimitive(regexPlan, usesRightToLeft, out var prepared)
