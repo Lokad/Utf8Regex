@@ -176,12 +176,8 @@ internal static class Utf8OwnedTreeParser
             child = default;
             ref var state = ref context.State;
             var depth = frame.Depth;
-            if (frame.Stage == 0)
-            {
-                frame.Run = new OwnedLiteralRun(state.Storage, state.Pattern.IsUtf8);
-                frame.EntryOptions = state.Options;
-            }
-            var run = frame.Run;
+            if (frame.Stage == 0) frame.EntryOptions = state.Options;
+            ref var run = ref frame.Run;
             while (frame.Stage == 1 || !state.AtEnd)
             {
                 Utf8TreeNode atom;
@@ -243,7 +239,7 @@ internal static class Utf8OwnedTreeParser
 
                             if (decayedAnchor)
                             {
-                                run.Append('{');
+                                OwnedLiteralRun.ForAppend(ref run, state).Append('{');
                             }
 
                             AddConcatenationChild(state.Storage, ref frame, anchorAtom);
@@ -262,7 +258,7 @@ internal static class Utf8OwnedTreeParser
 
                             if (decayedShorthand)
                             {
-                                run.Append('{');
+                                OwnedLiteralRun.ForAppend(ref run, state).Append('{');
                             }
 
                             AddConcatenationChild(state.Storage, ref frame, shorthandAtom);
@@ -285,7 +281,7 @@ internal static class Utf8OwnedTreeParser
 
                             if (decayedBackref)
                             {
-                                run.Append('{');
+                                OwnedLiteralRun.ForAppend(ref run, state).Append('{');
                             }
 
                             if (backrefAtom.Kind == Utf8TreeNodeKind.Empty)
@@ -324,7 +320,7 @@ internal static class Utf8OwnedTreeParser
 
                             if (decayedNamed)
                             {
-                                run.Append('{');
+                                OwnedLiteralRun.ForAppend(ref run, state).Append('{');
                             }
 
                             if (namedAtom.Kind == Utf8TreeNodeKind.Empty)
@@ -345,12 +341,12 @@ internal static class Utf8OwnedTreeParser
                             return false;
                         }
 
-                        if (escaped > 0xffff) { run.AppendScalar(escaped); continue; }
+                        if (escaped > 0xffff) { OwnedLiteralRun.ForAppend(ref run, state).AppendScalar(escaped); continue; }
                         if (escaped is >= 0xd800 and <= 0xdfff)
                         {
                             if (char.IsHighSurrogate((char)escaped) && TryTakeLowSurrogate(ref state, out var low))
                             {
-                                run.AppendScalar(char.ConvertToUtf32((char)escaped, low));
+                                OwnedLiteralRun.ForAppend(ref run, state).AppendScalar(char.ConvertToUtf32((char)escaped, low));
                                 continue;
                             }
                             FlushRun(state, ref frame, run);
@@ -375,14 +371,14 @@ internal static class Utf8OwnedTreeParser
 
                             if (decayedEscaped)
                             {
-                                run.Append('{');
+                                OwnedLiteralRun.ForAppend(ref run, state).Append('{');
                             }
 
                             AddConcatenationChild(state.Storage, ref frame, escapedAtom);
                             continue;
                         }
 
-                        run.Append((char)escaped);
+                        OwnedLiteralRun.ForAppend(ref run, state).Append((char)escaped);
                         continue;
                     }
 
@@ -393,7 +389,7 @@ internal static class Utf8OwnedTreeParser
                         if (scalar > 0xffff)
                         {
                             state.Position = nextPosition;
-                            run.AppendScalar(scalar);
+                            OwnedLiteralRun.ForAppend(ref run, state).AppendScalar(scalar);
                             continue;
                         }
                         character = (char)scalar;
@@ -402,7 +398,7 @@ internal static class Utf8OwnedTreeParser
                             state.Position = nextPosition;
                             if (char.IsHighSurrogate(character) && TryTakeLowSurrogate(ref state, out var low))
                             {
-                                run.AppendScalar(char.ConvertToUtf32(character, low));
+                                OwnedLiteralRun.ForAppend(ref run, state).AppendScalar(char.ConvertToUtf32(character, low));
                                 continue;
                             }
                             FlushRun(state, ref frame, run);
@@ -428,14 +424,14 @@ internal static class Utf8OwnedTreeParser
 
                             if (decayedFolded)
                             {
-                                run.Append('{');
+                                OwnedLiteralRun.ForAppend(ref run, state).Append('{');
                             }
 
                             AddConcatenationChild(state.Storage, ref frame, foldedAtom);
                             continue;
                         }
 
-                        run.Append(character);
+                        OwnedLiteralRun.ForAppend(ref run, state).Append(character);
                         state.Position = nextPosition;
                         continue;
                     }
@@ -473,7 +469,7 @@ internal static class Utf8OwnedTreeParser
 
                         if (decayedUnit)
                         {
-                            run.Append('{');
+                            OwnedLiteralRun.ForAppend(ref run, state).Append('{');
                         }
 
                         AddConcatenationChild(state.Storage, ref frame, unit);
@@ -549,7 +545,7 @@ internal static class Utf8OwnedTreeParser
                         // brace-a or brace-12); complete or invalid shapes still decline.
                         if (!ParseBrace(ref state, out _, out _, out _, out var decayedBrace) && decayedBrace)
                         {
-                            run.Append('{');
+                            OwnedLiteralRun.ForAppend(ref run, state).Append('{');
                             continue;
                         }
 
@@ -579,7 +575,7 @@ internal static class Utf8OwnedTreeParser
 
                 if (decayedAtom)
                 {
-                    run.Append('{');
+                    OwnedLiteralRun.ForAppend(ref run, state).Append('{');
                 }
 
                 AddConcatenationChild(state.Storage, ref frame, atom);
@@ -3446,7 +3442,15 @@ internal static class Utf8OwnedTreeParser
             _utf8 = native ? storage.Buffer<byte>() : null;
         }
         internal bool IsUtf8 => _utf8 is not null;
-        internal int Length => _utf8?.Count ?? _text!.Length;
+        // The default run is empty and needs no session scratch until it receives text.
+        internal static OwnedLiteralRun ForAppend(ref OwnedLiteralRun run, in ParserState state)
+        {
+            if (run._text is null && run._utf8 is null)
+                run = new(state.Storage, state.Pattern.IsUtf8);
+            return run;
+        }
+
+        internal int Length => _utf8?.Count ?? _text?.Length ?? 0;
         internal char this[int index] => _text![index];
         internal void Clear() { if (_utf8 is not null) _utf8.Clear(); else _text!.Clear(); }
         internal void Truncate(int length) => _text!.Truncate(length);
