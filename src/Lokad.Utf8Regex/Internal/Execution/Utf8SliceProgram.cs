@@ -1572,6 +1572,11 @@ internal static class Utf8SliceLowerer
         bool usesInterpretedLazyLoopSemantics, bool usesLiteralClassBracketSyntax, bool prepareUnbranchedSearch,
         Utf8BoundedProgramEmitter.Compilation proofCompilation, bool? directRootNullability)
     {
+        // A full buffer needs only its final Accept slot. Grow to the finished
+        // extent so Take can transfer this array without allocating again.
+        var buffer = lowerer.Instructions;
+        if (buffer.Count == buffer.Capacity)
+            buffer.EnsureCapacity(checked(buffer.Count + 1), exact: true);
         lowerer.Emit(new Utf8SliceInstruction(Utf8SliceInstructionKind.Accept, 0, 0, 0, 0));
         var assertions = lowerer.Assertions?.Take() ?? [];
 

@@ -82,11 +82,11 @@ internal sealed class Utf8ConstructionBuffer<T>(Utf8ConstructionBudget budget, b
         Count = count;
     }
 
-    internal void EnsureCapacity(int required)
+    internal void EnsureCapacity(int required, bool exact = false)
     {
         if (required > _items.Length)
         {
-            var desired = Math.Max(required, _items.Length == 0 ? 1L : (long)_items.Length * 2);
+            var desired = exact ? required : Math.Max(required, _items.Length == 0 ? 1L : (long)_items.Length * 2);
             var capacity = (int)Math.Min(desired, budget.AvailableArrayCapacity<T>());
             if (instructions) capacity = (int)Math.Min((ulong)capacity, budget.Maximum - budget.Reserved);
             if (capacity < required)

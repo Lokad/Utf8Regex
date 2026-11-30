@@ -9,6 +9,36 @@ public sealed class Utf8ScalarLoweringFrameAdmissionTests
     private static readonly Utf8SliceNode Leaf = new Utf8SliceNode.LiteralNode('a', false);
 
     [Theory]
+    [InlineData(ulong.MaxValue)]
+    [InlineData(9ul)]
+    [InlineData(8ul)]
+    public void FinalAcceptAdmitsOnlyTheCompletedInstructionExtent(ulong maximum)
+    {
+        using var owner = new Utf8ConstructionScope(maximum);
+        var root = new Utf8SliceNode.RepeatNode(Leaf, 3, 8, false);
+        var parent = owner.Budget.AllocateObject(17, static value => new ParentValue(value));
+        if (maximum < 9)
+        {
+            var failure = Assert.Throws<Utf8ResourceLimitExceededException>(() =>
+                Utf8SliceLowerer.Lower(root, null, false, false, false));
+            Assert.Equal(Utf8ResourceLimitKind.ConstructionInstructionCapacity, failure.ResourceKind);
+            Assert.Equal(9ul, failure.Requested);
+            Assert.Equal(128ul, owner.Budget.ReservedBytes);
+            Assert.Equal(0ul, owner.Budget.Reserved);
+        }
+        else
+        {
+            var program = Assert.IsType<Utf8SliceProgram>(Utf8SliceLowerer.Lower(root, null, false, false, false));
+            Assert.Equal(5, program.Instructions.Length);
+            Assert.Equal(Utf8SliceInstructionKind.Accept, program.Instructions[^1].Kind);
+            // The four body slots overlap the final five during the copy.
+            Assert.Equal(9ul, owner.Budget.Peak);
+        }
+        Assert.Equal(0ul, owner.Budget.Depth);
+        Assert.Equal(17, parent.Value);
+    }
+
+    [Theory]
     [InlineData(0)] [InlineData(1)]
     public void AnalysisRootDenialPrecedesFrameStorageAndFactMapAcquisition(int denial)
     {
