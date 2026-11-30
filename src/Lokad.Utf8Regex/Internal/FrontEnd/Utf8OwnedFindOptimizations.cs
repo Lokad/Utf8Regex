@@ -506,30 +506,56 @@ internal static class Utf8OwnedFindOptimizations
 
         static string? LongestRun(Utf8TreeNode parent, Utf8ConstructionBudget budget)
         {
-            string? best = null;
-            using var run = Utf8ConstructionText.Create();
+            var start = 0;
+            var length = 0;
+            var bestStart = 0;
+            var bestEnd = 0;
+            var bestLength = 0;
+            // Select before allocating text. A run may include empty nodes,
+            // and equal-length runs keep the first spelling in source order.
             for (var i = 0; i < parent.ChildCount; i++)
             {
                 budget.Checkpoint();
                 var child = parent.Child(i);
-                if (child.Kind == Utf8TreeNodeKind.One && IsExactLiteral(child))
+                var width = child.Kind switch
                 {
-                    run.Append(child.Ch);
+                    Utf8TreeNodeKind.One when IsExactLiteral(child) => 1,
+                    Utf8TreeNodeKind.Multi when child.Str is { } text && IsExactLiteral(child) => text.Length,
+                    Utf8TreeNodeKind.Empty => 0,
+                    _ => -1,
+                };
+                if (width < 0)
+                {
+                    length = 0;
+                    continue;
                 }
-                else if (child.Kind == Utf8TreeNodeKind.Multi && child.Str is { } text && IsExactLiteral(child))
+                if (width == 0) continue;
+                if (length == 0) start = i;
+                length = checked(length + width);
+                if (length > bestLength)
                 {
-                    run.Append(text);
-                }
-                else if (child.Kind != Utf8TreeNodeKind.Empty)
-                {
-                    best = Longer(best, run.ToText());
-                    run.Clear();
+                    bestStart = start;
+                    bestEnd = i;
+                    bestLength = length;
                 }
             }
-            return Longer(best, run.ToText());
-        }
+            if (bestLength == 0) return null;
+            if (bestStart == bestEnd)
+            {
+                var literal = parent.Child(bestStart);
+                return literal.Kind == Utf8TreeNodeKind.One ? budget.CopyText([literal.Ch]) : literal.Str;
+            }
 
-        static string? Longer(string? best, string next) => next.Length > (best?.Length ?? 0) ? next : best;
+            using var run = Utf8ConstructionText.Create();
+            for (var i = bestStart; i <= bestEnd; i++)
+            {
+                budget.Checkpoint();
+                var child = parent.Child(i);
+                if (child.Kind == Utf8TreeNodeKind.One) run.Append(child.Ch);
+                else if (child.Kind == Utf8TreeNodeKind.Multi) run.Append(child.Str);
+            }
+            return run.ToText();
+        }
     }
 
     // A covering family is proved from the canonical logical tree. Partial
