@@ -94,7 +94,11 @@ public sealed partial class Utf8PythonRegex
             if (programMemory is not null || workingMemoryAllowance is not null)
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                deadline.CheckNow();
+                if (!deadline.IsInfinite)
+                {
+                    deadline.CheckNow();
+                    cancellationToken.ThrowIfCancellationRequested();
+                }
             }
             return result;
         }
