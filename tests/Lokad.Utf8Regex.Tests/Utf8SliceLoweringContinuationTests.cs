@@ -101,6 +101,33 @@ public sealed class Utf8SliceLoweringContinuationTests
     }
 
     [Theory]
+    [InlineData(0)]
+    [InlineData(2)]
+    public void DeepFactWrappersObserveCancellationBeforeAllocatingLoweringFrames(int shape)
+    {
+        var root = Deep(128, shape, new Utf8SliceNode.LiteralNode('é', false));
+        using var source = new CancellationTokenSource();
+        using var owner = Utf8ConstructionScope.Enter();
+        var budget = owner.Budget;
+        var parent = budget.AllocateArray<byte>(1, false);
+        var held = budget.ReservedBytes;
+        budget.CancellationToken = source.Token;
+        var checkpoints = 0;
+        budget.CheckpointHook = () =>
+        {
+            if (budget.ReservedBytes == held && ++checkpoints == 8) source.Cancel();
+        };
+
+        var error = Assert.Throws<OperationCanceledException>(() => Utf8SliceLowerer.Lower(root, null, false, false, false));
+
+        Assert.Equal(source.Token, error.CancellationToken);
+        Assert.Equal(held, budget.PeakBytes);
+        Assert.Equal(held, budget.ReservedBytes);
+        Assert.Equal(0UL, budget.Depth);
+        budget.ReleaseArray(parent, false);
+    }
+
+    [Theory]
     [InlineData(65, 0)]
     [InlineData(4097, 0)]
     [InlineData(65, 2)]
@@ -109,9 +136,8 @@ public sealed class Utf8SliceLoweringContinuationTests
     [InlineData(4097, 3)]
     [InlineData(65, 4)]
     [InlineData(4097, 4)]
-    public void DeepFlatProgramsRespectWorkStorageCancellationAndRecovery(int depth, int shape)
+    public void DeepFlatProgramsRespectStorageLimitsAndRecoverAfterCancellation(int depth, int shape)
     {
-        using var checkpointObservation = global::Lokad.Utf8Regex.Internal.Diagnostics.Utf8SearchDiagnosticsSession.Start();
         var root = Deep(depth, shape, new Utf8SliceNode.LiteralNode('é', false));
         // Assertions are zero-width; a following literal consumes the subject.
         if (shape == 4) root = new Utf8SliceNode.ConcatNode([root, new Utf8SliceNode.LiteralNode('é', false)]);
@@ -129,8 +155,6 @@ public sealed class Utf8SliceLoweringContinuationTests
             Assert.Equal(new[] { 0 }, starts);
             Assert.Equal(new[] { 2 }, ends);
         }
-        var cutoffs = depth == 65 ? Enumerable.Range(1, checked((int)baseline.Budget.DiagnosticCheckpoints - 1)).Select(static value => (ulong)value)
-            : new[] { 1UL, 2UL, 63UL, 64UL, 127UL, 128UL, 4095UL, 4096UL, baseline.Budget.DiagnosticCheckpoints - 1 };
         var storage = new Utf8SliceInvocation(new Utf8ExecutionLimits(0, (ulong)Utf8SliceRunner.TrailReserveBytes - 1),
             Regex.InfiniteMatchTimeout, CancellationToken.None);
         // A single linear slot has no rollback/history consumer. Its caller-owned

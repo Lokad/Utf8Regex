@@ -1349,9 +1349,28 @@ internal static class Utf8SliceLowerer
     private static NodeFacts ReadNodeFacts(Utf8SliceNode node, Utf8ConstructionMap<Utf8SliceNode, NodeFacts>? facts,
         bool nonBacktracking, Utf8ConstructionBudget budget)
     {
+        node = UnwrapFactNode(node, budget);
         if (!TryGetLeafFacts(node, nonBacktracking, out var leaf)) return facts![node];
         budget.Checkpoint();
         return leaf;
+    }
+
+    private static Utf8SliceNode UnwrapFactNode(Utf8SliceNode node, Utf8ConstructionBudget budget)
+    {
+        // Captures and atomic groups add instructions but preserve the body's
+        // width and nullability. Emission still admits depth for each wrapper.
+        while (true)
+        {
+            var body = node switch
+            {
+                Utf8SliceNode.CaptureNode capture => capture.Body,
+                Utf8SliceNode.AtomicNode atomic => atomic.Body,
+                _ => null,
+            };
+            if (body is null) return node;
+            budget.Checkpoint();
+            node = body;
+        }
     }
 
     private static Utf8ConstructionMap<Utf8SliceNode, NodeFacts>? AnalyzeNodes(Utf8SliceNode root, bool nonBacktracking, Utf8ConstructionBudget budget)
@@ -1359,6 +1378,7 @@ internal static class Utf8SliceLowerer
         // Slice nodes are records. Reference identity avoids recursive hashing.
         // The main and assertion programs share composite facts. Leaf facts
         // are derived on demand, so this traversal visits only composite nodes.
+        root = UnwrapFactNode(root, budget);
         if (TryGetLeafFacts(root, nonBacktracking, out _)) return null;
 
         using var frames = Utf8ConstructionFrames<AnalysisFrame>.Create(budget, new(root));
@@ -1371,6 +1391,7 @@ internal static class Utf8SliceLowerer
                 ref var frame = ref frames.Peek();
                 if (frame.NextChild(budget) is { } child)
                 {
+                    child = UnwrapFactNode(child, budget);
                     if (!TryGetLeafFacts(child, nonBacktracking, out _) && !facts.TryGetValue(child, out _))
                         frames.Push(new(child));
                     continue;
@@ -1391,12 +1412,8 @@ internal static class Utf8SliceLowerer
             {
                 case Utf8SliceNode.LookaheadNode or Utf8SliceNode.LookbehindNode:
                     return new(true, nonBacktracking, 0, 0);
-                case Utf8SliceNode.CaptureNode capture:
-                    return Get(capture.Body);
                 case Utf8SliceNode.BalanceNode balance:
                     return Get(balance.Body) with { CanMatchEmpty = true };
-                case Utf8SliceNode.AtomicNode atomic:
-                    return Get(atomic.Body);
                 case Utf8SliceNode.ConditionalNode conditional:
                     var yes = Get(conditional.YesBody);
                     var no = Get(conditional.NoBody);
@@ -1477,9 +1494,7 @@ internal static class Utf8SliceLowerer
                     if (_index++ != 0) return null;
                     return Node switch
                     {
-                        Utf8SliceNode.CaptureNode capture => capture.Body,
                         Utf8SliceNode.BalanceNode balance => balance.Body,
-                        Utf8SliceNode.AtomicNode atomic => atomic.Body,
                         Utf8SliceNode.RepeatNode repeat => repeat.Body,
                         Utf8SliceNode.LookaheadNode ahead => ahead.Body,
                         Utf8SliceNode.LookbehindNode behind => behind.Body,
