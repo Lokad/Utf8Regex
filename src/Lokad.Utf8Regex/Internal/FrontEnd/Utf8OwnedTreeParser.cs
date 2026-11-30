@@ -101,13 +101,19 @@ internal static class Utf8OwnedTreeParser
                 return null;
             }
 
+            // Merging drains the stack. Freezing admits its own root depth
+            // and reuses the same construction-owned storage.
+            using var finalization = Utf8ConstructionFrames<(Utf8TreeNode Node, int NextChild)>.Create(budget, (root, 0));
+            root = MergeLiteralRuns(storage, root, pattern.IsUtf8, finalization);
             var tree = Utf8TreeNode.Create(Utf8TreeNodeKind.Capture, treeOptions & ~RegexOptions.IgnoreCase);
             tree.M = 0;
             tree.N = -1;
             tree.Children = root;
             root.Parent = tree;
             var culture = state.ConstructionCulture;
-            var (features, literalEligibility) = FreezeChildren(storage, tree);
+            finalization.Push((tree, 0));
+            var (features, literalEligibility) = FreezeChildren(storage, finalization);
+            finalization.Dispose();
             var result = Utf8OwnedRegexTree.Create(tree, captureCount, captureNames, captureNameToNumber,
                 captureSparseMapping, treeOptions, culture, state.CaptureCatalog,
                 state.UsesLiteralClassBracketSyntax, state.UsesIgnoreCase, features, literalEligibility);
@@ -1867,8 +1873,6 @@ internal static class Utf8OwnedTreeParser
                         return state.Fail(Utf8PatternError.UndefinedCapture, fixup.ReferencePosition);
                 }
 
-            root = MergeLiteralRuns(storage, root, state.Pattern.IsUtf8);
-
             return true;
         }
 
@@ -2328,9 +2332,9 @@ internal static class Utf8OwnedTreeParser
             parent.Children = copied;
         }
 
-        static Utf8TreeNode MergeLiteralRuns(Utf8ConstructionSession storage, Utf8TreeNode node, bool native)
+        static Utf8TreeNode MergeLiteralRuns(Utf8ConstructionSession storage, Utf8TreeNode node, bool native,
+            Utf8ConstructionFrames<(Utf8TreeNode Node, int NextChild)> frames)
         {
-            using var frames = Utf8ConstructionFrames<(Utf8TreeNode Node, int NextChild)>.Create(storage.Budget, (node, 0));
             while (frames.Count > 0)
             {
                 storage.Budget.Checkpoint();
@@ -3355,14 +3359,13 @@ internal static class Utf8OwnedTreeParser
     }
 
     private static (Utf8RegexFeatures Features, (bool HasImpossibleAtom, bool SupportsFiniteLiteral) LiteralEligibility)
-        FreezeChildren(Utf8ConstructionSession storage, Utf8TreeNode root)
+        FreezeChildren(Utf8ConstructionSession storage, Utf8ConstructionFrames<(Utf8TreeNode Node, int NextChild)> frames)
     {
         var budget = storage.Budget;
         var hasAbsoluteStart = false;
         var hasCaptureNodes = false;
         var hasImpossibleAtom = false;
         var supportsFiniteLiteral = true;
-        using var frames = Utf8ConstructionFrames<(Utf8TreeNode Node, int NextChild)>.Create(budget, (root, 0));
         while (frames.Count > 0)
         {
             budget.Checkpoint();
