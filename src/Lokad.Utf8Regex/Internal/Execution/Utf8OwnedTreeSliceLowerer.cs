@@ -60,6 +60,10 @@ internal static class Utf8OwnedTreeSliceLowerer
         using var frames = new Utf8ConstructionBuffer<(Utf8TreeNode Node, int Depth, int NextChild, int ChildStart, bool ChildWritesCaptures)>(arena.Budget);
         using var children = new Utf8ConstructionBuffer<Utf8SliceNode?>(arena.Budget);
         Utf8SliceNode? singleChild = null;
+        // A unary root and its compound child both suspend before any node
+        // is converted. Keep progressive grants when the caller funds them.
+        if (root.ChildCount == 1 && root.Child(0).ChildCount != 0 && !arena.Budget.HasMemoryAllowance)
+            frames.EnsureCapacity(2);
         frames.Push((root, 0, 0, 0, false));
         while (true)
         {
