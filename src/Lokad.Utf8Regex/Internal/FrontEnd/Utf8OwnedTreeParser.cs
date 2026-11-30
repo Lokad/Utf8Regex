@@ -2390,29 +2390,27 @@ internal static class Utf8OwnedTreeParser
             {
                 if (node.Kind == Utf8TreeNodeKind.Concatenate && children.Count > 0)
                 {
-                    var removed = 0;
-                    for (var i = 0; i < children.Count;)
+                    // Keep surviving children in order and clear the unused
+                    // suffix once, even when the run contains many empties.
+                    var kept = 0;
+                    for (var read = 0; read < children.Count; read++)
                     {
                         Utf8ConstructionScope.Checkpoint();
-                        if (children[i].Kind == Utf8TreeNodeKind.Empty)
-                        {
-                            children.RemoveAt(i);
-                            removed++;
-                        }
-                        else
-                        {
-                            i++;
-                        }
+                        var child = children[read];
+                        if (child.Kind == Utf8TreeNodeKind.Empty) continue;
+                        if (kept != read) children[kept] = child;
+                        kept++;
                     }
 
-                    if (removed > 0)
+                    if (kept != children.Count)
                     {
-                        if (children.Count == 0)
+                        children.Truncate(kept);
+                        if (kept == 0)
                         {
                             return Utf8TreeNode.Create(Utf8TreeNodeKind.Empty, node.Options);
                         }
 
-                        if (children.Count == 1)
+                        if (kept == 1)
                         {
                             return children[0];
                         }
