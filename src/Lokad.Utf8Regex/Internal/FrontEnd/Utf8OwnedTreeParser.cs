@@ -1825,6 +1825,7 @@ internal static class Utf8OwnedTreeParser
             var definitionCount = groupDefinitions?.Count ?? 0;
             var definitions = budget.AllocateArray<Utf8CaptureDefinition>(definitionCount, false);
             Utf8CaptureCatalog catalog;
+            int[] definitionNumbers;
             try
             {
                 if (groupDefinitions is not null)
@@ -1837,19 +1838,26 @@ internal static class Utf8OwnedTreeParser
                 // Opening positions are used only by ECMAScript numeric references.
                 if (definitionCount != 0 && (state.Options & RegexOptions.ECMAScript) != 0)
                     state.CapturePositions ??= Utf8ConstructionMap<int, int>.Create(budget, EqualityComparer<int>.Default);
-                catalog = Utf8CaptureCatalog.Create(state.Groups, definitions, state.RequiredSlots is { Count: > 0 });
+                catalog = Utf8CaptureCatalog.Create(state.Groups, definitions, state.RequiredSlots is { Count: > 0 },
+                    out definitionNumbers);
             }
             finally { budget.ReleaseArray(definitions, false); }
             state.CaptureCatalog = catalog;
             if (groupDefinitions is not null)
-                for (var index = 0; index < definitionCount; index++)
+            {
+                try
                 {
-                    budget.Checkpoint();
-                    var definition = groupDefinitions[index];
-                    var slot = catalog.DefinitionNumbers[index];
-                    if (definition.IsAuto) definition.Node.M = slot;
-                    state.RecordCapturePosition(slot, definition.OpenPosition);
+                    for (var index = 0; index < definitionCount; index++)
+                    {
+                        budget.Checkpoint();
+                        var definition = groupDefinitions[index];
+                        var slot = definitionNumbers[index];
+                        if (definition.IsAuto) definition.Node.M = slot;
+                        state.RecordCapturePosition(slot, definition.OpenPosition);
+                    }
                 }
+                finally { budget.ReleaseArray(definitionNumbers, false); }
+            }
             if (state.RequiredSlots is { } requiredSlots)
                 foreach (var required in requiredSlots.Span)
                 {

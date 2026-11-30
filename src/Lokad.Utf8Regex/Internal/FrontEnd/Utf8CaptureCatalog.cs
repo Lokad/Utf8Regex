@@ -9,7 +9,7 @@ internal readonly record struct Utf8CaptureDefinition(string Name, int DeclaredN
 internal sealed class Utf8CaptureCatalog
 {
     private readonly record struct ConstructionState(
-        int[] DefinitionNumbers, int[] GroupNumbers, string[] GroupNames,
+        int[] GroupNumbers, string[] GroupNames,
         Utf8ConstructionReadOnlyMap<string, int>? NameToNumber,
         Utf8ConstructionReadOnlyMap<int, int>? SparseMapping,
         bool HasSharedCaptureDeclarations, bool HasExplicitCaptureNumbers, bool HasMixedNamedGroups,
@@ -20,13 +20,12 @@ internal sealed class Utf8CaptureCatalog
     // These fixed catalogs are borrowed by the program and published results.
     // All consumers treat the number and name arrays as read-only.
     private static readonly Utf8CaptureCatalog s_wholeMatch = new(
-        new([], [0], ["0"], null, null, false, false, false, null));
+        new([0], ["0"], null, null, false, false, false, null));
     private static readonly Utf8CaptureCatalog s_oneUnnamed = new(
-        new([], [0, 1], ["0", "1"], null, null, false, false, false, null));
+        new([0, 1], ["0", "1"], null, null, false, false, false, null));
 
     private Utf8CaptureCatalog(ConstructionState state)
     {
-        DefinitionNumbers = state.DefinitionNumbers;
         GroupNumbers = state.GroupNumbers;
         GroupNames = state.GroupNames;
         NameToNumber = state.NameToNumber;
@@ -38,8 +37,9 @@ internal sealed class Utf8CaptureCatalog
     }
 
     internal static Utf8CaptureCatalog Create(int unnamedCount, ReadOnlySpan<Utf8CaptureDefinition> definitions,
-        bool hasReferencedCaptures)
+        bool hasReferencedCaptures, out int[] definitionNumbers)
     {
+        definitionNumbers = [];
         var fixedCatalog = definitions.IsEmpty && !hasReferencedCaptures && (uint)unnamedCount <= 1;
         using var scope = fixedCatalog && Utf8ConstructionScope.IsActive ? null : Utf8ConstructionScope.Enter();
         var budget = Utf8ConstructionScope.CurrentBudget;
@@ -64,14 +64,16 @@ internal sealed class Utf8CaptureCatalog
                     numbers[slot] = slot;
                     names[slot] = NumberName(slot, budget);
                 }
-                var dense = budget.AllocateObject(new ConstructionState([], numbers, names, null, null,
+                var dense = budget.AllocateObject(new ConstructionState(numbers, names, null, null,
                     hasReferencedCaptures, false, false, null), static state => new Utf8CaptureCatalog(state));
                 scope!.Complete();
                 return dense;
             }
 
             using var arena = Utf8ConstructionArena.Create(budget);
-            var definitionNumbers = arena.Allocate<int>(definitions.Length, true);
+            // Transfer the assignment loan to the parser so it can stamp and
+            // release the declaration numbers before publishing the tree.
+            var assigned = arena.Allocate<int>(definitions.Length, true);
             var automaticCount = 0;
             var explicitNumbers = false;
             for (var index = 0; index < definitions.Length; index++)
@@ -81,12 +83,12 @@ internal sealed class Utf8CaptureCatalog
                 if (definition.IsAutomatic) automaticCount++;
                 else
                 {
-                    definitionNumbers[index] = definition.DeclaredNumber;
+                    assigned[index] = definition.DeclaredNumber;
                     explicitNumbers |= definition.DeclaredNumber > 0 && definition.Name.Length != 0;
                 }
             }
             if (automaticCount != 0)
-                AssignAutomaticNumbers(unnamedCount, definitions, definitionNumbers, automaticCount, arena);
+                AssignAutomaticNumbers(unnamedCount, definitions, assigned, automaticCount, arena);
 
             var candidates = arena.Allocate<int>(checked(1 + unnamedCount + definitions.Length), false);
             var count = 1;
@@ -95,7 +97,7 @@ internal sealed class Utf8CaptureCatalog
                 budget.Checkpoint();
                 candidates[count++] = slot;
             }
-            foreach (var number in definitionNumbers)
+            foreach (var number in assigned)
             {
                 budget.Checkpoint();
                 if (number > 0) candidates[count++] = number;
@@ -115,7 +117,7 @@ internal sealed class Utf8CaptureCatalog
             {
                 budget.Checkpoint();
                 if (definitions[index].IsAutomatic)
-                    groupNames[FindOrdinal(groupNumbers, definitionNumbers[index], budget)] = definitions[index].Name;
+                    groupNames[FindOrdinal(groupNumbers, assigned[index], budget)] = definitions[index].Name;
             }
             var hasUnnamedGroups = false;
             for (var ordinal = 0; ordinal < unique; ordinal++)
@@ -159,7 +161,7 @@ internal sealed class Utf8CaptureCatalog
                     var definition = definitions[index];
                     var name = definition.IsAutomatic ? definition.Name
                         : groupNames[FindOrdinal(groupNumbers, definition.DeclaredNumber, budget)];
-                    names[name] = definitionNumbers[index];
+                    names[name] = assigned[index];
                 }
                 nameToNumber = names.Freeze(arena);
             }
@@ -177,11 +179,12 @@ internal sealed class Utf8CaptureCatalog
                     utf8Names[index++] = new(budget.EncodeUtf8(entry.Key.AsSpan()), entry.Value);
                 }
             }
-            var catalog = budget.AllocateObject(new ConstructionState(definitionNumbers, groupNumbers, groupNames,
+            var catalog = budget.AllocateObject(new ConstructionState(groupNumbers, groupNames,
                 nameToNumber, sparseMapping, definitions.Length + unnamedCount > unique - 1 || hasReferencedCaptures,
                 explicitNumbers, hasUnnamedGroups && automaticCount != 0, utf8Names), static state => new Utf8CaptureCatalog(state));
             arena.Complete();
             scope!.Complete();
+            definitionNumbers = assigned;
             return catalog;
         }
         finally { budget.LeaveDepth(); }
@@ -254,7 +257,6 @@ internal sealed class Utf8CaptureCatalog
         return budget.CopyText(text[..length]);
     }
 
-    internal int[] DefinitionNumbers { get; }
     internal int[] GroupNumbers { get; }
     internal string[] GroupNames { get; }
     internal Utf8ConstructionReadOnlyMap<string, int>? NameToNumber { get; }

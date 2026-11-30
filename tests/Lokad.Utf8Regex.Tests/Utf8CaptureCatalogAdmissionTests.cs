@@ -18,10 +18,10 @@ public sealed class Utf8CaptureCatalogAdmissionTests
     public void NumberingNamesAndReferencesSurviveClosedOwnersAndCallerArrayMutation(int index)
     {
         var seed = Seed(index);
-        var catalog = Utf8CaptureCatalog.Create(seed.Unnamed, seed.Definitions, seed.References);
+        var catalog = Utf8CaptureCatalog.Create(seed.Unnamed, seed.Definitions, seed.References, out var assigned);
         Assert.Equal(seed.Numbers, catalog.GroupNumbers);
         Assert.Equal(seed.Names, catalog.GroupNames);
-        Assert.Equal(seed.Assigned, catalog.DefinitionNumbers);
+        Assert.Equal(seed.Assigned, assigned);
         Assert.Equal(seed.Shared, catalog.HasSharedCaptureDeclarations);
         Assert.Equal(seed.Explicit, catalog.HasExplicitCaptureNumbers);
         Assert.Equal(seed.Mixed, catalog.HasMixedNamedGroups);
@@ -34,7 +34,7 @@ public sealed class Utf8CaptureCatalogAdmissionTests
         Assert.Equal(-1, catalog.OrdinalFromNumber(-1));
         Assert.Equal(-1, catalog.GroupNumberFromName("missing"));
         Array.Fill(seed.Definitions, new("changed", 8, false, 0));
-        Assert.Equal(seed.Assigned, catalog.DefinitionNumbers);
+        Assert.Equal(seed.Assigned, assigned);
         Assert.Equal(seed.Names, catalog.GroupNames);
     }
 
@@ -47,7 +47,8 @@ public sealed class Utf8CaptureCatalogAdmissionTests
         using (var funded = Utf8ConstructionScope.Enter())
         {
             _ = funded.Budget.AllocateObject(17, static value => new Parent(value));
-            _ = Utf8CaptureCatalog.Create(seed.Unnamed, seed.Definitions, seed.References);
+            _ = Utf8CaptureCatalog.Create(seed.Unnamed, seed.Definitions, seed.References, out var assigned);
+            funded.Budget.ReleaseArray(assigned, false);
             bytes = funded.Budget.PeakBytes - 128;
             Assert.Equal(0ul, funded.Budget.Depth);
         }
@@ -63,7 +64,11 @@ public sealed class Utf8CaptureCatalogAdmissionTests
             var parent = budget.AllocateObject(17, static value => new Parent(value));
             var checkpoint = budget.ReservedBytes;
             Utf8CaptureCatalog? result = null;
-            var failure = Record.Exception(() => result = Utf8CaptureCatalog.Create(seed.Unnamed, seed.Definitions, seed.References));
+            var failure = Record.Exception(() =>
+            {
+                result = Utf8CaptureCatalog.Create(seed.Unnamed, seed.Definitions, seed.References, out var assigned);
+                budget.ReleaseArray(assigned, false);
+            });
             Assert.Equal(0ul, budget.Depth);
             Assert.Equal(0ul, budget.Reserved);
             Assert.True(budget.PeakBytes <= budget.MaximumBytes);
@@ -103,14 +108,14 @@ public sealed class Utf8CaptureCatalogAdmissionTests
         Utf8CaptureCatalog catalog;
         using (var original = Utf8ConstructionScope.Enter())
         {
-            catalog = Utf8CaptureCatalog.Create(unnamed, [], false);
+            catalog = Utf8CaptureCatalog.Create(unnamed, [], false, out _);
             Assert.Equal(0ul, original.Budget.ReservedBytes);
         }
         Assert.Equal(unnamed == 0 ? [0] : new[] { 0, 1 }, catalog.GroupNumbers);
         Assert.Equal(unnamed == 0 ? ["0"] : new[] { "0", "1" }, catalog.GroupNames);
         Assert.False(catalog.HasSharedCaptureDeclarations);
         using var owner = Utf8ConstructionScope.Enter();
-        Assert.Same(catalog, Utf8CaptureCatalog.Create(unnamed, [], false));
+        Assert.Same(catalog, Utf8CaptureCatalog.Create(unnamed, [], false, out _));
         Assert.Equal(0ul, owner.Budget.ReservedBytes);
     }
 
@@ -124,7 +129,8 @@ public sealed class Utf8CaptureCatalogAdmissionTests
         {
             producer = original.Budget;
             var seed = Seed(3);
-            catalog = Utf8CaptureCatalog.Create(seed.Unnamed, seed.Definitions, false);
+            catalog = Utf8CaptureCatalog.Create(seed.Unnamed, seed.Definitions, false, out var assigned);
+            original.Budget.ReleaseArray(assigned, false);
             original.Complete();
         }
         var spent = producer.DiagnosticCheckpoints;
