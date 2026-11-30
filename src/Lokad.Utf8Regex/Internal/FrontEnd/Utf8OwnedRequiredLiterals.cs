@@ -24,19 +24,28 @@ internal static class Utf8OwnedRequiredLiterals
         var budget = scope.Budget;
         var top = UnwrapStructuralNode(node, budget);
 
-        using var arena = Utf8ConstructionArena.Create(budget);
-        (byte[]? literal, byte[][]? family) = top.Kind == Utf8TreeNodeKind.Alternate
-            ? (null, UnionCleanBranches(top, budget, arena) ?? BestCommonFamily(top, budget, arena))
-            : Collect(node, budget, arena);
-        if (literal is null && family is null) return default;
-        if (family is [var member]) literal = member;
-        // Candidate arrays remain scratch. Copy only the selected family into a
-        // transferred payload, admitting overlap with the still-live candidates.
-        var alternatives = family is { Length: > 1 } ? budget.AllocateArray<byte[]>(family.Length, false) : null;
-        budget.Checkpoint();
-        if (alternatives is not null) family.AsSpan().CopyTo(alternatives);
-        scope.Complete();
-        return (literal, alternatives);
+        Utf8ConstructionArena? branchArena = null;
+        try
+        {
+            (byte[]? literal, byte[][]? family) = top.Kind == Utf8TreeNodeKind.Alternate
+                ? (null, UnionCleanBranches(top) ?? BestCommonFamily(top))
+                : Collect(node);
+            if (literal is null && family is null) return default;
+            if (family is [var member]) literal = member;
+            // Candidate arrays remain scratch. Copy only the selected family into a
+            // transferred payload, admitting overlap with the still-live candidates.
+            var alternatives = family is { Length: > 1 } ? budget.AllocateArray<byte[]>(family.Length, false) : null;
+            budget.Checkpoint();
+            if (alternatives is not null) family.AsSpan().CopyTo(alternatives);
+            scope.Complete();
+            return (literal, alternatives);
+        }
+        finally
+        {
+            branchArena?.Dispose();
+        }
+
+        Utf8ConstructionArena BranchArena() => branchArena ??= Utf8ConstructionArena.Create(budget);
 
         static bool PreferFamily(ReadOnlySpan<byte[]> candidate, Utf8ConstructionBudget budget,
             ref long bestScore, ref byte? bestAscii)
@@ -61,7 +70,7 @@ internal static class Utf8OwnedRequiredLiterals
         }
 
         // Only the alternative intersection needs every family in a branch.
-        static (byte[]? Literal, byte[][]? Family) Collect(Utf8TreeNode node, Utf8ConstructionBudget budget, Utf8ConstructionArena arena,
+        (byte[]? Literal, byte[][]? Family) Collect(Utf8TreeNode node,
             Utf8ConstructionBuffer<byte[][]>? branchFamilies = null)
         {
             (byte[]? Literal, byte[][]? Family) best = default;
@@ -104,7 +113,7 @@ internal static class Utf8OwnedRequiredLiterals
             {
                 if (branchFamilies is not null)
                 {
-                    var member = arena.Allocate<byte[]>(1, false);
+                    var member = BranchArena().Allocate<byte[]>(1, false);
                     member[0] = utf8 ?? budget.EncodeUtf8(text);
                     branchFamilies.Add(member);
                     return;
@@ -129,7 +138,7 @@ internal static class Utf8OwnedRequiredLiterals
                             RecordLiteral(terminal.LiteralUtf8, terminal.Str);
                             break;
                         case Utf8TreeNodeKind.Alternate:
-                            var union = UnionCleanBranches(terminal, budget, arena);
+                            var union = UnionCleanBranches(terminal);
                             if (union is not null) RecordFamily(union);
                             break;
                         case Utf8TreeNodeKind.Oneloop:
@@ -157,7 +166,7 @@ internal static class Utf8OwnedRequiredLiterals
             };
         }
 
-        static byte[][]? UnionCleanBranches(Utf8TreeNode node, Utf8ConstructionBudget budget, Utf8ConstructionArena arena)
+        byte[][]? UnionCleanBranches(Utf8TreeNode node)
         {
             if (node.ChildCount == 0) return null;
             using var result = Utf8ConstructionBuffer<byte[]>.Create(budget);
@@ -169,7 +178,7 @@ internal static class Utf8OwnedRequiredLiterals
                 result.Add(literal);
             }
             result.Sort(CompareBytes);
-            return arena.Take(result, false);
+            return BranchArena().Take(result, false);
         }
 
         static int CompareBytes(byte[] left, byte[] right)
@@ -178,16 +187,16 @@ internal static class Utf8OwnedRequiredLiterals
             return left.AsSpan().SequenceCompareTo(right);
         }
 
-        static byte[][]? BestCommonFamily(Utf8TreeNode node, Utf8ConstructionBudget budget, Utf8ConstructionArena arena)
+        byte[][]? BestCommonFamily(Utf8TreeNode node)
         {
             if (node.ChildCount == 0) return null;
             using var candidates = Utf8ConstructionBuffer<byte[][]>.Create(budget);
-            Collect(node.Child(0), budget, arena, candidates);
+            Collect(node.Child(0), candidates);
             for (var branch = 1; branch < node.ChildCount && candidates.Count != 0; branch++)
             {
                 budget.Checkpoint();
                 using var families = Utf8ConstructionBuffer<byte[][]>.Create(budget);
-                Collect(node.Child(branch), budget, arena, families);
+                Collect(node.Child(branch), families);
                 var kept = 0;
                 for (var index = 0; index < candidates.Count; index++)
                 {
