@@ -51,14 +51,13 @@ public sealed class Utf8ScalarProgramMetadataTests
     }
 
     [Fact]
-    public void CategoryEndpointConversionIncludesObjectAndArrayLoans()
+    public void CategoryMaskUsesOnlyTheTableLoan()
     {
         using var owner = Utf8ConstructionScope.Enter();
-        var table = Utf8SliceCategoryTable.Create(3, [0, 2, ushort.MaxValue]);
-        Assert.Equal(new[] { 0, 2, 65535, 65536 }, table.Ranges);
+        var table = Utf8SliceCategoryTable.ForCategoryMask(3);
+        Assert.Empty(table.Ranges);
         Assert.Equal(3u, table.Mask); Assert.Null(table.ClassProgram);
-        Assert.Equal(Math.Max(128ul, Utf8SliceCategoryTable.ObjectBytes) + Utf8ConstructionBudget.ArrayBytes<int>(4), owner.Budget.ReservedBytes);
-        Assert.NotNull(table);
+        Assert.Equal(Math.Max(128ul, Utf8SliceCategoryTable.ObjectBytes), owner.Budget.ReservedBytes);
     }
 
     [Theory]

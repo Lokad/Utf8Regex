@@ -322,7 +322,7 @@ internal static class Utf8OwnedTreeSliceLowerer
                 var categoryMask = shorthand == Utf8ScalarAsciiProjector.Shorthand.Word
                     ? Utf8SliceScalarClasses.WordCategories
                     : 1u << (int)UnicodeCategory.DecimalDigitNumber;
-                var table = Utf8SliceCategoryTable.Create(categoryMask, []);
+                var table = Utf8SliceCategoryTable.ForCategoryMask(categoryMask);
                 var categories = arena.Allocate<Utf8SliceNode.CategorySetMember>(1, true);
                 categories[0] = new(table, categoryNegated);
                 return new Utf8SliceNode.CategorySetNode(arena.Allocate<byte>(16, true), negated, [], categories, foldCase);
@@ -497,14 +497,14 @@ internal static class Utf8OwnedTreeSliceLowerer
                         else negative |= 1u << (number - 1);
                     }
                     var mask = positive == 0 ? negative : positive & ~negative;
-                    categories.Add(new Utf8SliceNode.CategorySetMember(Utf8SliceCategoryTable.Create(mask, []),
+                    categories.Add(new Utf8SliceNode.CategorySetMember(Utf8SliceCategoryTable.ForCategoryMask(mask),
                         positive == 0));
                     index = close;
                     continue;
                 }
                 var category = Math.Abs((int)code);
                 if (category is < 1 or > 30) return false;
-                categories.Add(new Utf8SliceNode.CategorySetMember(Utf8SliceCategoryTable.Create(1u << (category - 1), []), code < 0));
+                categories.Add(new Utf8SliceNode.CategorySetMember(Utf8SliceCategoryTable.ForCategoryMask(1u << (category - 1)), code < 0));
             }
             return true;
         }

@@ -153,17 +153,9 @@ internal sealed class Utf8SliceCategoryTable
 
     internal static ulong ObjectBytes => Utf8ConstructionBudget.ObjectBytes<(uint, int[], Utf8SliceClassProgram?, Func<int, bool>?)>();
 
-    internal static Utf8SliceCategoryTable Create(uint mask, ushort[] ranges)
-    {
-        using var owner = Utf8ConstructionScope.Enter();
-        var copied = owner.Budget.AllocateArray<int>(checked(ranges.Length + (ranges.Length & 1)), false);
-        owner.Budget.Checkpoint();
-        for (var index = 0; index < ranges.Length; index++) copied[index] = ranges[index];
-        if ((ranges.Length & 1) != 0) copied[^1] = 0x10000;
-        var result = owner.Budget.AllocateObject((mask, copied, ClassProgram: (Utf8SliceClassProgram?)null, Predicate: (Func<int, bool>?)null),
-            static state => new Utf8SliceCategoryTable(state.mask, state.copied, state.ClassProgram, state.Predicate));
-        owner.Complete(); return result;
-    }
+    internal static Utf8SliceCategoryTable ForCategoryMask(uint mask) =>
+        Utf8ConstructionScope.CurrentBudget.AllocateObject(mask,
+            static value => new Utf8SliceCategoryTable(value, [], null, null));
 
     internal static Utf8SliceCategoryTable ForScalarRanges(int[] ranges)
     {

@@ -86,15 +86,16 @@ public sealed class Utf8PreparedCategoryMaskTests
     [Fact]
     public void LoweringDoesNotMutateMasksBorrowedByOtherTrees()
     {
+        using var owner = Utf8ConstructionScope.Enter();
         var mask = new byte[16]; mask['+' >> 3] = (byte)(1 << ('+' & 7));
         var original = mask.ToArray();
         var letters = new Utf8SliceNode.CategorySetMember(
-            Utf8SliceCategoryTable.Create(1u << (int)UnicodeCategory.UppercaseLetter, []), false);
+            Utf8SliceCategoryTable.ForCategoryMask(1u << (int)UnicodeCategory.UppercaseLetter), false);
         var source = new Utf8SliceNode.CategorySetNode(mask, false, [], [letters], false);
         Assert.NotNull(Utf8SliceLowerer.Lower(source, null, false, false, false));
         Assert.Equal(original, mask);
         var digits = new Utf8SliceNode.CategorySetMember(
-            Utf8SliceCategoryTable.Create(1u << (int)UnicodeCategory.DecimalDigitNumber, []), false);
+            Utf8SliceCategoryTable.ForCategoryMask(1u << (int)UnicodeCategory.DecimalDigitNumber), false);
         var reused = source with { Categories = [digits] };
         var program = Utf8SliceLowerer.Lower(reused, null, false, false, false)!;
         var instruction = program.Instructions[0];
