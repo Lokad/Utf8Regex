@@ -13,6 +13,16 @@ internal static partial class Utf8FiniteLiteralLowerer
     // Declining this speculative plan leaves the other owned execution routes available.
     private const int MaxLoweringDepth = 256;
 
+    internal static bool MayExpandSetLoop(Utf8TreeNode node)
+    {
+        // A consuming, positive ASCII interval this wide already exceeds the
+        // expansion cap, even if folding pairs every byte with another member.
+        // Let lowering decide all other class forms and zero-count repeats.
+        return node.N == 0 || node.ScalarClass?.Data is not { Length: >= 5 } data ||
+            data[0] != 0 || data[1] < 2 || data[2] != 0 || 3L + data[1] != data.Length ||
+            data[3] < 0 || data[4] > 128 || (long)data[4] - data[3] <= MaxLiteralCharClassExpansion * 2;
+    }
+
     // This optimizer returns only finite literal alternatives. It never supplies
     // an execution engine or drops an assertion from the matching language.
     public static bool TryCreateLiteralBranches(Utf8SemanticRegex semanticRegex,

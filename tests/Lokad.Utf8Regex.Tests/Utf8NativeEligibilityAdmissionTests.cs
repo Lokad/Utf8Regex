@@ -136,6 +136,8 @@ public sealed class Utf8NativeEligibilityAdmissionTests
 
     [Theory]
     [InlineData(@"a$|b", false)]
+    [InlineData(@"\s([a-zA-Z]{0,12}ing)\s", false)]
+    [InlineData(@"[a-z]{1,2}|\uD800", true)]
     [InlineData(@"a$|\uD800", true)]
     public void FinalizationChecksImpossibleAtomsAfterDecliningFiniteExpansion(string pattern, bool impossible)
     {

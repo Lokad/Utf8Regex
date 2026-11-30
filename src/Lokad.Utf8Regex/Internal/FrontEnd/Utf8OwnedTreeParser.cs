@@ -3421,7 +3421,8 @@ internal static class Utf8OwnedTreeParser
         Utf8TreeNodeKind.One or Utf8TreeNodeKind.Multi or Utf8TreeNodeKind.Empty => true,
         Utf8TreeNodeKind.Set => node.ScalarClass is { } scalarClass && scalarClass.Data.Length >= 3 &&
             scalarClass.Data.Length == 3L + scalarClass.Data[1] + scalarClass.Data[2],
-        Utf8TreeNodeKind.Oneloop or Utf8TreeNodeKind.Setloop => node.M >= 0 && node.N >= node.M && node.N < int.MaxValue,
+        Utf8TreeNodeKind.Oneloop or Utf8TreeNodeKind.Setloop => node.M >= 0 && node.N >= node.M && node.N < int.MaxValue
+            && (node.Kind == Utf8TreeNodeKind.Oneloop || Utf8FiniteLiteralLowerer.MayExpandSetLoop(node)),
         Utf8TreeNodeKind.Loop => node.ChildCount == 1 && node.M >= 0 && node.N >= node.M && node.N < int.MaxValue,
         _ => false,
     };
