@@ -1,4 +1,5 @@
 using System.Buffers.Binary;
+using System.Globalization;
 using System.Text;
 using Lokad.Utf8Regex.Internal.FrontEnd;
 
@@ -288,17 +289,30 @@ internal static class Utf8OwnedTreeSliceLowerer
             var data = scalarClass.Data.AsSpan();
             if (data.SequenceEqual([0, 2, 0, 0, 0x110000])) return new Utf8SliceNode.DotNode(true);
             if (data.SequenceEqual([1, 2, 0, '\n', '\n' + 1])) return new Utf8SliceNode.DotNode(false);
-            if (data is [var negated, 0, 1, 100 or -100])
+            // A complete, range-free shorthand needs no category or range builders.
+            if (data.Length is 4 or 13 && data[1] == 0 && data[2] == data.Length - 3 &&
+                Utf8ScalarAsciiProjector.TryGetShorthand(data[3..], out var shorthand, out var categoryNegated))
             {
-                Utf8ConstructionScope.Checkpoint();
-                var member = data[3] > 0 ? Utf8SliceShorthand.Space : Utf8SliceShorthand.NonSpace;
-                var members = arena.Allocate<Utf8SliceShorthand>(1, false);
-                members[0] = member;
-                var mask = arena.Allocate<byte>(16, true);
-                var (low, high) = WhitespaceBits(member);
-                BinaryPrimitives.WriteUInt64LittleEndian(mask, low);
-                BinaryPrimitives.WriteUInt64LittleEndian(mask.AsSpan(8), high);
-                return new Utf8SliceNode.SetNode(mask, negated != 0, members, foldCase);
+                var negated = data[0] != 0;
+                if (shorthand == Utf8ScalarAsciiProjector.Shorthand.Whitespace)
+                {
+                    var member = categoryNegated ? Utf8SliceShorthand.NonSpace : Utf8SliceShorthand.Space;
+                    var members = arena.Allocate<Utf8SliceShorthand>(1, false);
+                    members[0] = member;
+                    var mask = arena.Allocate<byte>(16, true);
+                    var (low, high) = WhitespaceBits(member);
+                    BinaryPrimitives.WriteUInt64LittleEndian(mask, low);
+                    BinaryPrimitives.WriteUInt64LittleEndian(mask.AsSpan(8), high);
+                    return new Utf8SliceNode.SetNode(mask, negated, members, foldCase);
+                }
+
+                var categoryMask = shorthand == Utf8ScalarAsciiProjector.Shorthand.Word
+                    ? Utf8SliceScalarClasses.WordCategories
+                    : 1u << (int)UnicodeCategory.DecimalDigitNumber;
+                var table = Utf8SliceCategoryTable.Create(categoryMask, []);
+                var categories = arena.Allocate<Utf8SliceNode.CategorySetMember>(1, true);
+                categories[0] = new(table, categoryNegated);
+                return new Utf8SliceNode.CategorySetNode(arena.Allocate<byte>(16, true), negated, [], categories, foldCase);
             }
             // A complete ASCII definition needs only the published mask.
             // The final endpoint cheaply screens the usual wider definitions.

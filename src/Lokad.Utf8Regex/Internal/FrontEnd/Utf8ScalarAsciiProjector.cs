@@ -229,13 +229,13 @@ internal static class Utf8ScalarAsciiProjector
         // A pure double negation denotes its positive shorthand. Mixed ASCII
         // exclusions must remain in the mask, e.g. [^\D0] excludes zero.
         var collapse = ranges.IsEmpty && negated && categoryNegated;
-        var whitespace = ranges.IsEmpty && shorthand == 2;
+        var whitespace = ranges.IsEmpty && shorthand == Shorthand.Whitespace;
         var maskNegated = whitespace ? effectiveNegation : collapse ? false : negated;
         var (low, high) = shorthand switch
         {
-            0 => (Utf8AsciiBytePredicates.DecimalMask, 0UL),
-            1 => (Utf8AsciiBytePredicates.WordSearch.Mask0, Utf8AsciiBytePredicates.WordSearch.Mask1),
-            2 => (Utf8AsciiBytePredicates.WhitespaceMask, 0UL),
+            Shorthand.Decimal => (Utf8AsciiBytePredicates.DecimalMask, 0UL),
+            Shorthand.Word => (Utf8AsciiBytePredicates.WordSearch.Mask0, Utf8AsciiBytePredicates.WordSearch.Mask1),
+            Shorthand.Whitespace => (Utf8AsciiBytePredicates.WhitespaceMask, 0UL),
             _ => (0UL, 0UL),
         };
         if (categoryNegated && !whitespace && !collapse)
@@ -247,25 +247,29 @@ internal static class Utf8ScalarAsciiProjector
         return true;
     }
 
-    private static bool TryGetShorthand(ReadOnlySpan<int> categories, out int shorthand, out bool negated)
+    internal enum Shorthand { None, Decimal, Word, Whitespace }
+
+    internal static bool TryGetShorthand(ReadOnlySpan<int> categories, out Shorthand shorthand, out bool negated)
     {
-        shorthand = -1; negated = false;
+        shorthand = Shorthand.None;
+        negated = false;
         if (categories.IsEmpty) return true;
         Utf8ConstructionScope.Checkpoint();
         if (categories.Length == 1 && categories[0] is 9 or -9 or 100 or -100)
         {
-            shorthand = Math.Abs(categories[0]) == 9 ? 0 : 2;
+            shorthand = categories[0] is 9 or -9 ? Shorthand.Decimal : Shorthand.Whitespace;
             negated = categories[0] < 0;
             return true;
         }
         if (categories.SequenceEqual([0, 2, 4, 5, 3, 1, 6, 9, 19, 0]))
         {
-            shorthand = 1;
+            shorthand = Shorthand.Word;
             return true;
         }
         if (categories.SequenceEqual([0, -2, -4, -5, -3, -1, -6, -9, -19, 0]))
         {
-            shorthand = 1; negated = true;
+            shorthand = Shorthand.Word;
+            negated = true;
             return true;
         }
         return false;
