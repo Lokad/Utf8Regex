@@ -1,4 +1,3 @@
-using System.Reflection;
 using System.Text;
 using System.Text.RegularExpressions;
 using Lokad.Utf8Regex.Internal.Diagnostics;
@@ -11,9 +10,6 @@ namespace Lokad.Utf8Regex.Tests;
 
 public sealed class Utf8StructuralInvocationTests
 {
-    private static Utf8PreparedRegex Prepared(Utf8Regex regex) =>
-        (Utf8PreparedRegex)typeof(Utf8Regex).GetProperty("PreparedRegex", BindingFlags.NonPublic | BindingFlags.Instance)!.GetValue(regex)!;
-
     private static PreparedSearcher Searcher(int kind) => kind switch {
         0 => new(new PreparedSubstringSearch("target"u8.ToArray(), false), false),
         1 => new(new PreparedSubstringSearch("TARGET"u8.ToArray(), true), true),
@@ -59,7 +55,7 @@ public sealed class Utf8StructuralInvocationTests
         Assert.True(found);
         Assert.Equal(3, raw.Index);
         var regex = new Utf8Regex("abcde|d", options: RegexOptions.CultureInvariant | (folded ? RegexOptions.IgnoreCase : RegexOptions.None));
-        Assert.Equal(Utf8ExecutionLimitKind.None, Utf8SearchExecutor.TryFindLiteralFamily(Prepared(regex).SearchPlan,
+        Assert.Equal(Utf8ExecutionLimitKind.None, Utf8SearchExecutor.TryFindLiteralFamily(regex.Inspection.PreparedRegex.SearchPlan,
             "abcde"u8, 0, 5, true, ref invocation, out var execution, out found));
         Assert.True(found);
         Assert.Equal(0, execution.Index);

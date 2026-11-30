@@ -16,8 +16,7 @@ public sealed class Utf8ScalarProgramMetadataTests
         using var owner = Utf8ConstructionScope.Enter();
         var regex = new Utf8Regex(pattern);
         Assert.True(regex.Pattern.Length > 0);
-        var prepared = (Lokad.Utf8Regex.Internal.Planning.Utf8PreparedRegex)typeof(Utf8Regex)
-            .GetProperty("PreparedRegex", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!.GetValue(regex)!;
+        var prepared = regex.Inspection.PreparedRegex;
         var program = Assert.IsType<Utf8SliceProgram>(prepared.ScalarProgram);
         Assert.True(owner.Budget.ReservedBytes >= 128ul);
         switch (type)

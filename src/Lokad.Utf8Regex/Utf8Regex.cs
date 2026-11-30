@@ -35,7 +35,10 @@ public sealed partial class Utf8Regex : IDisposable
 
     private static TimeSpan s_defaultMatchTimeout = Regex.InfiniteMatchTimeout;
 
-    private readonly Utf8RegexProgram _program;
+    private readonly Utf8PreparedRegex _preparedRegex;
+    private readonly Utf8CompiledEngineKind _compiledEngineKind;
+    private readonly Utf8LiteralCompiledEngineRuntime? _literalRuntime;
+    private readonly Utf8CaptureCatalog _captureCatalog;
     private readonly int _asciiLiteralCountAnchorOffset;
     private readonly bool _canUseLiteralForValueSlots;
     private readonly bool _canUseUnmeteredScalarBoundaryLiterals;
@@ -91,15 +94,16 @@ public sealed partial class Utf8Regex : IDisposable
             var proofTier = canTierUp && matchTimeout == Regex.InfiniteMatchTimeout && !HasFiniteExecutionLimits
                 ? sharedBranchTier ? Utf8BoundedProgramEmitter.Compilation.TieredBranches : Utf8BoundedProgramEmitter.Compilation.Tiered
                 : Utf8BoundedProgramEmitter.Compilation.None;
-            _program = Utf8RegexProgram.Compile(pattern, options, prepareRuntime: !HasFiniteExecutionLimits, out var root, proofTier);
-            var preparedRegex = _program.PreparedRegex;
+            (_preparedRegex, _compiledEngineKind, _literalRuntime, _captureCatalog) =
+                CompileProgram(pattern, options, prepareRuntime: !HasFiniteExecutionLimits, out var root, proofTier);
+            var preparedRegex = _preparedRegex;
             _asciiLiteralCountAnchorOffset =
                 matchTimeout == Regex.InfiniteMatchTimeout &&
                 IsPlainAsciiLiteral(pattern, preparedRegex, options) &&
                 preparedRegex.LiteralUtf8 is { } asciiLiteral
                     ? Utf8AsciiExactLiteralCountExecutor.SelectRarestAnchorOffset(asciiLiteral)
                     : -1;
-            _requiresKelvinSignFallback = RequiresKelvinSignFallback(_program.PreparedRegex);
+            _requiresKelvinSignFallback = RequiresKelvinSignFallback(preparedRegex);
             _invariantCyrillicLiteralCountStrategy =
                 Utf8InvariantCyrillicLiteralCountStrategy.TryCreate(
                     pattern,
@@ -131,7 +135,7 @@ public sealed partial class Utf8Regex : IDisposable
                     ? !ownedSliceProgram.IsNonBacktracking && hasScalarBoundaryLiterals
                     : CanUseNativeLiteralSearch(ownedSliceProgram, maximumAlternatives: 8));
             if (hasScalarBoundaryLiterals && matchTimeout == Regex.InfiniteMatchTimeout &&
-                _program.CompiledEngineRuntime is { } literalRuntime)
+                _literalRuntime is { } literalRuntime)
             {
                 _canUseUnmeteredScalarBoundaryLiterals = true;
                 _scalarBoundaryLiteralFamilyCounter = literalRuntime._emittedLiteralFamilyCounter;
@@ -231,22 +235,17 @@ public sealed partial class Utf8Regex : IDisposable
     /// <summary>Gets the invocation resource policy.</summary>
     public Utf8ResourcePolicy ResourcePolicy => InvocationLimits.ToResourcePolicy();
 
-    private Utf8PreparedRegex _preparedRegex => _program.PreparedRegex;
-
-
-    private Utf8LiteralCompiledEngineRuntime _compiledEngineRuntime => _program.CompiledEngineRuntime ??
+    private Utf8LiteralCompiledEngineRuntime _compiledEngineRuntime => _literalRuntime ??
         throw new InvalidOperationException("This expression executes without an unmetered specialized runtime.");
 
-    private int[] _groupNumbers => _program.CaptureCatalog.GroupNumbers;
+    private int[] _groupNumbers => _captureCatalog.GroupNumbers;
 
-    private string[] _groupNames => _program.CaptureCatalog.GroupNames;
+    private string[] _groupNames => _captureCatalog.GroupNames;
 
     private ref readonly Utf8AnchoredLiteralPlan _anchoredLiteral =>
         ref _preparedRegex.AnchoredLiteral;
 
     private NativeExecutionKind ExecutionKind => _preparedRegex.ExecutionKind;
-
-    private Utf8PreparedRegex PreparedRegex => _preparedRegex;
 
     internal Utf8RegexInspection Inspection => new(this);
 
@@ -257,9 +256,6 @@ public sealed partial class Utf8Regex : IDisposable
 
 
     private Utf8SearchPortfolioKind SearchPortfolioKind => _preparedRegex.SearchPlan.PortfolioKind;
-
-    private Utf8CompiledEngineKind CompiledEngineKind => _program.CompiledEngineKind;
-
 
     private static void ValidateOptions(RegexOptions options)
     {
@@ -282,7 +278,7 @@ public sealed partial class Utf8Regex : IDisposable
         // Qualified native invocation routes run before this selector. Other
         // shortcuts must not bypass a finite deadline or restart it after work.
         if (HasFiniteExecutionLimits || MatchTimeout != Regex.InfiniteMatchTimeout) return _ownedSliceProgram;
-        if (CompiledEngineKind == Utf8CompiledEngineKind.FallbackRegex) return _ownedSliceProgram;
+        if (_compiledEngineKind == Utf8CompiledEngineKind.FallbackRegex) return _ownedSliceProgram;
         // ASCII folded literals cannot start or end inside a UTF-8 scalar.
         // Their non-ASCII fold partner (Kelvin sign) is checked below; unrelated
         // Unicode elsewhere in the subject does not require scalar discovery.
@@ -1188,7 +1184,7 @@ public sealed partial class Utf8Regex : IDisposable
     {
         // Split segments are match-delimited gaps. Grouped literal shapes use
         // the same group-agnostic cursors as ungrouped literals.
-        return CompiledEngineKind switch
+        return _compiledEngineKind switch
         {
             Utf8CompiledEngineKind.ExactLiteral => true,
             Utf8CompiledEngineKind.LiteralFamily => true,
@@ -1199,8 +1195,8 @@ public sealed partial class Utf8Regex : IDisposable
     internal bool TryGetSmallAsciiLiteralFamilySearch(out PreparedSmallAsciiLiteralFamilySearch search)
     {
         if (MatchTimeout != Regex.InfiniteMatchTimeout ||
-            CompiledEngineKind != Utf8CompiledEngineKind.LiteralFamily ||
-            _program.CompiledEngineRuntime is not { } literalFamilyRuntime)
+            _compiledEngineKind != Utf8CompiledEngineKind.LiteralFamily ||
+            _literalRuntime is not { } literalFamilyRuntime)
         {
             search = default;
             return false;

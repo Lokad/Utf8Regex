@@ -1,5 +1,4 @@
 using System.Buffers;
-using System.Reflection;
 using System.Text;
 using System.Text.RegularExpressions;
 using Lokad.Utf8Regex.Internal.Diagnostics;
@@ -78,8 +77,7 @@ public sealed class Utf8ScalarCountTests
         var input = Encoding.UTF8.GetBytes("é😀𐐀a");
         var deadline = finite ? Utf8ExecutionDeadline.Start(TimeSpan.FromSeconds(10)) : Utf8ExecutionDeadline.Infinite;
         Assert.Equal(5, runtime.Count(input, deadline));
-        var prepared = Assert.IsType<Lokad.Utf8Regex.Internal.Planning.Utf8PreparedRegex>(typeof(Utf8Regex)
-            .GetProperty("PreparedRegex", BindingFlags.NonPublic | BindingFlags.Instance)?.GetValue(regex));
+        var prepared = regex.Inspection.PreparedRegex;
         var cursor = Utf8CompiledOperationCursorFactory.CreateMatchCursor(prepared, input, deadline);
         int[] bytes = [0, 2, 6, 10, 11];
         for (var index = 0; index < bytes.Length; index++)

@@ -1,7 +1,5 @@
 using System.Text;
 using System.Text.RegularExpressions;
-using Lokad.Utf8Regex.Internal.Execution;
-using Lokad.Utf8Regex.Internal.FrontEnd;
 
 namespace Lokad.Utf8Regex.Tests;
 
@@ -32,13 +30,6 @@ public sealed class Utf8SharedCaptureMetadataTests
         string pattern, string subject, string replacement, bool compiled)
     {
         var options = RegexOptions.CultureInvariant | (compiled ? RegexOptions.Compiled : RegexOptions.None);
-        var program = Utf8RegexProgram.Compile(new Utf8ConstructionPattern(pattern), options, prepareRuntime: true, out _);
-        var catalog = program.PreparedRegex.SemanticRegex.CaptureCatalog!;
-        Assert.NotNull(catalog); Assert.Same(catalog, program.CaptureCatalog);
-        // Program metadata borrows the canonical catalog directly. Public name-array
-        // copies, sparse lookups, captures and replacement below share its data.
-        Assert.Same(catalog, program.PreparedRegex.ScalarProgram?.CaptureCatalog);
-
         // These expressions capture whole scalars, so BCL metadata and returned
         // text overlap the UTF-8 contract, including supplementary literals.
         var oracle = new Regex(pattern, options);
@@ -53,6 +44,7 @@ public sealed class Utf8SharedCaptureMetadataTests
         var actual = Utf8MatchSequence.First(regex.CreateMatchCursor(input)); var expected = oracle.Match(subject);
         var preparedCatalog = regex.Inspection.PreparedRegex.SemanticRegex.CaptureCatalog;
         Assert.NotNull(preparedCatalog);
+        Assert.Same(preparedCatalog, regex.Inspection.AvailableOwnedSliceProgram.CaptureCatalog);
         Assert.Equal(preparedCatalog.GroupNumbers.Length - 1, regex.Inspection.AvailableOwnedSliceProgram.GroupCount);
 
         Assert.Same(regex.Inspection.PreparedRegex.ScalarProgram, regex.Inspection.AvailableOwnedSliceProgram);

@@ -11,9 +11,7 @@ namespace Lokad.Utf8Regex.Tests;
 
 public sealed class Utf8LiteralRuntimeAdmissionTests
 {
-    private static Utf8PreparedRegex Plan(string pattern) => (Utf8PreparedRegex)typeof(Utf8Regex)
-        .GetProperty("PreparedRegex", BindingFlags.Instance | BindingFlags.NonPublic)!
-        .GetValue(new Utf8Regex(pattern, options: RegexOptions.CultureInvariant))!;
+    private static Utf8PreparedRegex Plan(string pattern) => new Utf8Regex(pattern, options: RegexOptions.CultureInvariant).Inspection.PreparedRegex;
     private static object? Field(object instance, string name) => instance.GetType()
         .GetField(name, BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(instance);
     private static Utf8LiteralCompiledEngineRuntime Create(Utf8PreparedRegex plan, bool reverse) =>

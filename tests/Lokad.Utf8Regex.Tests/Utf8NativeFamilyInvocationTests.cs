@@ -1,4 +1,3 @@
-using System.Reflection;
 using System.Text;
 using System.Text.RegularExpressions;
 using Lokad.Utf8Regex.Internal.Diagnostics;
@@ -11,9 +10,6 @@ namespace Lokad.Utf8Regex.Tests;
 
 public sealed class Utf8NativeFamilyInvocationTests
 {
-    private static Utf8PreparedRegex Prepared(Utf8Regex regex) =>
-        (Utf8PreparedRegex)typeof(Utf8Regex).GetProperty("PreparedRegex", BindingFlags.NonPublic | BindingFlags.Instance)!.GetValue(regex)!;
-
     private static Utf8SearchPlan Plan(byte[][] literals, bool folded = false, byte[]? trailing = null) =>
         Utf8SearchPlan.Prepare(new(folded ? Utf8SearchKind.AsciiFoldedByteLiterals : Utf8SearchKind.ExactAsciiLiterals)
         { AlternateLiteralsUtf8 = literals, TrailingLiteralUtf8 = trailing });
@@ -38,7 +34,7 @@ public sealed class Utf8NativeFamilyInvocationTests
         // Exercise reverse discovery with the same immutable family facts. Some
         // public RTL front ends deliberately retain their owned scalar route.
         var regex = new Utf8Regex(pattern, options: options & ~RegexOptions.RightToLeft);
-        var plan = Prepared(regex).SearchPlan;
+        var plan = regex.Inspection.PreparedRegex.SearchPlan;
         Assert.NotNull(plan.AlternateLiteralsUtf8);
         const string text = "abcde cab AB caféteria café noir! xa-b a-b b niño 😀é 😀 中";
         var input = Encoding.UTF8.GetBytes(text);
@@ -205,7 +201,7 @@ public sealed class Utf8NativeFamilyInvocationTests
     public void CountNeverPublishesPartialSuccessAndKeepsOneBudgetAcrossMatches(bool reverse, bool folded)
     {
         var regex = new Utf8Regex("target|needle", options: RegexOptions.CultureInvariant | (folded ? RegexOptions.IgnoreCase : RegexOptions.None));
-        var plan = Prepared(regex).SearchPlan;
+        var plan = regex.Inspection.PreparedRegex.SearchPlan;
         var input = Encoding.UTF8.GetBytes("é target 中 needle 😀 target");
         var baseline = new Utf8SliceInvocation(new(0, 7), Regex.InfiniteMatchTimeout, default);
         Assert.Equal(Utf8ExecutionLimitKind.None, Utf8BackendInstructionExecutor.TryCountNativeLiteralMatches(plan, input,
@@ -253,7 +249,7 @@ public sealed class Utf8NativeFamilyInvocationTests
         var input = Encoding.UTF8.GetBytes(text);
         var invocation = new Utf8SliceInvocation(metered ? new(0, 0) : Utf8ExecutionLimits.Unlimited,
             Regex.InfiniteMatchTimeout, default);
-        var cursor = new Utf8OperationMatchCursor(input, Prepared(regex), invocation).WithLiteralStartFloor(10);
+        var cursor = new Utf8OperationMatchCursor(input, regex.Inspection.PreparedRegex, invocation).WithLiteralStartFloor(10);
         foreach (Match expected in new Regex(regex.Pattern, RegexOptions.CultureInvariant).Matches(text, 9))
         {
             Assert.True(cursor.MoveNext());
@@ -275,7 +271,7 @@ public sealed class Utf8NativeFamilyInvocationTests
     public void LegacyDeadlineFinderExpiresWithoutChangingScanState(bool hit)
     {
         var regex = new Utf8Regex("target|needle", options: RegexOptions.CultureInvariant);
-        var plan = Prepared(regex).SearchPlan;
+        var plan = regex.Inspection.PreparedRegex.SearchPlan;
         var input = Encoding.UTF8.GetBytes(new string('x', 320000) + (hit ? "target" : ""));
         var state = default(PreparedMultiLiteralScanState);
         var deadline = Utf8ExecutionDeadline.Start(TimeSpan.FromMilliseconds(50));
@@ -528,7 +524,7 @@ public sealed class Utf8NativeFamilyInvocationTests
         var regex = new Utf8Regex("target|needle", options: RegexOptions.CultureInvariant | (folded ? RegexOptions.IgnoreCase : RegexOptions.None));
         var input = Encoding.UTF8.GetBytes(new string('x', 320000));
         var invocation = new Utf8SliceInvocation(new(0, 7), Regex.InfiniteMatchTimeout, default);
-        var cursor = new Utf8OperationMatchCursor(input, Prepared(regex), invocation);
+        var cursor = new Utf8OperationMatchCursor(input, regex.Inspection.PreparedRegex, invocation);
         Assert.False(cursor.MoveNext());
         var first = cursor.DiagnosticCheckpointCount;
         Assert.False(cursor.MoveNext());
@@ -542,7 +538,7 @@ public sealed class Utf8NativeFamilyInvocationTests
     {
         using var checkpointObservation = global::Lokad.Utf8Regex.Internal.Diagnostics.Utf8SearchDiagnosticsSession.Start();
         var regex = new Utf8Regex("absent|a", options: RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
-        var plan = Prepared(regex).SearchPlan;
+        var plan = regex.Inspection.PreparedRegex.SearchPlan;
         var small = new Utf8SliceInvocation(new(0, 7), Regex.InfiniteMatchTimeout, default);
         var large = new Utf8SliceInvocation(new(0, 7), Regex.InfiniteMatchTimeout, default);
         var smallInput = Encoding.UTF8.GetBytes(new string('a', 16384));

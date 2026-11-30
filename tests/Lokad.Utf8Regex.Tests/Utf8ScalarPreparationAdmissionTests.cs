@@ -1,4 +1,3 @@
-using System.Reflection;
 using System.Text.RegularExpressions;
 using Lokad.Utf8Regex.Internal.Execution;
 using Lokad.Utf8Regex.Internal.FrontEnd;
@@ -18,11 +17,9 @@ public sealed class Utf8ScalarPreparationAdmissionTests
         var options = RegexOptions.CultureInvariant | (compiled ? RegexOptions.Compiled : 0) |
             (nonBacktracking ? RegexOptions.NonBacktracking : 0);
         var regex = new Utf8Regex("(?<x>.){2}", options: options);
-        var publicProgram = (Utf8RegexProgram)typeof(Utf8Regex)
-            .GetField("_program", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(regex)!;
-        var scalar = publicProgram.PreparedRegex.ScalarProgram;
+        var scalar = regex.Inspection.PreparedRegex.ScalarProgram;
         Assert.NotNull(scalar);
-        Assert.Same(scalar, typeof(Utf8Regex).GetField("_ownedSliceProgram", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(regex));
+        Assert.Same(scalar, regex.Inspection.AvailableOwnedSliceProgram);
         var detailed = Utf8MatchSequence.First(regex.CreateMatchCursor("\U0001f600\U00010400"u8.ToArray()));
         Assert.True(detailed.Success);
         Assert.Equal((0, 8), (detailed.Value.StartOffsetInBytes, (detailed.Value.EndOffsetInBytes - detailed.Value.StartOffsetInBytes)));
@@ -51,11 +48,8 @@ public sealed class Utf8ScalarPreparationAdmissionTests
     public void CompiledHintKeepsItsCaptureWritingLazyLoopRouting(bool compiled)
     {
         var options = RegexOptions.CultureInvariant | (compiled ? RegexOptions.Compiled : 0);
-        var program = Utf8RegexProgram.Compile(new Utf8ConstructionPattern("(?<x>a){0,2}?b"),
-            options, prepareRuntime: true, out _);
-        Assert.NotNull(program.PreparedRegex.ScalarProgram);
-        Assert.Equal(compiled, program.PreparedRegex.ScalarProgram.UsesInterpretedLazyLoopSemantics);
         var regex = new Utf8Regex("(?<x>a){0,2}?b", options: options);
+        Assert.Equal(compiled, regex.Inspection.AvailableOwnedSliceProgram.UsesInterpretedLazyLoopSemantics);
         var match = Utf8MatchSequence.First(regex.CreateMatchCursor("aab"u8.ToArray()));
         Assert.True(match.Success);
         Assert.Equal(2, match.GetCaptures(regex.GroupNumberFromUtf8Name("x"u8)).Length);

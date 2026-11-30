@@ -21,7 +21,7 @@ public sealed partial class Utf8Regex
             catch (Utf8ExecutionDeadlineExpiredException) { throw CreateMatchTimeoutException(input); }
         }
         programMemory?.AcquireUse();
-        var output = captures[..Math.Min(captures.Length, _program.CaptureCatalog.GroupNumbers.Length)];
+        var output = captures[..Math.Min(captures.Length, _captureCatalog.GroupNumbers.Length)];
         workingMemoryAllowance ??= programMemory?.Allowance;
         try
         {

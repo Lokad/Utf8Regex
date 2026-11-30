@@ -1,4 +1,3 @@
-using System.Reflection;
 using System.Text;
 using System.Text.RegularExpressions;
 using Lokad.Utf8Regex.Internal.Diagnostics;
@@ -14,7 +13,7 @@ public sealed class Utf8OffsetEnumerationInvocationTests
         @"(a|b)*c", @"(?i:a+)", "abc", "é", "(?:ab|xy)", "(?i:ab|xy)", "a.{0,4}b",
         "(?:get|set)[A-Z][A-Za-z0-9_]*", "ab[0-9]{1,2}d", "^abc", "abc$", @"abc\z", "", "(?:|ab)", @"\G(ab)", @"(?=(.))"];
     private static Utf8PreparedRegex Prepared(Utf8Regex regex) =>
-        (Utf8PreparedRegex)typeof(Utf8Regex).GetProperty("PreparedRegex", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(regex)!;
+        regex.Inspection.PreparedRegex;
 
     public static IEnumerable<object[]> Modes()
     {

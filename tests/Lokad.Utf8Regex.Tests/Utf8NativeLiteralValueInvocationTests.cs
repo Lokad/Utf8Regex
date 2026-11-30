@@ -1,4 +1,3 @@
-using System.Reflection;
 using System.Text;
 using System.Text.RegularExpressions;
 using Lokad.Utf8Regex.Internal.Diagnostics;
@@ -41,9 +40,6 @@ public sealed class Utf8NativeLiteralValueInvocationTests
         }
     }
 
-    private static Utf8PreparedRegex Prepared(Utf8Regex regex) =>
-        (Utf8PreparedRegex)typeof(Utf8Regex).GetProperty("PreparedRegex", BindingFlags.NonPublic | BindingFlags.Instance)!.GetValue(regex)!;
-
     public static IEnumerable<object[]> InterruptedOperations()
     {
         foreach (var pattern in new[] { "target", "café", @"\btarget\b", "TARGET" })
@@ -65,7 +61,7 @@ public sealed class Utf8NativeLiteralValueInvocationTests
         {
             MatchTimeout = expire ? TimeSpan.FromMilliseconds(200) : Regex.InfiniteMatchTimeout
         });
-        Assert.Contains(Prepared(regex).ExecutionKind, new[] {
+        Assert.Contains(regex.Inspection.PreparedRegex.ExecutionKind, new[] {
             NativeExecutionKind.ExactAsciiLiteral, NativeExecutionKind.ExactUtf8Literal, NativeExecutionKind.AsciiLiteralIgnoreCase });
         var input = Encoding.UTF8.GetBytes(new string('x', 320000));
         using var source = new CancellationTokenSource();
@@ -146,7 +142,7 @@ public sealed class Utf8NativeLiteralValueInvocationTests
     {
         using var checkpointObservation = global::Lokad.Utf8Regex.Internal.Diagnostics.Utf8SearchDiagnosticsSession.Start();
         var regex = new Utf8Regex("target", options: RegexOptions.CultureInvariant | (folded ? RegexOptions.IgnoreCase : RegexOptions.None));
-        var plan = Prepared(regex).SearchPlan;
+        var plan = regex.Inspection.PreparedRegex.SearchPlan;
         var input = Encoding.UTF8.GetBytes("é target 中 TARGET 😀 target " + new string('x', 10000));
         var baseline = new Utf8SliceInvocation(new(0, 7), Regex.InfiniteMatchTimeout, default);
         Utf8SliceBufferWork.Checkpoint(ref baseline);
@@ -166,7 +162,7 @@ public sealed class Utf8NativeLiteralValueInvocationTests
     public void DeadlineOnlyRuntimeConsumersBorrowAlreadyExpiredCallerDeadline(bool reverse, string operation)
     {
         var regex = new Utf8Regex("target", options: RegexOptions.CultureInvariant);
-        var plan = Prepared(regex);
+        var plan = regex.Inspection.PreparedRegex;
         var runtime = Utf8LiteralCompiledEngineRuntime.Create(Utf8CompiledEngineSelector.Select(plan), plan, reverse);
         var deadline = Utf8ExecutionDeadline.Start(TimeSpan.FromMilliseconds(1));
         // TickCount64 can stay unchanged during a 10 ms sleep on Windows.

@@ -1,7 +1,5 @@
-using System.Reflection;
 using System.Text;
 using System.Text.RegularExpressions;
-using Lokad.Utf8Regex.Internal.Execution;
 
 namespace Lokad.Utf8Regex.Tests;
 
@@ -34,10 +32,8 @@ public sealed class Utf8FixedPolicyPreparationTests
                     MatchTimeout = Regex.InfiniteMatchTimeout,
                     ResourcePolicy = policy
                 });
-                var program = (Utf8RegexProgram)typeof(Utf8Regex)
-                    .GetField("_program", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(regex)!;
-                Assert.Null(program.CompiledEngineRuntime);
-                Assert.NotNull(program.PreparedRegex.ScalarProgram);
+                Assert.Null(regex.Inspection.CompiledRuntime);
+                Assert.NotNull(regex.Inspection.PreparedRegex.ScalarProgram);
                 Assert.Equal(options, regex.Options);
                 Assert.True(regex.IsMatch(input));
                 Assert.Equal(baseline.Count(input), regex.Count(input));

@@ -1,4 +1,3 @@
-using System.Reflection;
 using System.Text;
 using System.Text.RegularExpressions;
 using Lokad.Utf8Regex.Internal.Diagnostics;
@@ -100,9 +99,6 @@ public sealed class Utf8NativeLiteralInvocationTests
         => Utf8SearchPlan.Prepare(new(folded ? Utf8SearchKind.AsciiFoldedByteLiteral : Utf8SearchKind.ExactAsciiLiteral)
         { LiteralUtf8 = literal, TrailingLiteralUtf8 = trailing });
 
-    private static Utf8PreparedRegex Prepared(Utf8Regex regex)
-        => Assert.IsType<Utf8PreparedRegex>(typeof(Utf8Regex).GetProperty("PreparedRegex", BindingFlags.NonPublic | BindingFlags.Instance)?.GetValue(regex));
-
     public static IEnumerable<object[]> SearchCases()
     {
         foreach (var length in new[] { 1, 2, 15, 16, 17, 2047, 2048, 2049, 8193 })
@@ -190,7 +186,7 @@ public sealed class Utf8NativeLiteralInvocationTests
         var options = RegexOptions.CultureInvariant | (reverse ? RegexOptions.RightToLeft : RegexOptions.None);
         var regex = new Utf8Regex(pattern, options: options);
         var input = Encoding.UTF8.GetBytes(text);
-        var cursor = new Utf8OperationMatchCursor(input, Prepared(regex), reverse, new Utf8SliceInvocation(new(0, 0), Regex.InfiniteMatchTimeout, CancellationToken.None));
+        var cursor = new Utf8OperationMatchCursor(input, regex.Inspection.PreparedRegex, reverse, new Utf8SliceInvocation(new(0, 0), Regex.InfiniteMatchTimeout, CancellationToken.None));
         foreach (Match expected in new Regex(pattern, options).Matches(text))
         {
             Assert.True(cursor.MoveNext());
@@ -232,7 +228,7 @@ public sealed class Utf8NativeLiteralInvocationTests
             MatchTimeout = TimeSpan.FromSeconds(10)
         });
         var oracle = new Regex(pattern, options, TimeSpan.FromSeconds(10));
-        Assert.True(Prepared(regex).HasLiteralPlan);
+        Assert.True(regex.Inspection.PreparedRegex.HasLiteralPlan);
         // Owned graph admission and verifier preparation borrow the scalar tree.
         Assert.True(regex.Inspection.PreparedRegex.ScalarProgram is not null);
         if (pattern.Length == 0)
@@ -252,7 +248,7 @@ public sealed class Utf8NativeLiteralInvocationTests
             (compiled ? RegexOptions.Compiled : RegexOptions.None);
         var regex = new Utf8Regex(pattern, options: options);
         var oracle = new Regex(pattern, options).Match("ab");
-        Assert.False(Prepared(regex).HasLiteralPlan);
+        Assert.False(regex.Inspection.PreparedRegex.HasLiteralPlan);
         Assert.True(Utf8MatchSequence.First(regex.CreateMatchCursor("ab"u8.ToArray())).TryGetGroup(1, out var actual));
         Assert.Equal(oracle.Groups["x"].Value, System.Text.Encoding.UTF8.GetString(Utf8MatchSequence.First(regex.CreateMatchCursor("ab"u8.ToArray())).GetGroupMemory(regex.GroupNumberFromUtf8Name("x"u8)).Span));
         Assert.Equal(oracle.Groups["x"].Captures.Count, Utf8MatchSequence.First(regex.CreateMatchCursor("ab"u8.ToArray())).GetCaptures(regex.GroupNumberFromUtf8Name("x"u8)).Length);

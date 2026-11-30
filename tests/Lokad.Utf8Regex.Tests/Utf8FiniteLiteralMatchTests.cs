@@ -1,4 +1,3 @@
-using System.Reflection;
 using System.Text;
 using System.Text.RegularExpressions;
 using Lokad.Utf8Regex.Internal.Diagnostics;
@@ -246,8 +245,7 @@ public sealed class Utf8FiniteLiteralMatchTests
             }
         });
         var input = Encoding.UTF8.GetBytes(new string('é', 160000) + "needle");
-        var prepared = (Utf8PreparedRegex)typeof(Utf8Regex)
-            .GetProperty("PreparedRegex", BindingFlags.NonPublic | BindingFlags.Instance)!.GetValue(regex)!;
+        var prepared = regex.Inspection.PreparedRegex;
         var discovery = new Utf8SliceInvocation(new(0, 0), Regex.InfiniteMatchTimeout, default);
         Assert.Equal(Utf8ExecutionLimitKind.None, Utf8SearchExecutor.TryFindNativeLiteralMatch(prepared.SearchPlan,
             input, 0, input.Length, false, ref discovery, out var selected, out var found));

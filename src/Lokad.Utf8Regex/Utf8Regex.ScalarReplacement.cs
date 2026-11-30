@@ -36,7 +36,7 @@ public sealed partial class Utf8Regex
             !input.Overlaps(destination);
         var writer = publishRanges ? null : Utf8SliceByteOutputBuffer.Create(initialInvocation);
         ref var invocation = ref (writer is null ? ref initialInvocation : ref writer.Invocation);
-        var expansion = new Utf8SliceTemplateExpansion(replacement, _program.CaptureCatalog);
+        var expansion = new Utf8SliceTemplateExpansion(replacement, _captureCatalog);
         var ranges = new Utf8ReplacementRangeLedger();
         var outputLength = (long)input.Length;
         var slots = Utf8SliceSlots.Empty;

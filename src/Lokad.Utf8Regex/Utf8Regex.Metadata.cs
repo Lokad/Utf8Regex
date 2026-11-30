@@ -9,7 +9,7 @@ public sealed partial class Utf8Regex
     /// <remarks>Sparse numbers and repeated declarations of a shared slot do not add slots. Match participation does not affect this count.</remarks>
     public int CaptureGroupCount
     {
-        get { using var use = _programMemory?.Enter(); return _program.CaptureCatalog.GroupNumbers.Length - 1; }
+        get { using var use = _programMemory?.Enter(); return _captureCatalog.GroupNumbers.Length - 1; }
     }
 
     /// <summary>Gets the group number for a compact capture slot, including slot zero.</summary>
@@ -17,7 +17,7 @@ public sealed partial class Utf8Regex
     public int GroupNumberFromCaptureSlot(int captureSlot)
     {
         using var use = _programMemory?.Enter();
-        var numbers = _program.CaptureCatalog.GroupNumbers;
+        var numbers = _captureCatalog.GroupNumbers;
         if ((uint)captureSlot >= (uint)numbers.Length) throw new ArgumentOutOfRangeException(nameof(captureSlot));
         return numbers[captureSlot];
     }
@@ -29,7 +29,7 @@ public sealed partial class Utf8Regex
     {
         cancellationToken.ThrowIfCancellationRequested();
         using var use = _programMemory?.Enter();
-        var names = _program.CaptureCatalog.GroupNames;
+        var names = _captureCatalog.GroupNames;
         if ((uint)captureSlot >= (uint)names.Length) throw new ArgumentOutOfRangeException(nameof(captureSlot));
         return Utf8PatternMetadata.TryCopy(new Utf8ConstructionPattern(names[captureSlot]), destination,
             out bytesRequired, cancellationToken);
@@ -41,7 +41,7 @@ public sealed partial class Utf8Regex
     {
         cancellationToken.ThrowIfCancellationRequested();
         using var use = _programMemory?.Enter();
-        return _program.CaptureCatalog.GroupNumberFromUtf8Name(nameUtf8, cancellationToken);
+        return _captureCatalog.GroupNumberFromUtf8Name(nameUtf8, cancellationToken);
     }
 
     /// <summary>Copies the original pattern as strict UTF-8 into caller-owned storage.</summary>

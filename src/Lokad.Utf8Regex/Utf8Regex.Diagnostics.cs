@@ -30,17 +30,17 @@ public sealed partial class Utf8Regex
         // core's default route selects a native plan for this pattern.
         internal Utf8SliceProgram AvailableOwnedSliceProgram => _owner._ownedSliceProgram;
 
-        public Utf8PreparedRegex PreparedRegex => _owner.PreparedRegex;
+        public Utf8PreparedRegex PreparedRegex => _owner._preparedRegex;
 
         public Utf8SearchPlan SearchPlan => _owner.SearchPlan;
 
         public Utf8SearchPortfolioKind SearchPortfolioKind => _owner.SearchPortfolioKind;
 
-        public Utf8CompiledEngineKind CompiledEngineKind => _owner.CompiledEngineKind;
+        public Utf8CompiledEngineKind CompiledEngineKind => _owner._compiledEngineKind;
 
         // Friend tooling borrows the existing runtime; no replay or extra owner
         // is retained in the shipped matcher.
-        internal Utf8LiteralCompiledEngineRuntime? CompiledRuntime => _owner._program.CompiledEngineRuntime;
+        internal Utf8LiteralCompiledEngineRuntime? CompiledRuntime => _owner._literalRuntime;
 
         public bool HasEmittedLiteralFamily => CompiledRuntime?._emittedLiteralFamilyCounter is not null;
 
