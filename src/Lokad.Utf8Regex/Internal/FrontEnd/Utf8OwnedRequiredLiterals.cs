@@ -11,7 +11,12 @@ namespace Lokad.Utf8Regex.Internal.FrontEnd;
 // byte length as a heuristic, never as a scalar matching width or an origin.
 internal static class Utf8OwnedRequiredLiterals
 {
-    private readonly record struct Frame(Utf8TreeNode Node, int NextChild, bool Entered);
+    private struct Frame(Utf8TreeNode node, int childCount)
+    {
+        internal readonly Utf8TreeNode Node = node;
+        internal readonly int ChildCount = childCount;
+        internal int NextChild;
+    }
 
     public static byte[][]? FindBestRequiredLiteralFamily(Utf8TreeNode node)
     {
@@ -70,54 +75,72 @@ internal static class Utf8OwnedRequiredLiterals
         static void CollectInto(Utf8TreeNode node, Utf8ConstructionBuffer<byte[][]> families,
             bool branch, Utf8ConstructionBudget budget, Utf8ConstructionArena arena)
         {
-            using var frames = Utf8ConstructionFrames<Frame>.Create(budget, new(node, 0, false));
+            var childCount = RequiredChildCount(node);
+            if (childCount == 0)
+            {
+                CollectTerminal(node);
+                return;
+            }
+
+            // Structural nodes delegate to their children. Only those nodes
+            // need continuations; terminal facts are collected at their own depth.
+            using var frames = Utf8ConstructionFrames<Frame>.Create(budget, new(node, childCount));
             while (frames.Count != 0)
             {
                 budget.Checkpoint();
-                var index = frames.Count - 1;
-                var frame = frames[index];
-                node = frame.Node;
-                if (!frame.Entered)
+                ref var frame = ref frames.Peek();
+                if (frame.NextChild == frame.ChildCount)
                 {
-                    frame = frame with { Entered = true };
-                    switch (node.Kind)
+                    frames.Pop();
+                    continue;
+                }
+
+                var child = frame.Node.Child(frame.NextChild++);
+                childCount = RequiredChildCount(child);
+                if (childCount == 0) CollectTerminal(child);
+                else frames.Push(new(child, childCount));
+            }
+
+            void CollectTerminal(Utf8TreeNode terminal)
+            {
+                budget.EnterDepth();
+                try
+                {
+                    budget.Checkpoint();
+                    switch (terminal.Kind)
                     {
-                        case Utf8TreeNodeKind.One when Utf8OwnedFindOptimizations.IsExactLiteral(node):
+                        case Utf8TreeNodeKind.One when Utf8OwnedFindOptimizations.IsExactLiteral(terminal):
                             var one = arena.Allocate<byte[]>(1, false);
-                            one[0] = budget.EncodeUtf8([node.Ch]);
+                            one[0] = budget.EncodeUtf8([terminal.Ch]);
                             families.Add(one);
                             break;
-                        case Utf8TreeNodeKind.Multi:
-                            if (Utf8OwnedFindOptimizations.IsExactLiteral(node))
-                            {
-                                var multi = arena.Allocate<byte[]>(1, false);
-                                multi[0] = node.LiteralUtf8 ?? budget.EncodeUtf8(node.Str);
-                                families.Add(multi);
-                            }
+                        case Utf8TreeNodeKind.Multi when Utf8OwnedFindOptimizations.IsExactLiteral(terminal):
+                            var multi = arena.Allocate<byte[]>(1, false);
+                            multi[0] = terminal.LiteralUtf8 ?? budget.EncodeUtf8(terminal.Str);
+                            families.Add(multi);
                             break;
                         case Utf8TreeNodeKind.Alternate:
-                            var union = UnionCleanBranches(node, budget, arena);
+                            var union = UnionCleanBranches(terminal, budget, arena);
                             if (union is not null) families.Add(union);
                             break;
                         case Utf8TreeNodeKind.Oneloop:
                         case Utf8TreeNodeKind.Onelazy:
                         case Utf8TreeNodeKind.Setloop:
                         case Utf8TreeNodeKind.Setlazy:
-                            if (!branch && node.N > 1 && (!node.IsUnboundedRepeat || node.M > 1)) families.Clear();
+                            if (!branch && terminal.N > 1 && (!terminal.IsUnboundedRepeat || terminal.M > 1)) families.Clear();
                             break;
                     }
                 }
-                var childCount = node.Kind switch
-                {
-                    Utf8TreeNodeKind.Capture or Utf8TreeNodeKind.Group or Utf8TreeNodeKind.Atomic or Utf8TreeNodeKind.Concatenate => node.ChildCount,
-                    Utf8TreeNodeKind.PositiveLookaround when node.ChildCount == 1 => 1,
-                    Utf8TreeNodeKind.Loop or Utf8TreeNodeKind.Lazyloop when node.M > 0 && node.ChildCount == 1 => 1,
-                    _ => 0,
-                };
-                if (frame.NextChild == childCount) { frames.Pop(); continue; }
-                frames[index] = frame with { NextChild = frame.NextChild + 1 };
-                frames.Push(new(node.Child(frame.NextChild), 0, false));
+                finally { budget.LeaveDepth(); }
             }
+
+            static int RequiredChildCount(Utf8TreeNode current) => current.Kind switch
+            {
+                Utf8TreeNodeKind.Capture or Utf8TreeNodeKind.Group or Utf8TreeNodeKind.Atomic or Utf8TreeNodeKind.Concatenate => current.ChildCount,
+                Utf8TreeNodeKind.PositiveLookaround when current.ChildCount == 1 => 1,
+                Utf8TreeNodeKind.Loop or Utf8TreeNodeKind.Lazyloop when current.M > 0 && current.ChildCount == 1 => 1,
+                _ => 0,
+            };
         }
 
         static byte[][]? UnionCleanBranches(Utf8TreeNode node, Utf8ConstructionBudget budget, Utf8ConstructionArena arena)

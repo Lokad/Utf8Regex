@@ -86,6 +86,25 @@ public sealed class Utf8RequiredLiteralAdmissionTests
         Assert.Equal(17, parent.Value);
     }
 
+    [Fact]
+    public void TerminalLiteralInADirtyBranchStillRequiresItsOwnDepth()
+    {
+        var tree = Make(2, 6);
+        using (var denied = new Utf8ConstructionScope(0, ulong.MaxValue, 7))
+        {
+            var failure = Assert.Throws<Utf8ResourceLimitExceededException>(() =>
+                Utf8OwnedRequiredLiterals.FindBestRequiredLiteralFamily(tree));
+            Assert.Equal(Utf8ResourceLimitKind.ConstructionDepth, failure.ResourceKind);
+            Assert.Equal(8ul, failure.Requested);
+            Assert.Equal(0ul, denied.Budget.Depth);
+            Assert.Equal(0ul, denied.Budget.ReservedBytes);
+        }
+        using var admitted = new Utf8ConstructionScope(0, ulong.MaxValue, 8);
+        Assert.Equal(Expected(2), Utf8OwnedRequiredLiterals.FindBestRequiredLiteralFamily(tree));
+        Assert.Equal(8ul, admitted.Budget.PeakDepth);
+        Assert.Equal(0ul, admitted.Budget.Depth);
+    }
+
     [Theory]
     [InlineData(0)] [InlineData(1)] [InlineData(2)]
     public void ArrayGrowthDenialReleasesScratchAndPayloadAcquisitions(int route)
