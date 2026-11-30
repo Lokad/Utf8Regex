@@ -43,7 +43,9 @@ internal struct Utf8InvocationResultLedger
         var control = new Utf8InvocationBufferControl(ref invocation);
         try
         {
-            Utf8InvocationOutput.Checkpoint(control);
+            var breach = control.CheckWorkspaceAfterReservation();
+            if (breach != Utf8ExecutionLimitKind.None)
+                throw new InvalidOperationException($"Owned output exceeded {breach}.");
             var result = count == 0 ? [] : new T[count];
             Utf8InvocationOutput.Checkpoint(control);
             _reservedBytes += bytes;
