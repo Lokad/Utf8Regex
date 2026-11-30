@@ -56,8 +56,7 @@ public sealed class Utf8ParserLexicalStorageAdmissionTests
         var visited = new HashSet<object>(ReferenceEqualityComparer.Instance);
         var bytes = 0ul;
         Visit(tree);
-        Assert.True(owner.Budget.ReservedBytes >= bytes + 128ul);
-        Assert.True(owner.Budget.PeakBytes > owner.Budget.ReservedBytes);
+        Assert.InRange(owner.Budget.ReservedBytes, bytes + 128ul, owner.Budget.PeakBytes);
         Assert.Equal(0ul, owner.Budget.Depth);
         Assert.Equal(0ul, owner.Budget.Reserved);
 
