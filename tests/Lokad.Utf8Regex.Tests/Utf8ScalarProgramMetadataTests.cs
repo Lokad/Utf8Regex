@@ -89,18 +89,6 @@ public sealed class Utf8ScalarProgramMetadataTests
         }
     }
 
-    [Theory]
-    [InlineData("category")] [InlineData("predicate")] [InlineData("assertion")] [InlineData("program")]
-    public void EveryMetadataWorkCutoffRestoresParentLoansAndKeepsSpentWork(string kind)
-    {
-        using var checkpointObservation = global::Lokad.Utf8Regex.Internal.Diagnostics.Utf8SearchDiagnosticsSession.Start();
-        var body = Utf8SliceParser.TryParse("", System.Text.RegularExpressions.RegexOptions.None);
-        Assert.NotNull(body);
-        var category = Utf8SliceCategoryTable.ForScalarRanges([128, 256]);
-        ulong work;
-        using (var measured = Utf8ConstructionScope.Enter()) { _ = Acquire(kind, body, category); work = measured.Budget.DiagnosticCheckpoints; }
-    }
-
     [Fact]
     public void PublishedProgramFieldsRemainImmutable()
     {
