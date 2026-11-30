@@ -1,180 +1,101 @@
+using System.Numerics;
 using Lokad.Utf8Regex.Internal.Execution;
+
 namespace Lokad.Utf8Regex.Internal.FrontEnd;
 
 internal static partial class Utf8FiniteLiteralLowerer
 {
-
     internal static bool TryExpandLiteralBranches(AsciiPatternToken[][] branches, bool ignoreCase, out byte[][] literals)
     {
         literals = [];
         using var construction = Utf8ConstructionScope.Enter();
-        var owner = construction.Budget; owner.EnterDepth();
+        var owner = construction.Budget;
+        owner.EnterDepth();
         try
         {
             owner.Checkpoint();
-            if (branches.Length == 0) return false;
-            using var expanded = Utf8ConstructionBuffer<byte[]>.Create(owner);
-            foreach (var branch in branches)
+            if (branches.Length is 0 or > MaxExpandedBranches) return false;
+            Span<int> branchCounts = stackalloc int[MaxExpandedBranches];
+            var total = 0;
+            for (var index = 0; index < branches.Length; index++)
             {
-                owner.Checkpoint();
-                if (!TryExpandLiteralBranch(branch, ignoreCase, out var values) ||
-                    expanded.Count + values.Length > MaxExpandedBranches) return false;
-                // Mutate only the parent's vector, after the speculative child
-                // has returned. Failure cannot leave a borrowed vector pointing
-                // at capacity whose child loan was rolled back.
-                expanded.AddRange(values); owner.ReleaseArray(values, false);
-            }
-            literals = expanded.Take(); construction.Complete(); return true;
-        }
-        finally { owner.LeaveDepth(); }
-    }
-
-    private static bool TryExpandLiteralBranch(ReadOnlySpan<AsciiPatternToken> tokens, bool ignoreCase, out byte[][] literals)
-    {
-        literals = [];
-        using var construction = Utf8ConstructionScope.Enter();
-        var owner = construction.Budget; owner.EnterDepth();
-        try
-        {
-            using var current = Utf8ConstructionBuffer<byte[]>.Create(owner);
-            current.Add([]);
-            for (var index = 0; index < tokens.Length; index++)
-            {
-                owner.Checkpoint();
-                var token = tokens[index];
-                if (token.Kind == AsciiPatternTokenKind.Literal)
-                {
-                    var end = index + 1;
-                    while (end < tokens.Length && tokens[end].Kind == AsciiPatternTokenKind.Literal)
-                    { owner.Checkpoint(); end++; }
-                    if (end == index + 1) AppendLiteralByte(current, token.Literal);
-                    else AppendLiteralRun(current, tokens[index..end]);
-                    index = end - 1;
-                    continue;
-                }
-                // Sensitive [Aa] expands in ascending byte order; invariant
-                // folding may collapse it only under the existing folding flag.
-                if (ignoreCase && token.Kind == AsciiPatternTokenKind.CharClass &&
-                    !token.CharClass.IsEmpty && TryExtractIgnoreCaseLiteral(token.CharClass, out var literal))
-                { AppendLiteralByte(current, literal); continue; }
-                if (token.Kind != AsciiPatternTokenKind.CharClass || token.CharClass.IsEmpty ||
-                    !TryExtractLiteralBytes(token.CharClass, ignoreCase, out var literalBytes) ||
-                    current.Count * literalBytes.Length > MaxExpandedBranches) return false;
-                using var expanded = Utf8ConstructionBuffer<byte[]>.Create(owner);
-                foreach (var prefix in current)
+                var count = 1;
+                foreach (var token in branches[index])
                 {
                     owner.Checkpoint();
-                    foreach (var value in literalBytes)
-                    {
-                        owner.Checkpoint();
-                        var next = owner.AllocateArray<byte>(checked(prefix.Length + 1), false);
-                        owner.Checkpoint();
-                        prefix.CopyTo(next, 0); next[^1] = value; expanded.Add(next);
-                    }
+                    if (token.Kind == AsciiPatternTokenKind.Literal) continue;
+                    if (token.Kind != AsciiPatternTokenKind.CharClass || token.CharClass.Negated) return false;
+                    var (low, high) = GetLiteralClassMasks(token.CharClass, ignoreCase);
+                    var choices = BitOperations.PopCount(low) + BitOperations.PopCount(high);
+                    if (choices is 0 or > MaxLiteralCharClassExpansion) return false;
+                    count *= choices;
+                    if (count > MaxExpandedBranches - total) return false;
                 }
-                foreach (var prefix in current) { Utf8ConstructionScope.Checkpoint(); owner.ReleaseArray(prefix, false); }
-                current.Clear(); current.AddRange(expanded.Span); owner.ReleaseArray(literalBytes, false);
+                if (count > MaxExpandedBranches - total) return false;
+                branchCounts[index] = count;
+                total += count;
             }
-            literals = current.Take(); construction.Complete(); return true;
+
+            var expanded = owner.AllocateArray<byte[]>(total, false);
+            var start = 0;
+            for (var index = 0; index < branches.Length; index++)
+            {
+                var rows = expanded.AsSpan(start, branchCounts[index]);
+                FillLiteralBranch(branches[index], rows, ignoreCase, owner);
+                start += rows.Length;
+            }
+            owner.Checkpoint();
+            literals = expanded;
+            construction.Complete();
+            return true;
         }
         finally { owner.LeaveDepth(); }
     }
 
-    private static void AppendLiteralByte(Utf8ConstructionBuffer<byte[]> literals, byte value)
+    private static void FillLiteralBranch(ReadOnlySpan<AsciiPatternToken> tokens, Span<byte[]> rows,
+        bool ignoreCase, Utf8ConstructionBudget owner)
     {
-        var owner = Utf8ConstructionScope.CurrentBudget;
-        for (var index = 0; index < literals.Count; index++)
+        for (var row = 0; row < rows.Length; row++) rows[row] = owner.AllocateArray<byte>(tokens.Length, false);
+
+        Span<byte> choices = stackalloc byte[MaxLiteralCharClassExpansion];
+        var stride = rows.Length;
+        for (var column = 0; column < tokens.Length; column++)
         {
             owner.Checkpoint();
-            var previous = literals[index];
-            var next = owner.AllocateArray<byte>(checked(previous.Length + 1), false);
-            owner.Checkpoint();
-            previous.CopyTo(next, 0); next[^1] = value; literals[index] = next;
-            owner.ReleaseArray(previous, false);
+            var token = tokens[column];
+            if (token.Kind == AsciiPatternTokenKind.Literal)
+            {
+                foreach (var row in rows) row[column] = token.Literal;
+                continue;
+            }
+
+            var (low, high) = GetLiteralClassMasks(token.CharClass, ignoreCase);
+            var count = 0;
+            while (low != 0)
+            {
+                choices[count++] = (byte)BitOperations.TrailingZeroCount(low);
+                low &= low - 1;
+            }
+            while (high != 0)
+            {
+                choices[count++] = (byte)(64 + BitOperations.TrailingZeroCount(high));
+                high &= high - 1;
+            }
+            // Earlier tokens vary more slowly, so rows keep prefix-major order.
+            stride /= count;
+            for (var row = 0; row < rows.Length; row++) rows[row][column] = choices[(row / stride) % count];
         }
     }
 
-    private static void AppendLiteralRun(Utf8ConstructionBuffer<byte[]> literals, ReadOnlySpan<AsciiPatternToken> tokens)
+    private static (ulong Low, ulong High) GetLiteralClassMasks(AsciiCharClass charClass, bool ignoreCase)
     {
-        var owner = Utf8ConstructionScope.CurrentBudget;
-        for (var index = 0; index < literals.Count; index++)
+        var high = charClass.PositiveHighMask;
+        if (ignoreCase)
         {
-            owner.Checkpoint();
-            var previous = literals[index];
-            // Fund the complete append while its old prefix is still held.
-            // Adjacent literal tokens need one acquisition, not every prefix.
-            var next = owner.AllocateArray<byte>(checked(previous.Length + tokens.Length), false);
-            owner.Checkpoint();
-            for (var offset = 0; offset < previous.Length;)
-            {
-                owner.Checkpoint();
-                var count = Math.Min(2048, previous.Length - offset);
-                previous.AsSpan(offset, count).CopyTo(next.AsSpan(offset, count));
-                offset += count;
-            }
-            for (var offset = 0; offset < tokens.Length;)
-            {
-                owner.Checkpoint();
-                var end = offset + Math.Min(2048, tokens.Length - offset);
-                for (; offset < end; offset++) next[previous.Length + offset] = tokens[offset].Literal;
-            }
-            owner.Checkpoint();
-            literals[index] = next;
-            owner.ReleaseArray(previous, false);
+            const ulong uppercaseMask = ((1UL << ('Z' - 'A' + 1)) - 1) << ('A' - 64);
+            high = (high & ~uppercaseMask) | ((high & uppercaseMask) << ('a' - 'A'));
         }
-    }
-
-    private static bool TryExtractIgnoreCaseLiteral(AsciiCharClass charClass, out byte literal)
-    {
-        literal = 0;
-        using var construction = Utf8ConstructionScope.Enter();
-        var owner = construction.Budget; owner.EnterDepth();
-        try
-        {
-            if (charClass.Negated) return false;
-            var found = false;
-            for (var value = 0; value < 128; value++)
-            {
-                owner.Checkpoint();
-                if (!charClass.Contains((byte)value)) continue;
-                var folded = Internal.Search.AsciiSearch.FoldCase((byte)value);
-                if (found && folded != literal) return false;
-                literal = folded; found = true;
-            }
-            return found;
-        }
-        finally { owner.LeaveDepth(); }
-    }
-
-    private static bool TryExtractLiteralBytes(AsciiCharClass charClass, bool ignoreCase, out byte[] literals)
-    {
-        literals = [];
-        using var construction = Utf8ConstructionScope.Enter();
-        var owner = construction.Budget; owner.EnterDepth();
-        try
-        {
-            if (charClass.Negated) return false;
-            ulong low = 0, high = 0; var count = 0;
-            for (var value = 0; value < 128; value++)
-            {
-                owner.Checkpoint();
-                if (!charClass.Contains((byte)value)) continue;
-                var folded = ignoreCase ? Internal.Search.AsciiSearch.FoldCase((byte)value) : (byte)value;
-                var bit = 1ul << (folded & 63);
-                if (((folded < 64 ? low : high) & bit) != 0) continue;
-                if (++count > MaxLiteralCharClassExpansion) return false;
-                if (folded < 64) low |= bit; else high |= bit;
-            }
-            if (count == 0) return false;
-            var result = owner.AllocateArray<byte>(count, false); var position = 0;
-            for (var value = 0; value < 128; value++)
-            {
-                owner.Checkpoint();
-                if (((value < 64 ? low : high) & (1ul << (value & 63))) != 0) result[position++] = (byte)value;
-            }
-            literals = result; construction.Complete(); return true;
-        }
-        finally { owner.LeaveDepth(); }
+        return (charClass.PositiveLowMask, high);
     }
 
     private static void NormalizeBranchesForIgnoreCase(AsciiPatternToken[][] branches)

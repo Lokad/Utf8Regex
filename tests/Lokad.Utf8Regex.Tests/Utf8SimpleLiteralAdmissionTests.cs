@@ -1,5 +1,3 @@
-using System.Reflection;
-using System.Runtime.ExceptionServices;
 using System.Text;
 using System.Text.RegularExpressions;
 using Lokad.Utf8Regex.Internal.Execution;
@@ -12,18 +10,10 @@ namespace Lokad.Utf8Regex.Tests;
 public sealed class Utf8SimpleLiteralAdmissionTests
 {
     private sealed class ParentValue(int value) { internal readonly int Value = value; }
-    private static object? Call(Type type, string name, params object?[] args)
-    {
-        var method = type.GetMethods(BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic)
-            .Single(value => value.Name == name && value.GetParameters().Length == args.Length);
-        try { return method.Invoke(null, args); }
-        catch (TargetInvocationException error) when (error.InnerException is { } inner)
-        { ExceptionDispatchInfo.Capture(inner).Throw(); throw; }
-    }
     private static object Input(int route) => route switch
     {
-        1 => AsciiCharClass.FromBytes("AaBb"u8),
-        2 => AsciiCharClass.FromBytes("Aa"u8),
+        1 => new AsciiPatternToken[][] { [new(AsciiCharClass.FromBytes("!AaBb"u8))] },
+        2 => new AsciiPatternToken[][] { [new(AsciiCharClass.FromBytes("Zz"u8))] },
         3 => new AsciiPatternToken[][] { [new AsciiPatternToken(AsciiCharClass.FromBytes("Ab"u8)), new AsciiPatternToken((byte)'!')] },
         _ => Utf8OwnedTreeParser.TryParse("[Aa]x", RegexOptions.CultureInvariant | RegexOptions.IgnoreCase)
             ?? throw new InvalidOperationException("Owned parsing failed.")
@@ -33,16 +23,11 @@ public sealed class Utf8SimpleLiteralAdmissionTests
         switch (route)
         {
             case 1:
-                object?[] bytesArgs = [input, true, null];
-                Assert.True(Assert.IsType<bool>(Call(typeof(Utf8FiniteLiteralLowerer), "TryExtractLiteralBytes", bytesArgs)));
-                Assert.Equal("ab"u8.ToArray(), Assert.IsType<byte[]>(bytesArgs[2])); break;
             case 2:
-                object?[] foldedArgs = [input, (byte)0];
-                Assert.True(Assert.IsType<bool>(Call(typeof(Utf8FiniteLiteralLowerer), "TryExtractIgnoreCaseLiteral", foldedArgs)));
-                Assert.Equal((byte)'a', foldedArgs[1]); break;
             case 3:
-                Assert.True(Utf8FiniteLiteralLowerer.TryExpandLiteralBranches(Assert.IsType<AsciiPatternToken[][]>(input), false, out var literals));
-                Assert.Equal(new[] { "A!", "b!" }, literals.Select(Encoding.ASCII.GetString)); break;
+                Assert.True(Utf8FiniteLiteralLowerer.TryExpandLiteralBranches(Assert.IsType<AsciiPatternToken[][]>(input), route != 3, out var literals));
+                var expected = route switch { 1 => new[] { "!", "a", "b" }, 2 => new[] { "z" }, _ => new[] { "A!", "b!" } };
+                Assert.Equal(expected, literals.Select(Encoding.ASCII.GetString)); break;
             default:
                 var options = RegexOptions.CultureInvariant | RegexOptions.IgnoreCase;
                 var semantic = new Utf8SemanticRegex("[Aa]x", options, 0, options, Assert.IsType<Utf8OwnedRegexTree>(input));
@@ -56,7 +41,7 @@ public sealed class Utf8SimpleLiteralAdmissionTests
     {
         for (var route = 1; route < 5; route++)
         for (var denial = 0; denial < 2; denial++)
-            if (denial != 0 || route != 2) yield return [route, denial];
+            yield return [route, denial];
     }
     [Theory]
     [MemberData(nameof(RootDenials))]
@@ -73,7 +58,7 @@ public sealed class Utf8SimpleLiteralAdmissionTests
     }
     [Theory]
     [InlineData(1)] [InlineData(2)] [InlineData(3)] [InlineData(4)]
-    public void EveryWorkCutoffRestoresParentAndAcceptedOutputsRetainLoans(int route)
+    public void PreparationReportsBoundedInterruptionCheckpoints(int route)
     {
         using var checkpointObservation = global::Lokad.Utf8Regex.Internal.Diagnostics.Utf8SearchDiagnosticsSession.Start();
         var input = Input(route); ulong work;
