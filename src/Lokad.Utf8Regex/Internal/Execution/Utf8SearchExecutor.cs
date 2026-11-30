@@ -153,14 +153,14 @@ internal static partial class Utf8SearchExecutor
 
     private static int FindAnyLiteralWithBoundaries(in Utf8SearchPlan plan, ReadOnlySpan<byte> input, int startIndex)
     {
-        var literalSearch = plan.AlternateLiteralSearch;
+        ref readonly var literalSearch = ref plan.AlternateLiteralSearch;
         if (!literalSearch.HasValue || startIndex > input.Length)
         {
             return -1;
         }
 
         var searchIndex = startIndex;
-        while (searchIndex <= input.Length - literalSearch.Value.SearchData.ShortestLength)
+        while (searchIndex <= input.Length - literalSearch.SearchData.ShortestLength)
         {
             if (!plan.PreparedSearcher.TryFindFirstMatch(input[searchIndex..], out var match))
             {
@@ -211,7 +211,7 @@ internal static partial class Utf8SearchExecutor
 
     private static int FindAnyLiteralWithTrailingRequirement(in Utf8SearchPlan plan, ReadOnlySpan<byte> input, int startIndex)
     {
-        var literalSearch = plan.AlternateLiteralSearch;
+        ref readonly var literalSearch = ref plan.AlternateLiteralSearch;
         if (!literalSearch.HasValue || startIndex > input.Length)
         {
             return -1;
@@ -224,7 +224,7 @@ internal static partial class Utf8SearchExecutor
         }
 
         var searchIndex = startIndex;
-        while (searchIndex <= input.Length - literalSearch.Value.SearchData.ShortestLength)
+        while (searchIndex <= input.Length - literalSearch.SearchData.ShortestLength)
         {
             if (!plan.PreparedSearcher.TryFindFirstMatch(input[searchIndex..], out var match))
             {
@@ -245,14 +245,14 @@ internal static partial class Utf8SearchExecutor
 
     private static int FindLastAnyLiteralWithBoundaries(in Utf8SearchPlan plan, ReadOnlySpan<byte> input, int startIndex)
     {
-        var literalSearch = plan.AlternateLiteralSearch;
+        ref readonly var literalSearch = ref plan.AlternateLiteralSearch;
         if (!literalSearch.HasValue)
         {
             return -1;
         }
 
         var searchLength = Math.Min(startIndex, input.Length);
-        while (searchLength >= literalSearch.Value.SearchData.ShortestLength)
+        while (searchLength >= literalSearch.SearchData.ShortestLength)
         {
             if (!plan.PreparedSearcher.TryFindLastMatch(input[..searchLength], out var match))
             {
@@ -303,7 +303,7 @@ internal static partial class Utf8SearchExecutor
 
     private static int FindLastAnyLiteralWithTrailingRequirement(in Utf8SearchPlan plan, ReadOnlySpan<byte> input, int startIndex)
     {
-        var literalSearch = plan.AlternateLiteralSearch;
+        ref readonly var literalSearch = ref plan.AlternateLiteralSearch;
         if (!literalSearch.HasValue)
         {
             return -1;
@@ -315,7 +315,7 @@ internal static partial class Utf8SearchExecutor
         }
 
         var searchLength = Math.Min(startIndex, input.Length);
-        while (searchLength >= literalSearch.Value.SearchData.ShortestLength)
+        while (searchLength >= literalSearch.SearchData.ShortestLength)
         {
             if (!plan.PreparedSearcher.TryFindLastMatch(input[..searchLength], out var match))
             {

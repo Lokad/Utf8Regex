@@ -17,6 +17,8 @@ internal readonly partial struct PreparedLiteralSetSearch
 
     public readonly AsciiExactLiteralSearchData SearchData;
 
+    internal bool HasValue => SearchData.Buckets is not null;
+
     private PreparedLiteralSetUniqueAnchor? UniqueAnchor { get; }
 
     private PreparedMultiLiteralTrieSearch MultiLiteral { get; }

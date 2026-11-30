@@ -38,14 +38,13 @@ public sealed class Utf8CanonicalSearchPayloadTests
             var plan = Utf8SearchPlan.Prepare(facts);
             Assert.Equal(PreparedMultiLiteralKind.ExactDirect, plan.MultiLiteralSearch.Kind);
             Assert.True(plan.AlternateLiteralSearch.HasValue);
-            Assert.Same(plan.AlternateLiteralSearch.Value.SearchData.Buckets, plan.MultiLiteralSearch.ExactSearch.SearchData.Buckets);
             Assert.Equal(payload, owner.Budget.ReservedBytes);
             Assert.Equal(payloadPeak, owner.Budget.PeakBytes);
             Assert.Equal(0ul, owner.Budget.Depth);
             var input = "x😀barabaé中"u8.ToArray();
             var expectedFirst = literals.Select(literal => input.AsSpan().IndexOf(literal)).Where(index => index >= 0).DefaultIfEmpty(-1).Min();
             Assert.Equal(expectedFirst, plan.MultiLiteralSearch.IndexOf(input));
-            Assert.Equal(expectedFirst, plan.AlternateLiteralSearch.Value.IndexOf(input));
+            Assert.Equal(expectedFirst, plan.AlternateLiteralSearch.IndexOf(input));
         }
     }
 

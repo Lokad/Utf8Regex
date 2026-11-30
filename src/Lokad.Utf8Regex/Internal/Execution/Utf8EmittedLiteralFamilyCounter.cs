@@ -196,7 +196,7 @@ internal sealed class Utf8EmittedLiteralFamilyCounter
                 return false;
             }
 
-            var search = plan.AlternateLiteralSearch.Value;
+            ref readonly var search = ref plan.AlternateLiteralSearch;
             if (search.Strategy != PreparedLiteralSetStrategy.SingleLiteralBuckets)
             {
                 return false;
@@ -240,7 +240,7 @@ internal sealed class Utf8EmittedLiteralFamilyCounter
             return false;
         }
 
-        var search = plan.AlternateLiteralSearch.Value;
+        ref readonly var search = ref plan.AlternateLiteralSearch;
         if (search.Strategy != PreparedLiteralSetStrategy.SingleBucketPrefix)
         {
             return false;

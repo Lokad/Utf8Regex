@@ -59,12 +59,6 @@ internal readonly struct Utf8SearchPlan
         }
         PreparedSearcher = CreatePreparedSearcher(kind, literalSearch, CreateMultiLiteralSearch(kind, alternateLiteralsUtf8));
         ref readonly var multiLiteralSearch = ref PreparedSearcher.MultiLiteralSearch;
-        // Reuse exact tables or trie nodes already prepared from this family.
-        AlternateLiteralSearch = alternateLiteralsUtf8 is { Length: > 0 } && kind != Utf8SearchKind.AsciiFoldedByteLiterals
-            ? multiLiteralSearch.Kind == PreparedMultiLiteralKind.ExactDirect
-                ? multiLiteralSearch.ExactSearch
-                : new PreparedLiteralSetSearch(alternateLiteralsUtf8, multiLiteralSearch.TrieSearch)
-            : null;
         PortfolioKind = DeterminePortfolioKind(kind, PreparedSearcher.Kind, multiLiteralSearch.Kind);
         // A short exact prefilter can share the same prepared needle as
         // candidate discovery. The runner can then reuse its first occurrence.
@@ -135,7 +129,8 @@ internal readonly struct Utf8SearchPlan
 
     internal Utf8PackedNibbleLiteralFamilyCountStrategy? BoundaryFamilyCounter { get; }
 
-    public readonly PreparedLiteralSetSearch? AlternateLiteralSearch;
+    [UnscopedRef]
+    public ref readonly PreparedLiteralSetSearch AlternateLiteralSearch => ref MultiLiteralSearch.ExactSearch;
 
     public PreparedAsciiIgnoreCaseLiteralSetSearch? AlternateIgnoreCaseLiteralSearch =>
         MultiLiteralSearch.Kind == PreparedMultiLiteralKind.AsciiIgnoreCase ? MultiLiteralSearch.IgnoreCaseSearch : null;
@@ -276,7 +271,7 @@ internal readonly struct Utf8SearchPlan
         return kind switch
         {
             Utf8SearchKind.ExactAsciiLiterals or Utf8SearchKind.ExactUtf8Literals when alternateLiteralsUtf8 is { Length: > 0 }
-                => new PreparedMultiLiteralSearch(alternateLiteralsUtf8, ignoreCase: false),
+                => PreparedMultiLiteralSearch.PrepareWithExactVerifier(alternateLiteralsUtf8),
             Utf8SearchKind.AsciiFoldedByteLiterals when alternateLiteralsUtf8 is { Length: > 0 }
                 => new PreparedMultiLiteralSearch(alternateLiteralsUtf8, ignoreCase: true),
             _ => default,

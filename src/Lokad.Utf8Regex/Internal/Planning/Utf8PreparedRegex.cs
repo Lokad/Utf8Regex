@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using Lokad.Utf8Regex.Internal.Execution;
 using Lokad.Utf8Regex.Internal.FrontEnd;
 using Lokad.Utf8Regex.Internal.Search;
@@ -14,8 +15,10 @@ internal sealed class Utf8PreparedRegex
     private readonly Utf8SearchPlan _searchPlan;
 
     // Split the conservative owner charge between the inline plan and any
-    // independent prefilter. Search payload buffers still have their own loans.
-    internal static ulong ObjectBytes => 2048 - Utf8SearchPlan.IndependentPrefilterBytes;
+    // independent prefilter. Round the removed verifier extent down to keep
+    // conservative 16-byte charges. Payload buffers still have their own loans.
+    internal static ulong ObjectBytes => 2048 - Utf8SearchPlan.IndependentPrefilterBytes -
+        ((ulong)Unsafe.SizeOf<PreparedLiteralSetSearch?>() & ~15UL);
 
     private Utf8PreparedRegex(
         Utf8AnchoredLiteralPlan anchoredLiteral, in Utf8SearchPlan searchPlan,

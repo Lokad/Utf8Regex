@@ -20,7 +20,7 @@ internal static partial class Utf8SearchExecutor
         var folded = plan.Kind == Utf8SearchKind.AsciiFoldedByteLiterals;
         // Borrow the immutable family tables. An absent exact set has empty
         // search data and cannot contribute a first-byte filter.
-        ref readonly var exactSearch = ref Nullable.GetValueRefOrDefaultRef(in plan.AlternateLiteralSearch);
+        ref readonly var exactSearch = ref plan.AlternateLiteralSearch;
         // A small exact family can discover complete needles in bounded
         // windows. Only short distinct heads can carry that proof through
         // boundary rejection without hiding another branch at the same start.
@@ -50,7 +50,7 @@ internal static partial class Utf8SearchExecutor
     {
         candidate = -1;
         var literals = plan.AlternateLiteralsUtf8 ?? [];
-        ref readonly var search = ref Nullable.GetValueRefOrDefaultRef(in plan.AlternateLiteralSearch);
+        ref readonly var search = ref plan.AlternateLiteralSearch;
         // Preserve the existing pair and small complete-needle searches.
         if (literals.Length <= 8)
         {
@@ -123,7 +123,7 @@ internal static partial class Utf8SearchExecutor
             return completion;
         }
         var result = TryFindLiteralFamilyCore(literals, false, false,
-            plan.AlternateLiteralSearch.HasValue ? search.SearchData.FirstByteSearch : null,
+            search.HasValue ? search.SearchData.FirstByteSearch : null,
             Utf8BoundaryRequirement.None, Utf8BoundaryRequirement.None, null,
             input, start, end, false, ref invocation, out var match, out var found);
         if (result == Utf8ExecutionLimitKind.None && found) candidate = match.Index;

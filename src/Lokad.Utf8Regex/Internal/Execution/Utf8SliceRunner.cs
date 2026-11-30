@@ -1476,7 +1476,7 @@ internal static partial class Utf8SliceRunner
         var breach = Utf8SearchExecutor.TryFindLiteralFamilyCandidate(
             candidatePlan.AlternateLiteralsUtf8 ?? [], false, input, position, input.Length,
             false, ref invocation, out match, out var found,
-            candidatePlan.AlternateLiteralSearch?.SearchData ?? default);
+            in candidatePlan.AlternateLiteralSearch.SearchData);
         position = found ? match.Index : -1;
         return breach;
     }

@@ -21,7 +21,7 @@ public sealed class Utf8ShortPreparedTrieTests
     public void EarliestPrefixKeepsBorrowedOffsetsAndPartialTails(int length)
     {
         var plan = Plan();
-        Assert.Equal(PreparedLiteralSetStrategy.MultiLiteralTrie, plan.AlternateLiteralSearch!.Value.Strategy);
+        Assert.Equal(PreparedLiteralSetStrategy.MultiLiteralTrie, plan.AlternateLiteralSearch.Strategy);
         var storage = Enumerable.Repeat((byte)'x', length + 8).ToArray();
         var content = "sxx SHE? ſhe she"u8;
         var copy = Math.Min(length, content.Length);

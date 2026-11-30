@@ -1782,7 +1782,7 @@ internal static class Pcre2GlobalOperationDriver
                 }
                 else
                 {
-                    ref readonly var family = ref Nullable.GetValueRefOrDefaultRef(in plan.AlternateLiteralSearch);
+                    ref readonly var family = ref plan.AlternateLiteralSearch;
                     if (plan.PortfolioKind == Utf8SearchPortfolioKind.ExactDirectFamily &&
                         family.Strategy == PreparedLiteralSetStrategy.SingleBucketPrefix &&
                         family.SearchData.Buckets[0].CommonPrefix.Length == family.SearchData.ShortestLength &&

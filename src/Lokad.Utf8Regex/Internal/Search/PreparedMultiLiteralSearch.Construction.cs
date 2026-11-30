@@ -31,6 +31,18 @@ internal readonly partial struct PreparedMultiLiteralSearch
         finally { budget.LeaveDepth(); }
     }
 
+    internal static PreparedMultiLiteralSearch PrepareWithExactVerifier(byte[][] literals)
+    {
+        var portfolio = new PreparedMultiLiteralSearch(literals, ignoreCase: false);
+        if (portfolio.Kind == PreparedMultiLiteralKind.ExactDirect) return portfolio;
+
+        // The other exact portfolios can use this slot for candidate
+        // verification. A trie is shared only with its original literal order.
+        var verifier = new PreparedLiteralSetSearch(literals, portfolio.TrieSearch);
+        return new(literals, portfolio.Kind, verifier, portfolio.TrieSearch,
+            portfolio.AutomatonSearch, portfolio.EarliestSearch, portfolio.PackedSearch, default);
+    }
+
     public PreparedMultiLiteralSearch(PreparedLiteralSetSearch search)
     {
         if (search.SearchData.Buckets.Length == 0)

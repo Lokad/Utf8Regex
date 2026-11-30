@@ -23,7 +23,7 @@ public sealed class Utf8PreparedFamilyCandidateTests
             var literals = pair.Concat(Enumerable.Range(2, size - 2).Select(i => "missing" + i))
                 .Select(Encoding.UTF8.GetBytes).ToArray();
             var plan = Plan(literals);
-            Assert.NotNull(plan.AlternateLiteralSearch);
+            Assert.True(plan.AlternateLiteralSearch.HasValue);
             var bytes = Encoding.UTF8.GetBytes(new string('x', padding) + pair[0] + "?" + pair[1]);
             var storage = new byte[bytes.Length + 8]; bytes.CopyTo(storage, 3);
             var input = storage.AsSpan(3, bytes.Length);
@@ -89,7 +89,7 @@ public sealed class Utf8PreparedFamilyCandidateTests
         var tail = new string('q', tailLength);
         var literals = Enumerable.Range(0, 10).Select(i => Encoding.UTF8.GetBytes(prefix + i + tail)).ToArray();
         var plan = Plan(literals, false);
-        Assert.True(plan.AlternateLiteralSearch!.Value.SearchData.Buckets[0].PrefixDiscriminator.HasValue);
+        Assert.True(plan.AlternateLiteralSearch.SearchData.Buckets[0].PrefixDiscriminator.HasValue);
         foreach (var padding in new[] { 0, 2043, 2047, 2048, 4095 })
         {
             var wrong = prefix + "3" + (tailLength == 0 ? "" : new string('x', tailLength));
@@ -123,7 +123,7 @@ public sealed class Utf8PreparedFamilyCandidateTests
         var prefix = new string('a', length);
         var literals = Enumerable.Range(0, 10).Select(i => Encoding.UTF8.GetBytes(prefix + i + "tail")).ToArray();
         var plan = Plan(literals, false);
-        Assert.True(plan.AlternateLiteralSearch!.Value.SearchData.Buckets[0].PrefixDiscriminator.HasValue);
+        Assert.True(plan.AlternateLiteralSearch.SearchData.Buckets[0].PrefixDiscriminator.HasValue);
         foreach (var padding in new[] { 0, 1024, 2047 })
         {
             var input = Encoding.UTF8.GetBytes(new string('x', padding) + prefix[..^1] + "!3tail " +
@@ -142,7 +142,7 @@ public sealed class Utf8PreparedFamilyCandidateTests
     {
         var literals = Enumerable.Range(0x1f600, 10).Select(i => Encoding.UTF8.GetBytes(char.ConvertFromUtf32(i) + "a")).ToArray();
         var plan = Plan(literals, false);
-        Assert.Equal(3, plan.AlternateLiteralSearch!.Value.SearchData.Buckets[0].PrefixDiscriminator.Offset);
+        Assert.Equal(3, plan.AlternateLiteralSearch.SearchData.Buckets[0].PrefixDiscriminator.Offset);
         foreach (var padding in new[] { 300, 2045, 2047, 2048 })
         {
             var input = Encoding.UTF8.GetBytes(new string('x', padding) + "😀b😃a");
@@ -185,7 +185,7 @@ public sealed class Utf8PreparedFamilyCandidateTests
         var pair = shortFirst ? new[] { "item-a", "item-ab" } : new[] { "item-ab", "item-a" };
         var literals = pair.Concat(Enumerable.Range(0, 8).Select(i => "item-" + i)).Select(Encoding.UTF8.GetBytes).ToArray();
         var plan = Plan(literals);
-        Assert.False(plan.AlternateLiteralSearch!.Value.SearchData.Buckets[0].PrefixDiscriminator.HasValue);
+        Assert.False(plan.AlternateLiteralSearch.SearchData.Buckets[0].PrefixDiscriminator.HasValue);
         var input = "item-x item-ab"u8;
         var invocation = new Utf8SliceInvocation(new(1, 7, 1), Regex.InfiniteMatchTimeout, default);
         Assert.True(invocation.Ledger.TryReserve(7));

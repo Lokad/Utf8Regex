@@ -163,7 +163,7 @@ internal sealed partial class Utf8LiteralCompiledEngineRuntime
             plan.HasBoundaryRequirements || plan.HasTrailingLiteralRequirement ||
             plan.AlternateLiteralsUtf8 is not { Length: >= 3 and <= 6 } literals) return false;
 
-        ref readonly var exact = ref Nullable.GetValueRefOrDefaultRef(in plan.AlternateLiteralSearch);
+        ref readonly var exact = ref plan.AlternateLiteralSearch;
         return exact.SearchData.ShortestLength >= 5 &&
             PreparedSmallAsciiLiteralFamilySearch.TryCreate(literals, out primitive, in exact.SearchData);
     }

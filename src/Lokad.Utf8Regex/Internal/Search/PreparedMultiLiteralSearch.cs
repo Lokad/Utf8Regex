@@ -38,7 +38,7 @@ internal readonly partial struct PreparedMultiLiteralSearch
 
     public byte[][] Literals { get; }
 
-    public PreparedLiteralSetSearch ExactSearch { get; }
+    public readonly PreparedLiteralSetSearch ExactSearch;
 
     public PreparedMultiLiteralTrieSearch TrieSearch { get; }
 
