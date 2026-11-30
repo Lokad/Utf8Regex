@@ -10,6 +10,7 @@ internal static class Utf8SearchPortfolioRuntime
     private const int LargeAutomatonEarliestHybridNegativeProbeBytes = 2048;
     private const int LargeAutomatonHybridDemotionWindowCount = 16;
     private const int LargeAutomatonHybridMinSkippedWindows = 4;
+    private const int LargeUniformFamilyDirectCountMinimumLiterals = 32;
 
     public static bool TryFindNextLiteralFamilyMatch(
         in Utf8SearchPlan plan,
@@ -183,8 +184,19 @@ internal static class Utf8SearchPortfolioRuntime
             program.Kind == Utf8SearchOperationKind.HybridSearch &&
             plan.MultiLiteralSearch.Kind == PreparedMultiLiteralKind.ExactAutomaton)
         {
-            Utf8SearchDiagnosticsSession.Current?.MarkExecutionRoute(Utf8ExecutionRoute.LiteralFamilyHybridEarliestAutomaton);
-            return CountLargeAutomatonFamilyViaEarliestHybrid(plan.MultiLiteralSearch, input, program.ObservabilityKind);
+            ref readonly var search = ref plan.MultiLiteralSearch;
+            var automaton = search.AutomatonSearch;
+            // Equal-width matches finish in start order. For large families
+            // with two possible starting bytes, the automaton can skip gaps
+            // with IndexOfAny instead of probing every literal. Smaller or
+            // broader families can benefit from the hybrid on false starts.
+            if (automaton.ShortestLength != automaton.LongestLength ||
+                search.Literals.Length < LargeUniformFamilyDirectCountMinimumLiterals ||
+                search.TrieSearch.RootSearch.Count != 2)
+            {
+                Utf8SearchDiagnosticsSession.Current?.MarkExecutionRoute(Utf8ExecutionRoute.LiteralFamilyHybridEarliestAutomaton);
+                return CountLargeAutomatonFamilyViaEarliestHybrid(search, input, program.ObservabilityKind);
+            }
         }
 
         if (program.Confirmation.Kind == Utf8ConfirmationKind.None)

@@ -1,5 +1,6 @@
 using System.Text;
 using System.Text.RegularExpressions;
+using Lokad.Utf8Regex.Internal.Diagnostics;
 using Lokad.Utf8Regex.Internal.Execution;
 using Lokad.Utf8Regex.Internal.FrontEnd;
 using Lokad.Utf8Regex.Internal.Input;
@@ -157,6 +158,24 @@ public sealed class Utf8SearchPlanTests
 
         Assert.Equal(Utf8SearchOperationKind.HybridSearch, regex.Inspection.SearchPlan.SearchOperation.Kind);
         Assert.Equal(Utf8SearchObservabilityKind.Effectiveness, regex.Inspection.SearchPlan.SearchOperation.ObservabilityKind);
+    }
+
+    [Theory]
+    [InlineData("[ab]{5}", RegexOptions.CultureInvariant)]
+    [InlineData("[ab]{6}", RegexOptions.CultureInvariant)]
+    [InlineData("[ab]{6}", RegexOptions.CultureInvariant | RegexOptions.Compiled)]
+    public void UniformLiteralFamilyCountsInOrderWithRootSeeking(string pattern, RegexOptions options)
+    {
+        using var regex = new Utf8Regex(pattern, options);
+        var comparator = new Regex(pattern, options);
+        string[] subjects = ["é abbabbab ababab aabba", new string('x', 8192) + "中 ababab", new string('x', 8192) + "aaaaax"];
+        foreach (var text in subjects)
+        {
+            var input = Encoding.UTF8.GetBytes(text);
+            using var diagnostics = Utf8SearchDiagnosticsSession.Start();
+            Assert.Equal(comparator.Count(text), regex.Count(input));
+            Assert.Equal(Utf8ExecutionRoute.LiteralFamilyPreparedNonOverlapping, diagnostics.ExecutionRoute);
+        }
     }
 
     [Fact]
