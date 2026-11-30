@@ -102,10 +102,19 @@ internal static class Utf8OwnedTreeSliceLowerer
             ref var parent = ref frames.Peek();
             parent.ChildWritesCaptures |= captures;
             // A unary parent resumes immediately. Siblings wait in source order.
-            if (parent.Node.ChildCount == 1) singleChild = lowered;
+            var siblingCount = parent.Node.ChildCount;
+            if (siblingCount == 1) singleChild = lowered;
             else
             {
                 singleChild = null;
+                if (parent.NextChild == 1 && !arena.Budget.HasMemoryAllowance)
+                {
+                    // This parent must stage all its children before it can
+                    // resume. Keep progressive admission under a tight cap.
+                    var required = checked(parent.ChildStart + siblingCount);
+                    if (required > children.Capacity && required <= arena.Budget.AvailableArrayCapacity<Utf8SliceNode?>())
+                        children.EnsureCapacity(required);
+                }
                 children.Add(lowered);
             }
         }
