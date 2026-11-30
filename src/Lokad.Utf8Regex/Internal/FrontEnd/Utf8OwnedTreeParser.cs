@@ -177,7 +177,8 @@ internal static class Utf8OwnedTreeParser
             ref var state = ref context.State;
             var depth = frame.Depth;
             if (frame.Stage == 0) frame.EntryOptions = state.Options;
-            ref var run = ref frame.Run;
+            // Concatenations flush their literal run before suspending on a group.
+            ref var run = ref context.Run;
             while (frame.Stage == 1 || !state.AtEnd)
             {
                 Utf8TreeNode atom;
@@ -3503,12 +3504,12 @@ internal static class Utf8OwnedTreeParser
         // A conditional uses the same slot for its leading expression.
         internal Utf8TreeNode? FirstNode, YesBranch;
         internal Utf8ConstructionBuffer<Utf8TreeNode>? Nodes;
-        internal OwnedLiteralRun Run;
     }
 
     private ref struct OwnedParseContext
     {
         internal ParserState State;
+        internal OwnedLiteralRun Run;
         internal Utf8TreeNode? Node;
         internal bool Failed;
 
