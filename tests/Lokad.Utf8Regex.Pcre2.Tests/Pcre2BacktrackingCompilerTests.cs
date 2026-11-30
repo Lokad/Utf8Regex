@@ -147,16 +147,8 @@ public sealed class Pcre2BacktrackingCompilerTests
     }
 
     [Fact]
-    public void BacktrackingChargesMatchDepthAndHeapLimits()
+    public void BacktrackingEnforcesDepthAndHeapLimits()
     {
-        var matchLimited = new Utf8Pcre2Regex(            "a*a*a*z", options:             Pcre2CompileOptions.None, compileSettings:             default, policy: new Utf8RegexPolicy
-        {
-            ResourcePolicy = new Utf8ResourcePolicy
-            {
-                MaxDepth = 4096
-            },
-            MatchTimeout = System.Text.RegularExpressions.Regex.InfiniteMatchTimeout
-        });
         var depthLimited = new Utf8Pcre2Regex(            "(?:a|b)(?:c|d)z", options:             Pcre2CompileOptions.None, compileSettings:             default, policy: new Utf8RegexPolicy
         {
             ResourcePolicy = new Utf8ResourcePolicy

@@ -187,14 +187,9 @@ public sealed class Pcre2BackslashCCompilerTests
     [InlineData(@"ab\Cde", true)]
     [InlineData(@"ab\Cde|cd\Cef", false)]
     [InlineData(@"ab\Cde|cd\Cef", true)]
-    public void LiteralPrefixWindowsObserveWorkLimitsAndOriginalInterruption(string pattern, bool cancel)
+    public void LiteralPrefixWindowsObserveTheDeadlineAndOriginalToken(string pattern, bool cancel)
     {
         var input = Encoding.ASCII.GetBytes(new string('a', 256 * 1024));
-        using var limited = new Utf8Pcre2Regex(pattern, compileSettings: s_allowBackslashC, policy: new()
-        {
-            ResourcePolicy = new() { MaxDepth = 4096 },
-        });
-
         using var source = new CancellationTokenSource();
         using var regex = new Utf8Pcre2Regex(pattern, compileSettings: s_allowBackslashC, policy: new()
         {

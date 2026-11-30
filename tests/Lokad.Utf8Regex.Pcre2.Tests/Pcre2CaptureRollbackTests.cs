@@ -82,14 +82,6 @@ public sealed class Pcre2CaptureRollbackTests
                 result2Cursor.Dispose();
                 _ = result2Result;
             }).ErrorKind);
-        var work = new Utf8Pcre2Regex(pattern, options: Pcre2CompileOptions.None, compileSettings: default, policy: new Utf8RegexPolicy
-        {
-            ResourcePolicy = new Utf8ResourcePolicy
-            {
-                MaxDepth = 4096
-            },
-            MatchTimeout = Timeout.InfiniteTimeSpan
-        });
         var result = new Utf8Pcre2Regex(pattern, options: Pcre2CompileOptions.None, compileSettings: default, policy: new Utf8RegexPolicy
         {
             ResourcePolicy = new Utf8ResourcePolicy

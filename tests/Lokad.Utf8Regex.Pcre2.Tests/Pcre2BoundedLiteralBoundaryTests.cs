@@ -58,7 +58,7 @@ public sealed class Pcre2BoundedLiteralBoundaryTests
     }
 
     [Fact]
-    public void ControlledWindowRejectsAbsentDelimiterWithinWorkLimit()
+    public void ControlledWindowRejectsAbsentDelimiterWithinOneWorkingByte()
     {
         using var regex = new Utf8Pcre2Regex(Date, policy: new Utf8RegexPolicy
         {
@@ -69,11 +69,6 @@ public sealed class Pcre2BoundedLiteralBoundaryTests
         Assert.False(regex.IsMatch(input, cancellationToken: source.Token));
         Assert.False(regex.Match(input.AsSpan(), cancellationToken: source.Token).Success);
         Assert.Equal(0, regex.Count(input, cancellationToken: source.Token));
-
-        using var tight = new Utf8Pcre2Regex(Date, policy: new Utf8RegexPolicy
-        {
-            ResourcePolicy = new() { MaxWorkingBytes = 1 }
-        });
     }
 
     [Theory]

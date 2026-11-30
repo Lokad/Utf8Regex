@@ -91,8 +91,6 @@ public sealed class Utf8ResourcePolicyTests
     [Fact]
     public void DefaultConstructionReportsUnlimitedPolicy()
     {
-        // R06 compatibility decision: legacy defaults keep unlimited invocation limits;
-        // execution work budgets are opt-in via the policy overload.
         Assert.Equal(Utf8ResourcePolicy.Unlimited, new Utf8Regex("cat", options: RegexOptions.CultureInvariant).ResourcePolicy);
         Assert.Equal(Utf8ResourcePolicy.Unlimited, new Utf8Regex("cat", options: RegexOptions.CultureInvariant, policy: new Utf8RegexPolicy
         {

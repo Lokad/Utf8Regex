@@ -5,9 +5,7 @@ using Lokad.Utf8Regex.Pcre2;
 
 namespace Lokad.Utf8Regex.Pcre2.Tests;
 
-// Replacement honors the same work budget as every other global operation:
-// a breached replacement aborts with a kind-identified exception instead of
-// returning a partial prefix from a byte-template operation.
+// Byte-template replacement reports resource denial through Pcre2MatchException.
 public sealed class Pcre2ReplaceLimitTests
 {
     private static Utf8Pcre2Regex Create(string pattern, Utf8Pcre2ExecutionLimits limits)
@@ -29,7 +27,7 @@ public sealed class Pcre2ReplaceLimitTests
     [InlineData("cat|horse", "cat horse cat", "Z")]
     [InlineData("(a+)+b", "aaab aaab", "Z")]
     [InlineData("[ab]+", "ab ab ab", "Z")]
-    public void TinyLimitBreachesTemplateReplace(string pattern, string inputText, string replacement)
+    public void GenerousDepthLimitPreservesTemplateReplacement(string pattern, string inputText, string replacement)
     {
         var input = Encoding.UTF8.GetBytes(inputText);
 
@@ -37,6 +35,7 @@ public sealed class Pcre2ReplaceLimitTests
         var unlimited = Create(pattern, default).Replace(input, Encoding.UTF8.GetBytes(replacement));
         Assert.Equal(unlimited, generous);
     }
+
     [Fact]
     public void TinyDepthLimitBreachesTemplateReplace()
     {

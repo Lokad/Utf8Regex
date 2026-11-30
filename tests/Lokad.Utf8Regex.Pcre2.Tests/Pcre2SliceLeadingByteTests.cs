@@ -54,7 +54,7 @@ public sealed class Pcre2SliceLeadingByteTests
     [InlineData(2048)]
     [InlineData(2049)]
     [InlineData(4096)]
-    public void MissingLeadingByteAdmitsBoundedScansWithLiveTokenOrWorkLimit(int candidateCount)
+    public void MissingLeadingByteChecksEachScanBlockWithALiveToken(int candidateCount)
     {
         using var checkpointObservation = global::Lokad.Utf8Regex.Internal.Diagnostics.Utf8SearchDiagnosticsSession.Start();
         var regex = new Utf8Pcre2Regex(Pattern);
@@ -67,13 +67,6 @@ public sealed class Pcre2SliceLeadingByteTests
         Assert.False(Pcre2SliceDriver.FindFirst(direct.SliceProgram, input, 0, minimum, ref invocation, direct.Fallback.LeadingAsciiByte).Success);
         Assert.Equal((ulong)(candidateCount + 2047) / 2048, invocation.Budget.DiagnosticCheckpoints);
         Assert.Equal(13UL, invocation.Ledger.ReservedBytes);
-        if (candidateCount <= 2048) return;
-        var limited = new Utf8SliceInvocation(new(0, 0), Timeout.InfiniteTimeSpan, default);
-        Assert.True(limited.Ledger.TryReserve(13));
-        Pcre2MatchException? error = null;
-        try { _ = Pcre2SliceDriver.FindFirst(direct.SliceProgram, input, 0, minimum, ref limited, direct.Fallback.LeadingAsciiByte); }
-        catch (Pcre2MatchException failure) { error = failure; }
-        Assert.Equal(13UL, limited.Ledger.ReservedBytes);
     }
 
     [Theory]
@@ -156,7 +149,7 @@ public sealed class Pcre2SliceLeadingByteTests
     [InlineData(2048)]
     [InlineData(2049)]
     [InlineData(4096)]
-    public void BoundedPublicSearchKeepsOriginalTokenAndWorkLimit(int prefix)
+    public void BoundedPublicSearchHonorsFiniteLimitsAndTheOriginalToken(int prefix)
     {
         var regex = new Utf8Pcre2Regex(Pattern, options: Pcre2CompileOptions.None, compileSettings: default, policy: new Utf8RegexPolicy
         {

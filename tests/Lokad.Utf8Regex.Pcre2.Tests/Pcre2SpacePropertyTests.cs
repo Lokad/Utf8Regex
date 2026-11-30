@@ -106,18 +106,10 @@ public sealed class Pcre2SpacePropertyTests
     }
 
     [Fact]
-    public void PropertyLoopsRetainWorkAndResultAdmission()
+    public void PropertyLoopsEnforceDepthAndResultLimits()
     {
         const string pattern = @"(?<x>\p{Xsp}+)";
         var input = Encoding.UTF8.GetBytes(new string('\u0085', 4096));
-        var work = new Utf8Pcre2Regex(pattern, options: Pcre2CompileOptions.None, compileSettings: default, policy: new Utf8RegexPolicy
-        {
-            ResourcePolicy = new Utf8ResourcePolicy
-            {
-                MaxDepth = 4096
-            },
-            MatchTimeout = Timeout.InfiniteTimeSpan
-        });
         var result = new Utf8Pcre2Regex(pattern, options: Pcre2CompileOptions.None, compileSettings: default, policy: new Utf8RegexPolicy
         {
             ResourcePolicy = new Utf8ResourcePolicy
