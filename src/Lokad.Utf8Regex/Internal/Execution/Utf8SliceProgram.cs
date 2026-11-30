@@ -1242,7 +1242,7 @@ internal static class Utf8SliceLowerer
     {
         using var construction = Utf8ConstructionScope.Enter();
         var budget = construction.Budget;
-        using var facts = AnalyzeNodes(root, nonBacktracking, budget);
+        using var facts = AnalyzeNodes(root, nonBacktracking, budget, out var directRootNullability);
         using var frames = Utf8ConstructionFrames<EmissionFrame>.Create(budget, new(root, true, rightToLeft, null, 0));
         try
         {
@@ -1273,9 +1273,11 @@ internal static class Utf8SliceLowerer
                 try
                 {
                     if (owner.Failed) return null;
-                    var program = FinishLowering(owner, node, frames.Count == 0,
-                        usesInterpretedLazyLoopSemantics, usesLiteralClassBracketSyntax, prepareUnbranchedSearch, proofCompilation);
-                    if (frames.Count == 0) { construction.Complete(); return program; }
+                    var isRoot = frames.Count == 0;
+                    var program = FinishLowering(owner, node, isRoot,
+                        usesInterpretedLazyLoopSemantics, usesLiteralClassBracketSyntax, prepareUnbranchedSearch,
+                        proofCompilation, isRoot ? directRootNullability : null);
+                    if (isRoot) { construction.Complete(); return program; }
                     var parent = frames.Peek().Owner
                         ?? throw new InvalidOperationException("Missing assertion parent.");
                     parent.LastSubprogram = program;
@@ -1373,13 +1375,33 @@ internal static class Utf8SliceLowerer
         }
     }
 
-    private static Utf8ConstructionMap<Utf8SliceNode, NodeFacts>? AnalyzeNodes(Utf8SliceNode root, bool nonBacktracking, Utf8ConstructionBudget budget)
+    private static bool? GetDirectRootNullability(Utf8SliceNode root, bool nonBacktracking, Utf8ConstructionBudget budget)
+    {
+        if (TryGetLeafFacts(root, nonBacktracking, out var leaf)) return leaf.CanMatchEmpty;
+        // The outer sequence only supplies its nullability. Each child can
+        // supply its own facts during emission if it has a leaf proof.
+        const int directChildLimit = 8;
+        if (root is not Utf8SliceNode.ConcatNode concat || concat.Children.Length > directChildLimit) return null;
+
+        var canMatchEmpty = true;
+        foreach (var child in concat.Children)
+        {
+            budget.Checkpoint();
+            if (!TryGetLeafFacts(UnwrapFactNode(child, budget), nonBacktracking, out var facts)) return null;
+            canMatchEmpty &= facts.CanMatchEmpty;
+        }
+        return canMatchEmpty;
+    }
+
+    private static Utf8ConstructionMap<Utf8SliceNode, NodeFacts>? AnalyzeNodes(Utf8SliceNode root,
+        bool nonBacktracking, Utf8ConstructionBudget budget, out bool? directRootNullability)
     {
         // Slice nodes are records. Reference identity avoids recursive hashing.
         // The main and assertion programs share composite facts. Leaf facts
         // are derived on demand, so this traversal visits only composite nodes.
         root = UnwrapFactNode(root, budget);
-        if (TryGetLeafFacts(root, nonBacktracking, out _)) return null;
+        directRootNullability = GetDirectRootNullability(root, nonBacktracking, budget);
+        if (directRootNullability.HasValue) return null;
 
         using var frames = Utf8ConstructionFrames<AnalysisFrame>.Create(budget, new(root));
         var facts = Utf8ConstructionMap<Utf8SliceNode, NodeFacts>.Create(budget, ReferenceEqualityComparer.Instance);
@@ -1522,7 +1544,7 @@ internal static class Utf8SliceLowerer
 
     private static Utf8SliceProgram FinishLowering(Lowering lowerer, Utf8SliceNode root, bool isRoot,
         bool usesInterpretedLazyLoopSemantics, bool usesLiteralClassBracketSyntax, bool prepareUnbranchedSearch,
-        Utf8BoundedProgramEmitter.Compilation proofCompilation)
+        Utf8BoundedProgramEmitter.Compilation proofCompilation, bool? directRootNullability)
     {
         lowerer.Emit(new Utf8SliceInstruction(Utf8SliceInstructionKind.Accept, 0, 0, 0, 0));
         var assertions = lowerer.Assertions?.Take() ?? [];
@@ -1564,6 +1586,8 @@ internal static class Utf8SliceLowerer
                 ? Utf8SliceRunner.BuildOrdinaryRepeatClosures(instructions, lowerer.HasAlternation,
                     lowerer.Budget, out epsilonAncestors, out ordered)
                 : [];
+        var canMatchEmpty = directRootNullability ?? lowerer.GetFacts(root).CanMatchEmpty;
+        if (directRootNullability.HasValue) lowerer.Budget.Checkpoint();
         return Utf8SliceProgram.Create(
             instructions,
             lowerer.SetMasks?.Take() ?? [],
@@ -1571,7 +1595,7 @@ internal static class Utf8SliceLowerer
             lowerer.RepeatCount,
             lowerer.GroupCount,
             assertions,
-            resolvedNames, lowerer.MaintainBalance, lowerer.MatchCaseInsensitive, lowerer.SawContiguousAnchor, lowerer.HasConditionalTest, lowerer.MirrorExecute, lowerer.SawLookaround, lowerer.GetFacts(root).CanMatchEmpty, lowerer.CaptureCatalog,
+            resolvedNames, lowerer.MaintainBalance, lowerer.MatchCaseInsensitive, lowerer.SawContiguousAnchor, lowerer.HasConditionalTest, lowerer.MirrorExecute, lowerer.SawLookaround, canMatchEmpty, lowerer.CaptureCatalog,
             isRoot && usesInterpretedLazyLoopSemantics, isRoot && usesLiteralClassBracketSyntax, lowerer.CaseBehavior,
             lowerer.NonBacktracking, lowerer.CaptureOpeningCount,
             epsilonOrder, epsilonAncestors,
