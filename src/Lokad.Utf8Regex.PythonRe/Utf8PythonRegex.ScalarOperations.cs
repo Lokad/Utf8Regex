@@ -91,7 +91,8 @@ public sealed partial class Utf8PythonRegex
     }
 
     private Utf8PythonValueMatch MatchValueScalar(ReadOnlySpan<byte> input, int startOffsetInBytes,
-        int kind, CancellationToken cancellationToken, scoped Span<Utf8PythonCaptureRange> captures = default,
+        int kind, CancellationToken cancellationToken, out Utf8ExecutionDeadline deadline,
+        scoped Span<Utf8PythonCaptureRange> captures = default,
         IUtf8MemoryAllowance? workingMemoryAllowance = null)
     {
         ValidateScalarStartOffset(input, startOffsetInBytes);
@@ -99,6 +100,7 @@ public sealed partial class Utf8PythonRegex
         // local so returning it through a value cursor does not copy it.
         var state = default(PythonReScalarMatchState);
         InitializeInvocation(out state.WorkingInvocation, cancellationToken, workingMemoryAllowance);
+        deadline = state.WorkingInvocation.Budget.Deadline;
         state.Initialize(input, ScalarProgram, startOffsetInBytes, MatchTimeout, this, _utf8Regex, prepareSearch: kind == 0);
         try
         {

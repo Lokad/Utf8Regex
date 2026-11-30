@@ -18,10 +18,11 @@ public sealed partial class Utf8PythonRegex
          _utf8Regex.Inspection.ExecutionKind is NativeExecutionKind.ExactAsciiLiteral or NativeExecutionKind.ExactUtf8Literal);
 
     private Utf8PythonValueMatch MatchLiteralRepeatFullValue(ReadOnlySpan<byte> input,
-        int startOffsetInBytes, CancellationToken cancellationToken)
+        int startOffsetInBytes, CancellationToken cancellationToken, out Utf8ExecutionDeadline deadline)
     {
         // The bounded proof and the scalar fallback use one invocation.
         var invocation = CreateInvocation(cancellationToken);
+        deadline = invocation.Budget.Deadline;
         // At most 60 scalar instructions survive the structural proof. This
         // fixed stack scratch, like scalar locals, needs no heap/program loan.
         Span<byte> encoded = stackalloc byte[240];

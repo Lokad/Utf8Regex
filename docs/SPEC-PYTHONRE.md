@@ -170,7 +170,9 @@ throws with the originating token. Deadline expiry throws
 `RegexMatchTimeoutException`, retaining the original pattern on PythonRe's own
 path. Delegated Core operations can propagate their own exception. Shared
 working admission and finite working/result-byte policies omit the subject from
-timeout diagnostics.
+timeout diagnostics. Synchronous `Match` checks the original token and deadline
+after refunding caller-funded working storage and releasing its program use.
+Interruption at that point clears the requested capture slots.
 
 Eligible capture-free `IsMatch` branches can use a bounded compiled proof
 after repeated searches that exceed one candidate's proof allowance. The

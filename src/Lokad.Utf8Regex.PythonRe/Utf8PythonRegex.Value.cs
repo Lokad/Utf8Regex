@@ -1,3 +1,4 @@
+using System.Text.RegularExpressions;
 using Lokad.Utf8Regex.Internal.Execution;
 using Lokad.Utf8Regex.Internal.Input;
 
@@ -28,23 +29,25 @@ public sealed partial class Utf8PythonRegex
         return IsMatchScalar(input, startOffsetInBytes, cancellationToken);
     }
 
-    private Utf8PythonValueMatch SearchCore(ReadOnlySpan<byte> input, int startOffsetInBytes, CancellationToken cancellationToken)
+    private Utf8PythonValueMatch SearchCore(ReadOnlySpan<byte> input, int startOffsetInBytes,
+        CancellationToken cancellationToken, out Utf8ExecutionDeadline deadline)
     {
         if (_canUseZeroOffsetUtf8SearchValueFastPath && startOffsetInBytes == 0 && _utf8Regex is not null)
         {
-            return MatchValueNative(input, startOffsetInBytes, 0, cancellationToken);
+            return MatchValueNative(input, startOffsetInBytes, 0, cancellationToken, out deadline);
         }
-        return MatchValueScalar(input, startOffsetInBytes, 0, cancellationToken);
+        return MatchValueScalar(input, startOffsetInBytes, 0, cancellationToken, out deadline);
     }
 
-    private Utf8PythonValueMatch MatchCore(ReadOnlySpan<byte> input, int startOffsetInBytes, CancellationToken cancellationToken)
+    private Utf8PythonValueMatch MatchCore(ReadOnlySpan<byte> input, int startOffsetInBytes,
+        CancellationToken cancellationToken, out Utf8ExecutionDeadline deadline)
     {
         if (_canUseZeroOffsetUtf8SearchValueFastPath && startOffsetInBytes == 0 &&
             !HasFiniteExecutionLimits && !cancellationToken.CanBeCanceled && MatchTimeout == Timeout.InfiniteTimeSpan && _utf8Regex is not null)
         {
-            return MatchValueNative(input, startOffsetInBytes, 1, cancellationToken);
+            return MatchValueNative(input, startOffsetInBytes, 1, cancellationToken, out deadline);
         }
-        return MatchValueScalar(input, startOffsetInBytes, 1, cancellationToken);
+        return MatchValueScalar(input, startOffsetInBytes, 1, cancellationToken, out deadline);
     }
 
     /// <summary>Matches a Unicode scalar subject and optionally fills caller-owned last-capture byte ranges.</summary>
@@ -55,54 +58,75 @@ public sealed partial class Utf8PythonRegex
         int? endOffsetInBytes = null)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        using var programUse = EnterProgramUse();
+        var programMemory = _programMemory;
+        programMemory?.AcquireUse();
         var output = captures[..Math.Min(captures.Length, _scalarProgram.GroupCount + 1)];
         try
         {
-            if ((uint)mode > (uint)Utf8PythonMatchMode.FullMatch)
-                throw new ArgumentOutOfRangeException(nameof(mode));
-            var end = GetScalarEndOffset(input, endOffsetInBytes);
-            var subject = input[..end];
-            if (workingMemoryAllowance is null && (output.IsEmpty || _scalarProgram.GroupCount == 0))
+            Utf8PythonValueMatch result;
+            Utf8ExecutionDeadline deadline;
+            try
             {
-                // Keep genuine no-capture native/repeat workers and their original
-                // interruption/admission intent. A sole group-zero slot needs no VM arrays.
-                var result = mode switch
+                if ((uint)mode > (uint)Utf8PythonMatchMode.FullMatch)
+                    throw new ArgumentOutOfRangeException(nameof(mode));
+                var end = GetScalarEndOffset(input, endOffsetInBytes);
+                var subject = input[..end];
+                if (workingMemoryAllowance is not null || !output.IsEmpty && _scalarProgram.GroupCount != 0)
+                    result = MatchValueScalar(subject, startOffsetInBytes, (int)mode, cancellationToken, out deadline,
+                        output, workingMemoryAllowance);
+                else
                 {
-                    Utf8PythonMatchMode.Search => SearchCore(subject, startOffsetInBytes, cancellationToken),
-                    Utf8PythonMatchMode.FullMatch => FullMatchCore(subject, startOffsetInBytes, cancellationToken),
-                    _ => MatchCore(subject, startOffsetInBytes, cancellationToken)
-                };
-                if (!output.IsEmpty)
-                    output[0] = result.Success ? new Utf8PythonCaptureRange { Success = true,
-                        StartOffsetInBytes = result.StartOffsetInBytes, EndOffsetInBytes = result.EndOffsetInBytes } : default;
-                return result;
+                    // A sole group-zero slot can use the same workers as a call without slots.
+                    result = mode switch
+                    {
+                        Utf8PythonMatchMode.Search => SearchCore(subject, startOffsetInBytes, cancellationToken, out deadline),
+                        Utf8PythonMatchMode.FullMatch => FullMatchCore(subject, startOffsetInBytes, cancellationToken, out deadline),
+                        _ => MatchCore(subject, startOffsetInBytes, cancellationToken, out deadline)
+                    };
+                    if (!output.IsEmpty)
+                        output[0] = result.Success ? new Utf8PythonCaptureRange { Success = true,
+                            StartOffsetInBytes = result.StartOffsetInBytes, EndOffsetInBytes = result.EndOffsetInBytes } : default;
+                }
             }
-            return MatchValueScalar(subject, startOffsetInBytes, (int)mode, cancellationToken,
-                output, workingMemoryAllowance);
+            finally { programMemory?.ReleaseUse(); }
+
+            // A host refund can interrupt even after matching and slot projection finish.
+            if (programMemory is not null || workingMemoryAllowance is not null)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                deadline.CheckNow();
+            }
+            return result;
+        }
+        catch (Utf8ExecutionDeadlineExpiredException)
+        {
+            output.Clear();
+            throw new RegexMatchTimeoutException(string.Empty, Pattern, MatchTimeout);
         }
         catch { output.Clear(); throw; }
     }
 
-    private Utf8PythonValueMatch FullMatchCore(ReadOnlySpan<byte> input, int startOffsetInBytes, CancellationToken cancellationToken)
+    private Utf8PythonValueMatch FullMatchCore(ReadOnlySpan<byte> input, int startOffsetInBytes,
+        CancellationToken cancellationToken, out Utf8ExecutionDeadline deadline)
     {
         ValidateScalarStartOffset(input, startOffsetInBytes);
         if (CanUseLiteralFullMatch)
         {
-            return MatchValueNative(input, startOffsetInBytes, 2, cancellationToken);
+            return MatchValueNative(input, startOffsetInBytes, 2, cancellationToken, out deadline);
         }
         if (_scalarProgram.GroupCount == 0 &&
             _scalarProgram.Instructions is { Length: >= 5 and <= 64 } code &&
             code[0].Kind == Utf8SliceInstructionKind.RepeatGreedy &&
             code[1].Kind == Utf8SliceInstructionKind.Literal)
-            return MatchLiteralRepeatFullValue(input, startOffsetInBytes, cancellationToken);
-        return MatchValueScalar(input, startOffsetInBytes, 2, cancellationToken);
+            return MatchLiteralRepeatFullValue(input, startOffsetInBytes, cancellationToken, out deadline);
+        return MatchValueScalar(input, startOffsetInBytes, 2, cancellationToken, out deadline);
     }
 
     private Utf8PythonValueMatch MatchValueNative(ReadOnlySpan<byte> input, int startOffsetInBytes,
-        int kind, CancellationToken cancellationToken)
+        int kind, CancellationToken cancellationToken, out Utf8ExecutionDeadline deadline)
     {
         var invocation = CreateInvocation(cancellationToken);
+        deadline = invocation.Budget.Deadline;
         return MaterializeNativeMatchValue(input, startOffsetInBytes, kind, ref invocation);
     }
 

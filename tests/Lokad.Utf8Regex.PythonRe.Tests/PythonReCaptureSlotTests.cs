@@ -1,4 +1,6 @@
 using System.Text;
+using System.Text.RegularExpressions;
+using Lokad.Utf8Regex.Internal.Execution;
 
 namespace Lokad.Utf8Regex.PythonRe.Tests;
 
@@ -143,6 +145,59 @@ public sealed class PythonReCaptureSlotTests
     }
 
     [Theory]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public void FinalRefundObservesOriginalInterruption(bool closeProgram, bool expire)
+    {
+        var now = 0L;
+        using var clock = Utf8ExecutionDeadline.UseClockForDiagnostics(() => now);
+        using var source = new CancellationTokenSource();
+        var programs = new Account();
+        var working = new Account();
+        var timeout = expire ? TimeSpan.FromMilliseconds(100) : Timeout.InfiniteTimeSpan;
+        using var regex = Utf8PythonRegex.Compile("(?:WARN|ERROR): ([A-Z]{2}[0-9]+)"u8, policy: new()
+        {
+            MatchTimeout = timeout,
+            ProgramMemoryAllowance = programs
+        });
+        if (closeProgram) working.AfterGrant = regex.Dispose;
+        var refunded = closeProgram ? programs : working;
+        var interrupted = false;
+        refunded.AfterRelease = () =>
+        {
+            if (refunded.Used != 0) return;
+            interrupted = true;
+            if (expire) now = 101;
+            else source.Cancel();
+        };
+        var sentinel = new Utf8PythonCaptureRange { Number = 99, Success = true };
+        var captures = new[] { sentinel, sentinel, sentinel };
+        var observed = Record.Exception(() =>
+        {
+            var subject = "WARN: AB0 délai dépassé\n"u8;
+            regex.Match(subject, captures: captures, cancellationToken: source.Token,
+                workingMemoryAllowance: working, mode: Utf8PythonMatchMode.Search, endOffsetInBytes: subject.Length);
+        });
+
+        Assert.True(interrupted);
+        if (expire)
+        {
+            var error = Assert.IsType<RegexMatchTimeoutException>(observed);
+            Assert.Equal(timeout, error.MatchTimeout);
+            Assert.Equal(string.Empty, error.Input);
+        }
+        else Assert.Equal(source.Token, Assert.IsType<OperationCanceledException>(observed).CancellationToken);
+        Assert.Equal(default, captures[0]);
+        Assert.Equal(default, captures[1]);
+        Assert.Equal(sentinel, captures[2]);
+        Assert.Equal(0UL, working.Used);
+        regex.Dispose();
+        Assert.Equal(0UL, programs.Used);
+    }
+
+    [Theory]
     [InlineData(-1)]
     [InlineData(1)]
     [InlineData(3)]
@@ -162,12 +217,18 @@ public sealed class PythonReCaptureSlotTests
         internal int Attempts;
         internal bool Refuse;
         internal Action? AfterGrant;
+        internal Action? AfterRelease;
         public bool TryReserve(ulong bytes)
         {
             Attempts++;
             if (Refuse) return false;
             Used += bytes; AfterGrant?.Invoke(); return true;
         }
-        public void Release(ulong bytes) { Assert.InRange(bytes, 0UL, Used); Used -= bytes; }
+        public void Release(ulong bytes)
+        {
+            Assert.InRange(bytes, 0UL, Used);
+            Used -= bytes;
+            AfterRelease?.Invoke();
+        }
     }
 }

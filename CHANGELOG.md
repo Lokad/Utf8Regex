@@ -13,6 +13,8 @@
 - Add opt-in GNU basic and extended backreferences to POSIX longest matching.
 - Observe cancellation and deadlines after POSIX `IsMatch`, `Match` and
   `Count` refund caller-funded storage.
+- Observe cancellation and deadlines after PythonRe `Match` refunds
+  caller-funded storage, and clear the requested capture slots on failure.
 - Align PCRE2 `\X` boundaries with native 10.47 for Indic conjuncts,
   regional indicators followed by marks or joiners, and `Prepend` before pictographs.
 - Preserve regional-indicator pairing when PCRE2 `\X` starts inside a run.
