@@ -94,7 +94,8 @@ public sealed partial class Utf8PythonRegex
         var state = default(PythonReScalarMatchState);
         InitializeInvocation(out state.WorkingInvocation, cancellationToken, workingMemoryAllowance);
         deadline = state.WorkingInvocation.Budget.Deadline;
-        state.Initialize(input, ScalarProgram, startOffsetInBytes, MatchTimeout, this, _utf8Regex, prepareSearch: kind == 0);
+        state.Initialize(input, ScalarProgram, startOffsetInBytes, MatchTimeout, this, _utf8Regex,
+            prepareSearch: kind == 0, deferCaptureSlots: kind == 0);
         try
         {
             var completed = kind == 0 ? state.MoveNext(input) : state.MatchAtCurrentPosition(input, requireFullInput: kind == 2);

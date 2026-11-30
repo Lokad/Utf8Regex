@@ -49,7 +49,8 @@ internal struct PythonReScalarMatchState
 
     // The owner establishes the invocation in a fresh state before preparation.
     internal void Initialize(ReadOnlySpan<byte> input, Utf8SliceProgram program,
-        int startOffsetInBytes, TimeSpan timeout, object pattern, Utf8Regex? candidateRegex, bool prepareSearch = true)
+        int startOffsetInBytes, TimeSpan timeout, object pattern, Utf8Regex? candidateRegex,
+        bool prepareSearch = true, bool deferCaptureSlots = false)
     {
         _program = program;
         _leadingAsciiLow = _leadingAsciiHigh = -1;
@@ -139,7 +140,8 @@ internal struct PythonReScalarMatchState
                     }
                 }
             }
-            _slots = Utf8SliceRunner.RentSlots(program.GroupCount, ref _invocation);
+            _slots = deferCaptureSlots && program.GroupCount != 0
+                ? default : Utf8SliceRunner.RentSlots(program.GroupCount, ref _invocation);
         }
         catch (InvalidOperationException error) when (error is not Utf8ResourceLimitExceededException && _invocation.Budget.LimitBreach != Utf8ExecutionLimitKind.None)
         { Dispose(); throw ResourceFailure(); }
@@ -557,6 +559,7 @@ internal struct PythonReScalarMatchState
     private Utf8SliceMatchOutcome VerifyCurrentPosition(ReadOnlySpan<byte> input, bool existenceOnly,
         bool requireFullInput = false)
     {
+        if (!_slots.IsInitialized) _slots = Utf8SliceRunner.RentSlots(_program.GroupCount, ref _invocation);
         _invocation.AnchorOriginByte = _position;
         return Utf8SliceRunner.TryMatchAt(_program, input, _position, _slots.Starts, _slots.Ends,
             false, _retryNonEmpty, true, ref _workspace, ref _invocation, existenceOnly,

@@ -195,7 +195,9 @@ backstops still apply. During matching, this account also funds temporary
 working capacity by default. `Match` and `CreateMatchCursor` can use a separate
 working account. Program and cache charges remain on the program account.
 Numeric and shared admission both apply. Shared refusal throws
-`Utf8MemoryAdmissionException` and ends the affected operation.
+`Utf8MemoryAdmissionException` and ends the affected operation. Synchronous
+`Match` in Search mode admits capture scratch when a candidate requires
+scalar verification.
 
 Disposing a funded expression closes it to new matching and metadata uses.
 Admitted calls and cursors hold the program until they finish. Properties

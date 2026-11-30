@@ -144,6 +144,41 @@ public sealed class PythonReCaptureSlotTests
         Assert.All(captures[..2], range => Assert.False(range.Success)); Assert.Equal(99, captures[2].Number);
     }
 
+    [Fact]
+    public void SearchAdmitsCaptureScratchOnlyWhenVerifyingACandidate()
+    {
+        using var regex = Utf8PythonRegex.Compile("(?:WARN|ERROR): ([A-Z]{2}[0-9]+)"u8);
+        using var token = new CancellationTokenSource();
+        var account = new Account { Refuse = true };
+        var sentinel = new Utf8PythonCaptureRange { Number = 99, Success = true };
+        var captures = new[] { sentinel, sentinel, sentinel };
+
+        var miss = regex.Match("INFO: AB1 démarrage normal\n"u8, captures: captures, cancellationToken: token.Token,
+            workingMemoryAllowance: account, mode: Utf8PythonMatchMode.Search);
+        Assert.False(miss.Success);
+        Assert.Equal(0, account.Attempts);
+        Assert.Equal(default, captures[0]);
+        Assert.Equal(default, captures[1]);
+        Assert.Equal(sentinel, captures[2]);
+
+        Assert.Throws<Utf8MemoryAdmissionException>(() =>
+        {
+            regex.Match("WARN: AB0 délai dépassé\n"u8, captures: captures, cancellationToken: token.Token,
+                workingMemoryAllowance: account, mode: Utf8PythonMatchMode.Search);
+        });
+        Assert.Equal(1, account.Attempts);
+        Assert.Equal(0UL, account.Used);
+
+        account.Refuse = false;
+        var hit = regex.Match("WARN: AB0 délai dépassé\n"u8, captures: captures, cancellationToken: token.Token,
+            workingMemoryAllowance: account, mode: Utf8PythonMatchMode.Search);
+        Assert.True(hit.Success);
+        Assert.True(captures[1].Success);
+        Assert.Equal((6, 9), (captures[1].StartOffsetInBytes, captures[1].EndOffsetInBytes));
+        Assert.Equal(sentinel, captures[2]);
+        Assert.Equal(0UL, account.Used);
+    }
+
     [Theory]
     [InlineData(false, false)]
     [InlineData(false, true)]
