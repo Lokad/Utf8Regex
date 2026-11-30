@@ -9,26 +9,25 @@ namespace Lokad.Utf8Regex.Internal;
 // keep their loans. The scope, rather than this session, owns speculative rollback.
 internal sealed class Utf8ConstructionSession(
     Utf8ConstructionBudget budget,
-    Utf8ConstructionArena arrays,
-    Utf8ConstructionBuffer<IDisposable> scratch) : IDisposable
+    Utf8ConstructionArena arrays) : IDisposable
 {
+    private IDisposable? _firstScratch;
+    private Utf8ConstructionBuffer<IDisposable>? _additionalScratch;
+
     internal Utf8ConstructionBudget Budget => budget;
 
     internal static Utf8ConstructionSession Create(Utf8ConstructionBudget owner)
     {
         owner.EnterDepth();
         Utf8ConstructionArena? arrays = null;
-        Utf8ConstructionBuffer<IDisposable>? scratch = null;
         try
         {
             arrays = Utf8ConstructionArena.Create(owner);
-            scratch = Utf8ConstructionBuffer<IDisposable>.Create(owner);
-            return owner.AllocateObject((owner, arrays, scratch), static state =>
-                new Utf8ConstructionSession(state.owner, state.arrays, state.scratch));
+            return owner.AllocateObject((owner, arrays), static state =>
+                new Utf8ConstructionSession(state.owner, state.arrays));
         }
         catch
         {
-            scratch?.Dispose();
             arrays?.Dispose();
             owner.LeaveDepth();
             throw;
@@ -38,9 +37,19 @@ internal sealed class Utf8ConstructionSession(
     internal Utf8ConstructionBuffer<T> Buffer<T>() => Track(Utf8ConstructionBuffer<T>.Create(budget));
     internal Utf8ConstructionText Text() => Track(Utf8ConstructionText.Create());
 
-    private T Track<T>(T value) where T : IDisposable
+    private T Track<T>(T value) where T : class, IDisposable
     {
-        try { scratch.Add(value); return value; }
+        if (_firstScratch is null)
+        {
+            _firstScratch = value;
+            return value;
+        }
+
+        try
+        {
+            (_additionalScratch ??= Utf8ConstructionBuffer<IDisposable>.Create(budget)).Add(value);
+            return value;
+        }
         catch { value.Dispose(); throw; }
     }
 
@@ -112,8 +121,12 @@ internal sealed class Utf8ConstructionSession(
     public void Dispose()
     {
         // Cleanup must not allocate or observe cancellation.
-        for (var index = 0; index < scratch.Count; index++) scratch[index].Dispose();
-        scratch.Dispose();
+        _firstScratch?.Dispose();
+        if (_additionalScratch is { } scratch)
+        {
+            for (var index = 0; index < scratch.Count; index++) scratch[index].Dispose();
+            scratch.Dispose();
+        }
         arrays.Dispose();
         budget.LeaveDepth();
     }
