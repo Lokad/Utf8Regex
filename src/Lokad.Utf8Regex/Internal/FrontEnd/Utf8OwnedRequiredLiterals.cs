@@ -17,19 +17,7 @@ internal static class Utf8OwnedRequiredLiterals
     {
         using var scope = Utf8ConstructionScope.Enter();
         var budget = scope.Budget;
-        var top = node;
-        // Root admission precedes all auxiliary descriptors and payloads. Finish
-        // this scan before collecting so its depth does not overlap a second walk.
-        using (var wrappers = Utf8ConstructionFrames<Utf8TreeNode>.Create(budget, top))
-        {
-            while (true)
-            {
-                budget.Checkpoint();
-                if (top.Kind is not (Utf8TreeNodeKind.Capture or Utf8TreeNodeKind.Group or Utf8TreeNodeKind.Atomic) || top.ChildCount != 1) break;
-                top = top.Child(0);
-                wrappers.Push(top);
-            }
-        }
+        var top = UnwrapStructuralNode(node, budget);
 
         using var arena = Utf8ConstructionArena.Create(budget);
         byte[][]? selected;
@@ -203,17 +191,30 @@ internal static class Utf8OwnedRequiredLiterals
             }
         }
 
+        static Utf8TreeNode UnwrapStructuralNode(Utf8TreeNode node, Utf8ConstructionBudget budget)
+        {
+            // This walk never returns to a parent. Keep depth admission without storing ancestors.
+            var parentDepth = budget.Depth;
+            try
+            {
+                while (true)
+                {
+                    budget.EnterDepth();
+                    budget.Checkpoint();
+                    if (node.Kind is not (Utf8TreeNodeKind.Capture or Utf8TreeNodeKind.Group or Utf8TreeNodeKind.Atomic) || node.ChildCount != 1)
+                        return node;
+                    node = node.Child(0);
+                }
+            }
+            finally
+            {
+                while (budget.Depth > parentDepth) budget.LeaveDepth();
+            }
+        }
+
         static byte[]? BranchBytes(Utf8TreeNode node, Utf8ConstructionBudget budget)
         {
-            using var frames = Utf8ConstructionFrames<Utf8TreeNode>.Create(budget, node);
-            while (true)
-            {
-                budget.Checkpoint();
-                if (node.Kind is not (Utf8TreeNodeKind.Capture or Utf8TreeNodeKind.Group or Utf8TreeNodeKind.Atomic)) break;
-                if (node.ChildCount != 1) return null;
-                node = node.Child(0);
-                frames.Push(node);
-            }
+            node = UnwrapStructuralNode(node, budget);
             return node.Kind switch
             {
                 Utf8TreeNodeKind.One when Utf8OwnedFindOptimizations.IsExactLiteral(node) => budget.EncodeUtf8([node.Ch]),

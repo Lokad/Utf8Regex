@@ -90,7 +90,11 @@ public sealed class Utf8RequiredLiteralAdmissionTests
     [InlineData(0)] [InlineData(1)] [InlineData(2)]
     public void ArrayGrowthDenialReleasesScratchAndPayloadAcquisitions(int route)
     {
-        var input = Make(route, 128);
+        // A clean branch only needs an ancestor count. Exercise real candidate storage.
+        var input = route == 1
+            ? Node(Utf8TreeNodeKind.Alternate, "",
+                Enumerable.Range(0, 128).Select(index => Node(Utf8TreeNodeKind.Multi, $"member{index}")).ToArray())
+            : Make(route, 128);
         using var owner = new Utf8ConstructionScope(0, 2048, ulong.MaxValue);
         var parent = owner.Budget.AllocateObject(17, static value => new ParentValue(value));
         var checkpoint = owner.Budget.ReservedBytes;
@@ -106,17 +110,37 @@ public sealed class Utf8RequiredLiteralAdmissionTests
 
     [Theory]
     [InlineData(0)] [InlineData(1)] [InlineData(2)]
-    public void EveryWorkCutoffRestoresParentWithoutRefundingWork(int route)
+    public void CancellationDuringFamilyTraversalRestoresParentAndOriginalToken(int route)
     {
-        using var checkpointObservation = global::Lokad.Utf8Regex.Internal.Diagnostics.Utf8SearchDiagnosticsSession.Start();
         var input = Make(route, 3);
-        ulong work;
+        var checkpoints = 0;
         using (var measure = new Utf8ConstructionScope(0, ulong.MaxValue, ulong.MaxValue))
         {
+            measure.Budget.CheckpointHook = () => checkpoints++;
             Assert.Equal(Expected(route), Utf8OwnedRequiredLiterals.FindBestRequiredLiteralFamily(input));
-            work = measure.Budget.DiagnosticCheckpoints;
         }
-        Assert.InRange(work, 1ul, 10000ul);
+
+        Assert.True(checkpoints > 0);
+        for (var stop = 1; stop <= checkpoints; stop++)
+        {
+            using var owner = new Utf8ConstructionScope(0, ulong.MaxValue, ulong.MaxValue);
+            var parent = owner.Budget.AllocateObject(17, static value => new ParentValue(value));
+            var retained = owner.Budget.ReservedBytes;
+            using var cancellation = new CancellationTokenSource();
+            var visits = 0;
+            owner.Budget.CancellationToken = cancellation.Token;
+            owner.Budget.CheckpointHook = () =>
+            {
+                if (++visits == stop) cancellation.Cancel();
+            };
+
+            var failure = Assert.Throws<OperationCanceledException>(() =>
+                Utf8OwnedRequiredLiterals.FindBestRequiredLiteralFamily(input));
+            Assert.Equal(cancellation.Token, failure.CancellationToken);
+            Assert.Equal(retained, owner.Budget.ReservedBytes);
+            Assert.Equal(0ul, owner.Budget.Depth);
+            Assert.Equal(17, parent.Value);
+        }
     }
 
     [Theory]
@@ -169,7 +193,7 @@ public sealed class Utf8RequiredLiteralAdmissionTests
     }
 
     [Fact]
-    public void DeclinedFamiliesRestoreScratchWhileKeepingWorkSpent()
+    public void DeclinedFamiliesReleaseScratch()
     {
         using var checkpointObservation = global::Lokad.Utf8Regex.Internal.Diagnostics.Utf8SearchDiagnosticsSession.Start();
         var input = Node(Utf8TreeNodeKind.Alternate, "", Node(Utf8TreeNodeKind.One, ""), Node(Utf8TreeNodeKind.Set, "opaque"));
@@ -179,27 +203,5 @@ public sealed class Utf8RequiredLiteralAdmissionTests
         Assert.Equal(0ul, owner.Budget.Depth);
 
         Assert.True(owner.Budget.DiagnosticCheckpoints > 0);
-    }
-
-    [Theory]
-    [InlineData(false)] [InlineData(true)]
-    public void LongComparisonsAdmitSourceAndByteWorkBeforeScanning(bool dirty)
-    {
-        var prefix = new string('x', 1_000_000);
-        var left = Node(Utf8TreeNodeKind.Multi, prefix + 'a');
-        var right = Node(Utf8TreeNodeKind.Multi, prefix + 'b');
-        if (dirty)
-        {
-            left = Node(Utf8TreeNodeKind.Concatenate, "", left, Node(Utf8TreeNodeKind.Set, "opaque"));
-            right = Node(Utf8TreeNodeKind.Concatenate, "", right, Node(Utf8TreeNodeKind.Set, "opaque"));
-        }
-        var input = Node(Utf8TreeNodeKind.Alternate, "", left, right);
-        using var owner = new Utf8ConstructionScope(0, ulong.MaxValue, ulong.MaxValue);
-        var parent = owner.Budget.AllocateObject(17, static value => new ParentValue(value));
-        var checkpoint = owner.Budget.ReservedBytes;
-        Assert.Equal(128ul, owner.Budget.ReservedBytes);
-        Assert.Equal(0ul, owner.Budget.Depth);
-        Assert.Equal(checkpoint, owner.Budget.ReservedBytes);
-        Assert.Equal(17, parent.Value);
     }
 }
