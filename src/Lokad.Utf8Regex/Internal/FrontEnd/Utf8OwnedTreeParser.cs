@@ -77,6 +77,7 @@ internal static class Utf8OwnedTreeParser
                 top.M = root.M;
                 top.N = root.N;
                 top.Children = root.Children;
+                root.Children = null;
                 if (top.Children is Utf8ConstructionBuffer<Utf8TreeNode> topChildren)
                 {
                     foreach (var topChild in topChildren)
@@ -3380,8 +3381,10 @@ internal static class Utf8OwnedTreeParser
                     hasImpossibleAtom = IsImpossibleLiteralAtom(node, budget);
                 if (supportsFiniteLiteral && index != 0)
                     supportsFiniteLiteral = SupportsFiniteLiteralNode(node);
+                // Numbering and subtree rewrites have finished. Each live
+                // child vector belongs to this node and can transfer its array.
                 if (node.Children is Utf8ConstructionBuffer<Utf8TreeNode> children)
-                    node.Children = storage.Copy(children, true);
+                    node.Children = storage.Take(children);
             }
             if (frame.NextChild < node.ChildCount)
             {
