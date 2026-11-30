@@ -317,10 +317,9 @@ TimeSpan? timeout = null) => new(pattern, options: options, policy: new Utf8Rege
         var bytes = new byte[1000000];
         var invocation = new Utf8SliceInvocation(new(0, 0, 512), Regex.InfiniteMatchTimeout, default);
         Assert.True(invocation.Ledger.TryReserve(7));
-        var scope = Utf8SliceByteOutputScope.Enter(invocation);
+        var output = Utf8SliceByteOutputBuffer.Create(invocation);
         try
         {
-            var output = scope.CreateBuffer();
             var before = GC.GetAllocatedBytesForCurrentThread();
             try
             {
@@ -331,7 +330,7 @@ TimeSpan? timeout = null) => new(pattern, options: options, policy: new Utf8Rege
             var allocated = GC.GetAllocatedBytesForCurrentThread() - before;
             Assert.True(allocated < 16384, $"Denied output allocated {allocated} bytes.");
         }
-        finally { scope.Release(); }
+        finally { output.Release(); }
         Assert.Equal(7UL, invocation.Ledger.ReservedBytes);
         Assert.True(invocation.Budget.ResultBytes > 512);
     }

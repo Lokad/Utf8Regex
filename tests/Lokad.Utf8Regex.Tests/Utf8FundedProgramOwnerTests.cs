@@ -460,6 +460,30 @@ public sealed class Utf8FundedProgramOwnerTests
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
+    public void ReplacementWriterAdmissionRefundsWhenTheHostInterrupts(bool timeout)
+    {
+        long ticks = 0;
+        using var clock = Utf8ExecutionDeadline.UseClockForDiagnostics(() => ticks);
+        using var canceled = new CancellationTokenSource();
+        var working = new Account(new SharedRoot());
+        var invocation = new Utf8SliceInvocation(Utf8ExecutionLimits.Unlimited,
+            timeout ? TimeSpan.FromMilliseconds(20) : Timeout.InfiniteTimeSpan, canceled.Token, working);
+        Assert.True(invocation.Ledger.TryReserve(13));
+        working.AfterGrant = () => { if (timeout) ticks = 21; else canceled.Cancel(); };
+
+        var error = Record.Exception(() => Utf8SliceByteOutputBuffer.Create(invocation));
+
+        if (timeout) Assert.IsType<Utf8ExecutionDeadlineExpiredException>(error);
+        else Assert.Equal(canceled.Token, Assert.IsType<OperationCanceledException>(error).CancellationToken);
+        Assert.Equal(13UL, working.Used);
+        Assert.Equal(13UL, invocation.Ledger.ReservedBytes);
+        invocation.Ledger.Release(13);
+        Assert.Equal(0UL, working.Used);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
     public void FundedReplacementChecksInterruptionAfterRefundingPreparation(bool timeout)
     {
         long ticks = 0;
@@ -510,27 +534,30 @@ public sealed class Utf8FundedProgramOwnerTests
     public void FundedTemplateNumericWorkingLimitIncludesPreparationOutputOverlap()
     {
         var root = new SharedRoot(); var programs = new Account(root); var working = new Account(root);
-        var destination = new byte[16]; ulong coldPeak; ulong warmPeak;
+        // Keep the simultaneous output peak above the earlier preparation peak.
+        var input = Enumerable.Repeat((byte)'a', 256).ToArray();
+        var expected = Encoding.UTF8.GetBytes(string.Concat(Enumerable.Repeat("é[a]", input.Length)));
+        var destination = new byte[expected.Length]; ulong coldPeak; ulong warmPeak;
         using (var probe = Compile("(a)", programs))
         {
-            probe.TryReplace("aa"u8, "é[$1]"u8, destination, out _, workingMemoryAllowance: working);
+            probe.TryReplace(input, "é[$1]"u8, destination, out _, workingMemoryAllowance: working);
             coldPeak = working.Peak; working.Peak = 0;
-            probe.TryReplace("aa"u8, "é[$1]"u8, destination, out _, workingMemoryAllowance: working);
+            probe.TryReplace(input, "é[$1]"u8, destination, out _, workingMemoryAllowance: working);
             warmPeak = working.Peak;
         }
         Assert.True(coldPeak > warmPeak); Assert.Equal(0UL, root.Used);
         using var owner = Compile("(a)", programs, policy: new() { MaxWorkingBytes = coldPeak - 1 });
         var held = programs.Used;
         var failure = Assert.Throws<Utf8ResourceLimitExceededException>(() => owner.TryReplace(
-            "aa"u8, "é[$1]"u8, destination, out _, workingMemoryAllowance: working));
+            input, "é[$1]"u8, destination, out _, workingMemoryAllowance: working));
         Assert.Equal(Utf8ResourceLimitKind.ExecutionWorkingBytes, failure.ResourceKind);
         Assert.Equal(coldPeak - 1, failure.Limit);
         Assert.Equal(0UL, working.Used); Assert.Equal(held, programs.Used);
         // Preparation published a valid plan under prepaid program admission.
         // Reuse no longer overlaps cold scratch, so the same cap now admits it.
-        Assert.Equal(OperationStatus.Done, owner.TryReplace("aa"u8, "é[$1]"u8, destination,
+        Assert.Equal(OperationStatus.Done, owner.TryReplace(input, "é[$1]"u8, destination,
             out var written, workingMemoryAllowance: working));
-        Assert.Equal("é[a]é[a]"u8.ToArray(), destination[..written]); Assert.Equal(0UL, working.Used);
+        Assert.Equal(expected, destination[..written]); Assert.Equal(0UL, working.Used);
     }
 
     [Theory]

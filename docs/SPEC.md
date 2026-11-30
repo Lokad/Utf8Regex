@@ -207,7 +207,9 @@ backreferences compare scalar equivalents. Both use bounded execution checks.
 
 The engine admits covered storage before acquisition. It covers capture
 and projection arrays, cursor tables, output staging and finalized result
-storage. The scalar runner admits capture starts and ends as one buffer.
+storage. Staged Core replacement charges one control object for its writer
+and admits each byte or piece array separately. The scalar runner admits
+capture starts and ends as one buffer.
 Core cursors shape accepted capture history directly into the published
 range and group-offset arrays. Admission covers heap shaping scratch and
 any compacted range buffer needed by balancing captures. Small group

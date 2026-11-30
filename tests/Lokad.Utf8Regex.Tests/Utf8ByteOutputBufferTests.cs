@@ -9,44 +9,42 @@ namespace Lokad.Utf8Regex.Tests;
 public sealed class Utf8ByteOutputBufferTests
 {
     [Fact]
-    public void OutputAdmissionCoversControlsGrowthOverlapAndFinalResults()
+    public void OutputAdmissionCoversControlGrowthOverlapAndFinalResults()
     {
-        const ulong control = Utf8SliceByteOutputScope.ControlBytes;
-        var deniedControl = Assert.Throws<Utf8ResourceLimitExceededException>(() => Utf8SliceByteOutputScope.Enter(new Utf8SliceInvocation(new(0, control - 1), Regex.InfiniteMatchTimeout, CancellationToken.None)));
+        const ulong control = Utf8SliceByteOutputBuffer.ControlBytes;
+        var deniedControl = Assert.Throws<Utf8ResourceLimitExceededException>(() => Utf8SliceByteOutputBuffer.Create(new Utf8SliceInvocation(new(0, control - 1), Regex.InfiniteMatchTimeout, CancellationToken.None)));
         Assert.Equal(Utf8ResourceLimitKind.ExecutionWorkingBytes, deniedControl.ResourceKind);
         Assert.Equal(control - 1, deniedControl.Limit); Assert.Equal(control, deniedControl.Requested);
-        var scope = Utf8SliceByteOutputScope.Enter(new Utf8SliceInvocation(new(0, control), Regex.InfiniteMatchTimeout, CancellationToken.None));
+        var buffer = Utf8SliceByteOutputBuffer.Create(new Utf8SliceInvocation(new(0, control), Regex.InfiniteMatchTimeout, CancellationToken.None));
         try
         {
-            Assert.Throws<InvalidOperationException>(() => scope.CreateBuffer());
-            Assert.Equal(control, scope.Invocation.Ledger.ReservedBytes);
+            Assert.Throws<InvalidOperationException>(() => buffer.Append("a"u8));
+            Assert.Equal(control, buffer.Invocation.Ledger.ReservedBytes);
         }
-        finally { scope.Release(); }
-        Assert.Equal(0UL, scope.Invocation.Ledger.ReservedBytes);
+        finally { buffer.Release(); }
+        Assert.Equal(0UL, buffer.Invocation.Ledger.ReservedBytes);
 
-        scope = Utf8SliceByteOutputScope.Enter(new Utf8SliceInvocation(new(0, control * 2 + 111), Regex.InfiniteMatchTimeout, CancellationToken.None));
+        buffer = Utf8SliceByteOutputBuffer.Create(new Utf8SliceInvocation(new(0, control + 111), Regex.InfiniteMatchTimeout, CancellationToken.None));
         try
         {
-            var buffer = scope.CreateBuffer();
             buffer.Append("abcdefghijklmnop"u8);
             Assert.Throws<InvalidOperationException>(() => buffer.Append("q"u8));
-            Assert.Equal(control * 2 + 48, scope.Invocation.Ledger.ReservedBytes);
+            Assert.Equal(control + 48, buffer.Invocation.Ledger.ReservedBytes);
             Assert.Throws<InvalidOperationException>(() => buffer.ToArray());
             var retainedBytes = (byte[])typeof(Utf8SliceByteOutputBuffer)
                 .GetField("_buffer", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!.GetValue(buffer)!;
             Assert.Equal("abcdefghijklmnop"u8.ToArray(), retainedBytes);
-            Assert.Equal(Utf8ExecutionLimitKind.WorkingBytes, scope.Invocation.Budget.LimitBreach);
+            Assert.Equal(Utf8ExecutionLimitKind.WorkingBytes, buffer.Invocation.Budget.LimitBreach);
         }
-        finally { scope.Release(); }
-        Assert.Equal(0UL, scope.Invocation.Ledger.ReservedBytes);
+        finally { buffer.Release(); }
+        Assert.Equal(0UL, buffer.Invocation.Ledger.ReservedBytes);
 
         foreach (var exact in new[] { false, true })
         {
             var resultBytes = 48UL;
-            scope = Utf8SliceByteOutputScope.Enter(new Utf8SliceInvocation(new(0, control * 2 + 48 + resultBytes - (exact ? 0UL : 1UL)), Regex.InfiniteMatchTimeout, CancellationToken.None));
+            buffer = Utf8SliceByteOutputBuffer.Create(new Utf8SliceInvocation(new(0, control + 48 + resultBytes - (exact ? 0UL : 1UL)), Regex.InfiniteMatchTimeout, CancellationToken.None));
             try
             {
-                var buffer = scope.CreateBuffer();
                 buffer.Append("abcdefghijklmnop"u8);
                 if (exact)
                 {
@@ -56,10 +54,10 @@ public sealed class Utf8ByteOutputBufferTests
                 {
                     _ = buffer.ToArray();
                 });
-                Assert.Equal(control * 2 + 48, scope.Invocation.Ledger.ReservedBytes);
+                Assert.Equal(control + 48, buffer.Invocation.Ledger.ReservedBytes);
             }
-            finally { scope.Release(); }
-            Assert.Equal(0UL, scope.Invocation.Ledger.ReservedBytes);
+            finally { buffer.Release(); }
+            Assert.Equal(0UL, buffer.Invocation.Ledger.ReservedBytes);
         }
     }
 
@@ -74,10 +72,9 @@ public sealed class Utf8ByteOutputBufferTests
         {
             var bytes = Enumerable.Repeat((byte)'x', prefix).Concat(suffix).ToArray();
             var expected = Record.Exception(() => Utf8Validation.ThrowIfInvalidOnly(bytes));
-            var scope = Utf8SliceByteOutputScope.Enter(new Utf8SliceInvocation(Utf8ExecutionLimits.Unlimited, Regex.InfiniteMatchTimeout, CancellationToken.None));
+            var buffer = Utf8SliceByteOutputBuffer.Create(new Utf8SliceInvocation(Utf8ExecutionLimits.Unlimited, Regex.InfiniteMatchTimeout, CancellationToken.None));
             try
             {
-                var buffer = scope.CreateBuffer();
                 buffer.Append(bytes);
                 if (expected is ArgumentException invalid)
                 {
@@ -91,8 +88,8 @@ public sealed class Utf8ByteOutputBufferTests
                     Assert.Equal(bytes, buffer.ToArray());
                 }
             }
-            finally { scope.Release(); }
-            Assert.Equal(0UL, scope.Invocation.Ledger.ReservedBytes);
+            finally { buffer.Release(); }
+            Assert.Equal(0UL, buffer.Invocation.Ledger.ReservedBytes);
         }
     }
 
@@ -104,18 +101,17 @@ public sealed class Utf8ByteOutputBufferTests
     [InlineData("materialize")]
     public void ByteOutputStagesObserveCancellationAndReleaseTheirTemporaryStorage(string operation)
     {
-        using var checkpointObservation = global::Lokad.Utf8Regex.Internal.Diagnostics.Utf8SearchDiagnosticsSession.Start();
+        using var checkpointObservation = Utf8SearchDiagnosticsSession.Start();
         using var source = new CancellationTokenSource();
-        var scope = Utf8SliceByteOutputScope.Enter(new Utf8SliceInvocation(Utf8ExecutionLimits.Unlimited, Regex.InfiniteMatchTimeout, source.Token));
-        var buffer = scope.CreateBuffer();
+        var buffer = Utf8SliceByteOutputBuffer.Create(new Utf8SliceInvocation(Utf8ExecutionLimits.Unlimited, Regex.InfiniteMatchTimeout, source.Token));
         var bytes = Enumerable.Repeat((byte)'x', 300000).ToArray();
         if (!operation.StartsWith("append", StringComparison.Ordinal)) buffer.Append(bytes);
         if (operation == "reverse") buffer.MarkPiece();
-        var held = scope.Invocation.Ledger.ReservedBytes;
-        var start = scope.Invocation.Budget.DiagnosticCheckpoints;
+        var held = buffer.Invocation.Ledger.ReservedBytes;
+        var start = buffer.Invocation.Budget.DiagnosticCheckpoints;
         var gate = operation == "materialize" ? start + 74 : start;
         var entered = false;
-        scope.Invocation.CheckpointHook = steps => { if (steps > gate) { entered = true; source.Cancel(); } };
+        buffer.Invocation.CheckpointHook = steps => { if (steps > gate) { entered = true; source.Cancel(); } };
         try
         {
             var exception = Assert.Throws<OperationCanceledException>(() =>
@@ -131,30 +127,27 @@ public sealed class Utf8ByteOutputBufferTests
             });
             Assert.True(entered);
             Assert.Equal(source.Token, exception.CancellationToken);
-            if (operation != "append-bytes") Assert.Equal(held, scope.Invocation.Ledger.ReservedBytes);
+            if (operation != "append-bytes") Assert.Equal(held, buffer.Invocation.Ledger.ReservedBytes);
         }
-        finally { scope.Release(); }
-        Assert.Equal(0UL, scope.Invocation.Ledger.ReservedBytes);
+        finally { buffer.Release(); }
+        Assert.Equal(0UL, buffer.Invocation.Ledger.ReservedBytes);
     }
 
     [Fact]
-    public void ReturnedWriterIsTheOnlyLiveLeaseAfterItsCallbackBoundary()
+    public void PublishedBytesSurviveIdempotentWriterRelease()
     {
-        var scope = Utf8SliceByteOutputScope.Enter(new Utf8SliceInvocation(Utf8ExecutionLimits.Unlimited, Regex.InfiniteMatchTimeout, CancellationToken.None));
-        var discarded = scope.CreateBuffer();
-        var returned = scope.CreateBuffer();
+        var writer = Utf8SliceByteOutputBuffer.Create(new Utf8SliceInvocation(Utf8ExecutionLimits.Unlimited, Regex.InfiniteMatchTimeout, CancellationToken.None));
+        byte[] result;
         try
         {
-            discarded.Append("old"u8);
-            returned.Append("new"u8);
-            scope.Retain(returned);
-            Assert.Throws<InvalidOperationException>(() => discarded.Append("no longer live"u8));
-            Assert.Equal("new"u8.ToArray(), returned.ToArray());
+            writer.Append("é😀"u8);
+            result = writer.ToArray();
         }
-        finally { scope.Release(); }
-        scope.Release();
-        Assert.Equal(0UL, scope.Invocation.Ledger.ReservedBytes);
-        Assert.Throws<InvalidOperationException>(() => returned.ToArray());
+        finally { writer.Release(); }
+        writer.Release();
+        Assert.Equal(0UL, writer.Invocation.Ledger.ReservedBytes);
+        Assert.Equal("é😀"u8.ToArray(), result);
+        Assert.Throws<InvalidOperationException>(() => writer.ToArray());
     }
 
 }

@@ -77,59 +77,9 @@ public sealed class Utf8OwnedReplacementInteropTests
     }
 
     [Fact]
-    public void OutputGrowthAndFinalMaterializationAdmitOverlapAndBalanceAfterDenial()
-    {
-        const ulong controls = 2 * Utf8SliceByteOutputScope.ControlBytes;
-        var scope = Utf8SliceByteOutputScope.Enter(new Utf8SliceInvocation(new(0, controls + 111), Regex.InfiniteMatchTimeout, CancellationToken.None));
-        var writer = scope.CreateBuffer();
-        try
-        {
-            writer.Append("abcdefghijklmnop"u8);
-            Assert.Equal(controls + 48, scope.Invocation.Ledger.ReservedBytes);
-            Assert.Throws<InvalidOperationException>(() => writer.Append("q"u8));
-            Assert.Equal(controls + 48, scope.Invocation.Ledger.ReservedBytes);
-            var retained = (byte[])typeof(Utf8SliceByteOutputBuffer)
-                .GetField("_buffer", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!.GetValue(writer)!;
-            Assert.Equal("abcdefghijklmnop"u8.ToArray(), retained);
-            Assert.Throws<InvalidOperationException>(() => writer.ToArray());
-            Assert.Equal(Utf8ExecutionLimitKind.WorkingBytes, scope.Invocation.Budget.LimitBreach);
-            Assert.Equal(controls + 48, scope.Invocation.Ledger.ReservedBytes);
-            writer.Release();
-            writer.Release();
-            Assert.Equal(Utf8SliceByteOutputScope.ControlBytes, scope.Invocation.Ledger.ReservedBytes);
-        }
-        finally { scope.Release(); }
-        Assert.Equal(0UL, scope.Invocation.Ledger.ReservedBytes);
-
-        foreach (var exact in new[] { false, true })
-        {
-            var finalBytes = 48UL;
-            scope = Utf8SliceByteOutputScope.Enter(new Utf8SliceInvocation(new(0, controls + 48 + finalBytes - (exact ? 0UL : 1UL)),
-                Regex.InfiniteMatchTimeout, CancellationToken.None));
-            writer = scope.CreateBuffer();
-            try
-            {
-                writer.Append("abcdefghijklmnop"u8);
-                if (exact)
-                {
-                    Assert.Equal("abcdefghijklmnop"u8.ToArray(), writer.ToArray());
-                }
-                else Assert.Throws<InvalidOperationException>(() =>
-                {
-                    _ = writer.ToArray();
-                });
-                Assert.Equal(controls + 48, scope.Invocation.Ledger.ReservedBytes);
-            }
-            finally { scope.Release(); }
-            Assert.Equal(0UL, scope.Invocation.Ledger.ReservedBytes);
-        }
-    }
-
-    [Fact]
     public void ReversePiecesPreserveCompleteScalars()
     {
-        var scope = Utf8SliceByteOutputScope.Enter(new Utf8SliceInvocation(Utf8ExecutionLimits.Unlimited, Regex.InfiniteMatchTimeout, CancellationToken.None));
-        var writer = scope.CreateBuffer();
+        var writer = Utf8SliceByteOutputBuffer.Create(new Utf8SliceInvocation(Utf8ExecutionLimits.Unlimited, Regex.InfiniteMatchTimeout, CancellationToken.None));
         try
         {
             writer.Append("\U0001f600"u8);
@@ -137,28 +87,28 @@ public sealed class Utf8OwnedReplacementInteropTests
             writer.Append("\u00e9"u8);
             writer.MarkPiece();
             writer.ReversePieces();
+            Assert.Equal("é😀"u8.ToArray(), writer.ToArray());
         }
-        finally { scope.Release(); }
-        Assert.Equal(0UL, scope.Invocation.Ledger.ReservedBytes);
+        finally { writer.Release(); }
+        Assert.Equal(0UL, writer.Invocation.Ledger.ReservedBytes);
     }
 
     [Fact]
     public void DestinationCopyRetainsItsByteBufferAndChecksCancellationBetweenBlocks()
     {
         using var source = new CancellationTokenSource();
-        var scope = Utf8SliceByteOutputScope.Enter(new Utf8SliceInvocation(Utf8ExecutionLimits.Unlimited, Regex.InfiniteMatchTimeout, source.Token));
-        var writer = scope.CreateBuffer();
+        var writer = Utf8SliceByteOutputBuffer.Create(new Utf8SliceInvocation(Utf8ExecutionLimits.Unlimited, Regex.InfiniteMatchTimeout, source.Token));
         var destination = new byte[300000];
         Array.Fill(destination, (byte)0xa5);
         var written = -1;
         try
         {
             writer.Append(Encoding.UTF8.GetBytes(new string('x', destination.Length)));
-            var held = scope.Invocation.Ledger.ReservedBytes;
+            var held = writer.Invocation.Ledger.ReservedBytes;
             var entered = false;
             // Cancel only after destination copying has begun, not during the
             // preceding validation; this does not pin an implementation trip count.
-            scope.Invocation.CheckpointHook = _ =>
+            writer.Invocation.CheckpointHook = _ =>
             {
                 if (destination[0] != (byte)'x') return;
                 entered = true;
@@ -168,49 +118,15 @@ public sealed class Utf8OwnedReplacementInteropTests
             Assert.True(entered);
             Assert.Equal(source.Token, exception.CancellationToken);
             Assert.Equal(0, written);
-            Assert.Equal(held, scope.Invocation.Ledger.ReservedBytes);
+            Assert.Equal(held, writer.Invocation.Ledger.ReservedBytes);
             var copied = destination.AsSpan().IndexOf((byte)0xa5);
             Assert.InRange(copied, 4096, destination.Length - 1);
             Assert.Equal(0, copied % 4096);
             Assert.True(destination.AsSpan(0, copied).IndexOfAnyExcept((byte)'x') < 0);
             Assert.True(destination.AsSpan(copied).IndexOfAnyExcept((byte)0xa5) < 0);
         }
-        finally { scope.Release(); }
-        Assert.Equal(0UL, scope.Invocation.Ledger.ReservedBytes);
-    }
-
-    [Theory]
-    [InlineData("append")]
-    [InlineData("bytes")]
-    [InlineData("reverse")]
-    public void OutputWorkObservesCancellationAndReleasesTemporaryReservations(string operation)
-    {
-        using var source = new CancellationTokenSource();
-        var scope = Utf8SliceByteOutputScope.Enter(new Utf8SliceInvocation(Utf8ExecutionLimits.Unlimited, Regex.InfiniteMatchTimeout, source.Token));
-        var writer = scope.CreateBuffer();
-        try
-        {
-            var text = new string('x', 300000);
-            if (operation != "append") writer.Append(Encoding.UTF8.GetBytes(text));
-            if (operation == "reverse") writer.MarkPiece();
-            var held = scope.Invocation.Ledger.ReservedBytes;
-            var entered = false;
-            scope.Invocation.CheckpointHook = _ => { entered = true; source.Cancel(); };
-            var exception = Assert.Throws<OperationCanceledException>(() =>
-            {
-                switch (operation)
-                {
-                    case "append": writer.Append(Encoding.UTF8.GetBytes(text)); break;
-                    case "bytes": _ = writer.ToArray(); break;
-                    case "reverse": writer.ReversePieces(); break;
-                }
-            });
-            Assert.True(entered);
-            Assert.Equal(source.Token, exception.CancellationToken);
-            if (operation != "append") Assert.Equal(held, scope.Invocation.Ledger.ReservedBytes);
-        }
-        finally { scope.Release(); }
-        Assert.Equal(0UL, scope.Invocation.Ledger.ReservedBytes);
+        finally { writer.Release(); }
+        Assert.Equal(0UL, writer.Invocation.Ledger.ReservedBytes);
     }
 
     [Theory]

@@ -9,13 +9,6 @@ namespace Lokad.Utf8Regex;
 /// <summary>Owned replacement over original scalar-aligned UTF-8 byte ranges.</summary>
 public sealed partial class Utf8Regex
 {
-    private Utf8SliceByteOutputScope CreateOwnedOutputScope(Utf8SliceInvocation invocation)
-    {
-        try { return Utf8SliceByteOutputScope.Enter(invocation); }
-        catch (InvalidOperationException error) when (error is not Utf8ResourceLimitExceededException && invocation.Budget.LimitBreach != Utf8ExecutionLimitKind.None)
-        { throw CreateExecutionResourceFailure(ref invocation); }
-    }
-
     private Utf8SliceReplacementResult OwnedSliceReplace(ReadOnlySpan<byte> input, Utf8SliceProgram program,
         Utf8AnalyzedReplacement replacement, Utf8SliceReplacementResultKind resultKind, Span<byte> destination, CancellationToken token,
         Utf8ExecutionDeadline deadline)
@@ -41,8 +34,8 @@ public sealed partial class Utf8Regex
         var publishRanges = resultKind == Utf8SliceReplacementResultKind.Destination &&
             replacement.IsLiteral && replacement.LiteralUtf8.Length >= minimumRangeOutputLiteralBytes &&
             !input.Overlaps(destination);
-        var scope = publishRanges ? null : CreateOwnedOutputScope(initialInvocation);
-        ref var invocation = ref (scope is null ? ref initialInvocation : ref scope.Invocation);
+        var writer = publishRanges ? null : Utf8SliceByteOutputBuffer.Create(initialInvocation);
+        ref var invocation = ref (writer is null ? ref initialInvocation : ref writer.Invocation);
         var expansion = new Utf8SliceTemplateExpansion(replacement, _program.CaptureCatalog);
         var ranges = new Utf8ReplacementRangeLedger();
         var outputLength = (long)input.Length;
@@ -58,7 +51,6 @@ public sealed partial class Utf8Regex
                 var breach = Utf8NonBacktrackingSearchState.TryCreate(program, input, ref invocation, out batch);
                 if (breach != Utf8ExecutionLimitKind.None) throw new InvalidOperationException($"Owned replacement preparation exceeded {breach}.");
             }
-            var writer = scope?.CreateBuffer();
             slots = Utf8SliceRunner.RentSlots(program.GroupCount, ref invocation);
             var position = program.RightToLeft ? input.Length : 0;
             var edgeByte = position;
@@ -96,7 +88,6 @@ public sealed partial class Utf8Regex
                 {
                     if (!program.RightToLeft) writer.Append(input.Slice(edgeByte, outcome.StartByte - edgeByte));
                     expansion.Append(input, outcome, slots, writer, ref invocation);
-                    scope!.Retain(writer);
                     if (program.RightToLeft)
                     {
                         writer.Append(input.Slice(outcome.EndByte, edgeByte - outcome.EndByte));
@@ -151,7 +142,7 @@ public sealed partial class Utf8Regex
             batch?.Release(ref invocation);
             Utf8SliceRunner.ReleaseSlots(slots, ref invocation);
             ranges.Dispose(new Utf8InvocationBufferControl(ref invocation));
-            scope?.Release();
+            writer?.Release();
         }
     }
 

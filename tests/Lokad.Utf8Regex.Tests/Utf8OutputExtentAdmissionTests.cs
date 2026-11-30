@@ -124,20 +124,19 @@ public sealed class Utf8OutputExtentAdmissionTests
     [InlineData(false)] [InlineData(true)]
     public void ReversePieceTablesAdmitCompleteArrayGrowthOverlap(bool allow)
     {
-        const ulong controls = 2 * Utf8SliceByteOutputScope.ControlBytes;
+        const ulong control = Utf8SliceByteOutputBuffer.ControlBytes;
         // Byte capacity 16 (48), int capacities 16 (96) and 32 (160).
-        var scope = Utf8SliceByteOutputScope.Enter(new Utf8SliceInvocation(new(0, controls + 13 + 304 - (allow ? 0UL : 1UL)),
+        var writer = Utf8SliceByteOutputBuffer.Create(new Utf8SliceInvocation(new(0, control + 13 + 304 - (allow ? 0UL : 1UL)),
             Regex.InfiniteMatchTimeout, CancellationToken.None));
-        Assert.True(scope.Invocation.Ledger.TryReserve(13));
+        Assert.True(writer.Invocation.Ledger.TryReserve(13));
         try
         {
-            var writer = scope.CreateBuffer();
             writer.Append("x"u8);
             for (var i = 0; i < 16; i++) writer.MarkPiece();
             var original = Pieces(writer);
             if (allow) { writer.MarkPiece(); Assert.Equal(32, Pieces(writer)!.Length); }
             else { Assert.Throws<InvalidOperationException>(() => writer.MarkPiece()); Assert.Same(original, Pieces(writer)); }
-            Assert.Equal(controls + 13 + 48 + (allow ? 160UL : 96UL), scope.Invocation.Ledger.ReservedBytes);
+            Assert.Equal(control + 13 + 48 + (allow ? 160UL : 96UL), writer.Invocation.Ledger.ReservedBytes);
             if (allow)
             {
                 writer.ReversePieces();
@@ -148,11 +147,11 @@ public sealed class Utf8OutputExtentAdmissionTests
                 Assert.Throws<InvalidOperationException>(() => writer.ReversePieces());
                 Assert.Throws<InvalidOperationException>(() => writer.ToArray());
                 Assert.Same(original, Pieces(writer));
-                Assert.Equal(Utf8ExecutionLimitKind.WorkingBytes, scope.Invocation.Budget.LimitBreach);
+                Assert.Equal(Utf8ExecutionLimitKind.WorkingBytes, writer.Invocation.Budget.LimitBreach);
             }
         }
-        finally { scope.Release(); }
-        Assert.Equal(13UL, scope.Invocation.Ledger.ReservedBytes);
-        scope.Invocation.Ledger.Release(13);
+        finally { writer.Release(); }
+        Assert.Equal(13UL, writer.Invocation.Ledger.ReservedBytes);
+        writer.Invocation.Ledger.Release(13);
     }
 }

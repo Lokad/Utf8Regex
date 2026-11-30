@@ -8,7 +8,7 @@ namespace Lokad.Utf8Regex.Tests;
 
 public sealed class Utf8NoMatchReplacementTests
 {
-    private static ulong Controls => 2 * Utf8SliceByteOutputScope.ControlBytes;
+    private const ulong Control = Utf8SliceByteOutputBuffer.ControlBytes;
     private static Utf8Regex Create(RegexOptions options, ulong result, string pattern = "(cat)") =>
         new(pattern, options: options | RegexOptions.CultureInvariant, policy: new Utf8RegexPolicy
         {
@@ -27,12 +27,12 @@ public sealed class Utf8NoMatchReplacementTests
     [InlineData(RegexOptions.RightToLeft)]
     [InlineData(RegexOptions.Compiled | RegexOptions.RightToLeft)]
     [InlineData(RegexOptions.NonBacktracking)]
-    public void MissNeedsOnlyFinalPayloadAndExistingControls(RegexOptions options)
+    public void MissNeedsOnlyFinalPayloadAndExistingControl(RegexOptions options)
     {
         foreach (var text in new[] { "", "dog é😀", string.Concat(Enumerable.Repeat("dog fox bird ", 512)) })
         {
             var input = Encoding.UTF8.GetBytes(text);
-            var bytes = Create(options, Controls + Utf8ConstructionBudget.ArrayBytes<byte>(input.Length));
+            var bytes = Create(options, Control + Utf8ConstructionBudget.ArrayBytes<byte>(input.Length));
             var first = bytes.Replace(input, "tiger"u8);
             var retained = bytes.Replace(input, "tiger"u8);
             Assert.Equal(input, first);
@@ -53,7 +53,7 @@ public sealed class Utf8NoMatchReplacementTests
     {
         var input = "😀é"u8.ToArray();
         var extent = Utf8ConstructionBudget.ArrayBytes<byte>(input.Length);
-        var regex = Create(RegexOptions.None, Controls + extent - 1);
+        var regex = Create(RegexOptions.None, Control + extent - 1);
         var failure = Assert.Throws<Utf8ResourceLimitExceededException>(() => regex.Replace(input, "tiger"u8));
         Assert.Equal(Utf8ResourceLimitKind.ExecutionResultBytes, failure.ResourceKind);
     }
@@ -73,7 +73,7 @@ public sealed class Utf8NoMatchReplacementTests
             var storage = Enumerable.Repeat((byte)0xa5, input.Length + 8).ToArray();
             input.CopyTo(storage, inputStart);
             var original = storage.ToArray();
-            var regex = Create(options, Controls);
+            var regex = Create(options, Control);
             var status = regex.TryReplace(storage.AsSpan(inputStart, input.Length), "tiger"u8,
                 storage.AsSpan(destinationStart, input.Length - (tooSmall ? 1 : 0)), out var written);
             Assert.Equal(tooSmall ? OperationStatus.DestinationTooSmall : OperationStatus.Done, status);
