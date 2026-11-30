@@ -1266,7 +1266,6 @@ public sealed partial class Utf8Pcre2Regex : IDisposable
     {
         options &= Pcre2SubstitutionOptions.Extended;
         using var control = Pcre2ReplacementPreparationControl.JoinOrEnter(_program.Request.MatchTimeout);
-        Pcre2ReplacementPreparationControl.CheckTemplateLength(replacement.Length);
         try
         {
             if (_replacementCache.TryGet(replacement, options,

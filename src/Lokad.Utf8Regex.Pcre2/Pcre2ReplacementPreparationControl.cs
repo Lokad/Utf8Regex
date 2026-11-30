@@ -4,8 +4,8 @@ using Lokad.Utf8Regex.Internal.FrontEnd;
 
 namespace Lokad.Utf8Regex.Pcre2;
 
-// Synchronous borrowed control. Controlled preparation checkpoints spend the
-// existing invocation's shared work; no owner or token is retained by the cache.
+// Synchronous borrowed control. Preparation checkpoints use the invocation's
+// cancellation and deadline. The cache retains neither the owner nor the token.
 // Nested operations restore their caller's control.
 internal readonly ref struct Pcre2ReplacementPreparationControl
 {
@@ -99,7 +99,6 @@ internal readonly ref struct Pcre2ReplacementPreparationControl
         for (var offset = 0; offset < source.Length;)
         {
             Check();
-            // A work unit admits one bounded span search, including a miss.
             budget.Checkpoint();
             var count = Math.Min(BlockLength, source.Length - offset);
             var block = source.Slice(offset, count);
@@ -139,19 +138,6 @@ internal readonly ref struct Pcre2ReplacementPreparationControl
         }
         catch (Utf8ExecutionDeadlineExpiredException)
         { throw new Pcre2MatchException("The PCRE2 match deadline expired.", Pcre2ErrorKind.Timeout); }
-    }
-
-    // Fund length-dependent hashing/comparison before entering the cache.
-    // This coarse charge complements existing parser/copy checkpoints;
-    // it does not pretend to count every construction helper or allocation.
-    internal static void CheckTemplateLength(int length)
-    {
-        if (!s_current.HasInvocation) return;
-        for (var offset = 0; offset < length;)
-        {
-            Check();
-            offset += Math.Min(BlockLength, length - offset);
-        }
     }
 
     internal static bool IsActive => s_current.Active;

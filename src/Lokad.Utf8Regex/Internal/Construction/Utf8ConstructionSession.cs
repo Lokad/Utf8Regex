@@ -111,7 +111,7 @@ internal sealed class Utf8ConstructionSession(
 
     public void Dispose()
     {
-        // Cleanup must not allocate, charge work, or observe cancellation.
+        // Cleanup must not allocate or observe cancellation.
         for (var index = 0; index < scratch.Count; index++) scratch[index].Dispose();
         scratch.Dispose();
         arrays.Dispose();

@@ -21,7 +21,7 @@ public sealed partial class Utf8Regex : IDisposable
 
     /// <summary>Compiles an expression for caller-valid, unchanged UTF-8 subjects.</summary>
     /// <remarks>Subjects must be valid unchanged UTF-8; pattern/template checks are independent. A null timeout uses DefaultMatchTimeout.
-    /// Work and result traffic are cumulative per operation/cursor; depth and working bytes bound live modeled major state, buffers and growth overlap.
+    /// Result traffic is cumulative per operation or cursor. Depth and working bytes bound live modeled state, buffers and growth overlap.
     /// Admission precedes acquisition and can conservatively count shared storage. Borrowed subjects and host decoding/collections are excluded.
     /// Policy construction controls are independent of matching; Compile additionally accepts an original construction token. Funded creation prepays bounded cache capacity and requires explicit disposal.</remarks>
     public Utf8Regex(string pattern, RegexOptions options = RegexOptions.CultureInvariant, Utf8RegexPolicy? policy = null)
