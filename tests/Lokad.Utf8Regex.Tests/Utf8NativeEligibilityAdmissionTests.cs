@@ -149,6 +149,25 @@ public sealed class Utf8NativeEligibilityAdmissionTests
         Assert.Equal(text.LiteralEligibility, bytes.LiteralEligibility);
     }
 
+    [Theory]
+    [InlineData(2047)]
+    [InlineData(2048)]
+    public void FinalizationClassifiesLiteralsAcrossAsciiBlockBoundaries(int prefixLength)
+    {
+        const RegexOptions options = RegexOptions.CultureInvariant;
+        var prefix = new string('a', prefixLength);
+        var unicode = prefix + "😀b";
+        var ascii = Utf8OwnedTreeParser.TryParse(prefix + "bb", options);
+        var text = Utf8OwnedTreeParser.TryParse(unicode, options);
+        var bytes = Utf8OwnedTreeParser.TryParse(System.Text.Encoding.UTF8.GetBytes(unicode), options, out _);
+        var impossible = Utf8OwnedTreeParser.TryParse(prefix + "\uD800b", options);
+
+        Assert.Equal((false, true), Assert.IsType<Utf8OwnedRegexTree>(ascii).LiteralEligibility);
+        Assert.Equal((false, false), Assert.IsType<Utf8OwnedRegexTree>(text).LiteralEligibility);
+        Assert.Equal((false, false), Assert.IsType<Utf8OwnedRegexTree>(bytes).LiteralEligibility);
+        Assert.Equal((true, false), Assert.IsType<Utf8OwnedRegexTree>(impossible).LiteralEligibility);
+    }
+
     [Fact]
     public void FlatProofDeclinedForSharedCapturesRollsBackTheWholeAttempt()
     {

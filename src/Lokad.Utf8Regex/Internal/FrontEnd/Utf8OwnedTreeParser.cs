@@ -3377,7 +3377,7 @@ internal static class Utf8OwnedTreeParser
                 // A failed finite-expansion proof does not make the raw native
                 // shortcuts safe. Continue checking for impossible atoms.
                 if (!hasImpossibleAtom)
-                    hasImpossibleAtom = IsImpossibleLiteralAtom(node, budget);
+                    hasImpossibleAtom = IsImpossibleLiteralAtom(node, budget, ref supportsFiniteLiteral);
                 if (supportsFiniteLiteral && index != 0)
                     supportsFiniteLiteral = SupportsFiniteLiteralNode(node);
                 // Numbering and subtree rewrites have finished. Each live
@@ -3395,20 +3395,55 @@ internal static class Utf8OwnedTreeParser
         return (new(hasAbsoluteStart, hasCaptureNodes), (hasImpossibleAtom, supportsFiniteLiteral && !hasImpossibleAtom));
     }
 
-    private static bool IsImpossibleLiteralAtom(Utf8TreeNode node, Utf8ConstructionBudget budget)
+    private static bool IsImpossibleLiteralAtom(Utf8TreeNode node, Utf8ConstructionBudget budget, ref bool supportsFiniteLiteral)
     {
         if (node.Kind == Utf8TreeNodeKind.Nothing) return true;
         if (node.Kind is Utf8TreeNodeKind.One or Utf8TreeNodeKind.Oneloop or Utf8TreeNodeKind.Onelazy)
+        {
+            if (!char.IsAscii(node.Ch)) supportsFiniteLiteral = false;
             return char.IsSurrogate(node.Ch);
-        if (node.Kind != Utf8TreeNodeKind.Multi || node.Str is not { } text) return false;
+        }
+        if (node.Kind != Utf8TreeNodeKind.Multi) return false;
+        if (node.Str is not { } text)
+        {
+            if (supportsFiniteLiteral && node.LiteralUtf8 is { } bytes)
+            {
+                for (var index = 0; index < bytes.Length;)
+                {
+                    budget.Checkpoint();
+                    var length = Math.Min(2048, bytes.Length - index);
+                    if (!Ascii.IsValid(bytes.AsSpan(index, length)))
+                    {
+                        supportsFiniteLiteral = false;
+                        break;
+                    }
+                    index += length;
+                }
+            }
+            return false;
+        }
 
-        // An invalid text literal must never be encoded as a replacement character.
+        // ASCII needs no scalar decoding. After the first non-ASCII unit,
+        // validate the remaining UTF-16 without repeating the prefix scan.
         for (var offset = 0; offset < text.Length;)
         {
             budget.Checkpoint();
-            if (Rune.DecodeFromUtf16(text.AsSpan(offset), out _, out var width) != OperationStatus.Done)
-                return true;
-            offset += width;
+            var length = Math.Min(2048, text.Length - offset);
+            var first = text.AsSpan(offset, length).IndexOfAnyInRange('\u0080', '\uffff');
+            if (first < 0)
+            {
+                offset += length;
+                continue;
+            }
+
+            supportsFiniteLiteral = false;
+            for (offset += first; offset < text.Length;)
+            {
+                if (Rune.DecodeFromUtf16(text.AsSpan(offset), out _, out var width) != OperationStatus.Done)
+                    return true;
+                offset += width;
+                budget.Checkpoint();
+            }
         }
         return false;
     }
