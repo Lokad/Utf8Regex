@@ -21,23 +21,19 @@ public sealed class Pcre2InvocationWorkspaceTests
         new Utf8Pcre2ExecutionLimits { HeapLimitInBytes = bytes },
         Timeout.InfiniteTimeSpan, collectDiagnostics: true);
 
-    private static Pcre2BacktrackingWorkspace Acquire(int repeats, int captures, bool restoreRepeats, bool restoreCaptures,
-        ref Pcre2ResourceBudget budget)
+    private static Pcre2BacktrackingWorkspace Acquire(int words, ref Pcre2ResourceBudget budget)
     {
         var workspace = new Pcre2BacktrackingWorkspace();
         try
         {
-            workspace.EnsureInitialized(repeats, captures, restoreRepeats, restoreCaptures, ref budget);
+            workspace.EnsureInitialized(words, ref budget);
             return workspace;
         }
         catch { workspace.Dispose(ref budget); throw; }
     }
 
-    private static ulong Bytes<T>(T[]? values) where T : struct => values is null ? 0 : Utf8ConstructionBudget.ArrayBytes<T>(values.Length);
-
-    private static ulong Physical(ref Pcre2BacktrackingWorkspace workspace) => checked(
-        Bytes(workspace.RepeatState) + Bytes(workspace.CaptureState) +
-        Bytes(workspace.CaptureRestoreGenerations) + Bytes(workspace.RepeatRestoreGenerations));
+    private static ulong Physical(ref Pcre2BacktrackingWorkspace workspace) =>
+        Utf8ConstructionBudget.ArrayBytes<int>(workspace.Words.Length);
 
     [Theory]
     [InlineData("cancellation")]
@@ -55,7 +51,7 @@ public sealed class Pcre2InvocationWorkspaceTests
         var workspace = new Pcre2BacktrackingWorkspace();
         try
         {
-            workspace.EnsureInitialized(0, 0, true, true, ref budget);
+            workspace.EnsureInitialized(0, ref budget);
             Assert.Equal(0UL, Physical(ref workspace));
             if (interruption == "cancellation") token.Cancel();
             else if (interruption == "deadline") now = 101;
@@ -65,7 +61,7 @@ public sealed class Pcre2InvocationWorkspaceTests
                 catch (Pcre2MatchException error) { Assert.Equal(Pcre2ErrorKind.HeapLimit, error.ErrorKind); }
             }
             Exception? failure = null;
-            try { workspace.EnsureInitialized(0, 0, true, true, ref budget); }
+            try { workspace.EnsureInitialized(0, ref budget); }
             catch (Exception error) { failure = error; }
             if (interruption == "cancellation")
                 Assert.Equal(token.Token, Assert.IsType<OperationCanceledException>(failure).CancellationToken);
@@ -82,23 +78,16 @@ public sealed class Pcre2InvocationWorkspaceTests
     }
 
     [Theory]
-    [InlineData(0, 0, true, true)]
-    [InlineData(1, 0, true, true)]
-    [InlineData(0, 2, true, false)]
-    [InlineData(3, 17, true, true)]
-    [InlineData(3, 17, true, false)]
-    [InlineData(129, 257, true, true)]
-    [InlineData(0, 0, false, false)]
-    [InlineData(1, 0, false, false)]
-    [InlineData(0, 2, false, false)]
-    [InlineData(3, 17, false, false)]
-    [InlineData(129, 257, false, false)]
-    public void FixedVectorsAdmitTheirPhysicalAggregateBeforeAcquisition(int repeats, int captures,
-        bool restoreRepeats, bool restoreCaptures)
+    [InlineData(0, 0)]
+    [InlineData(1, 16)]
+    [InlineData(17, 32)]
+    [InlineData(256, 256)]
+    [InlineData(257, 257)]
+    public void FixedWorkspaceAdmitsThePhysicalExtentBeforeAcquisition(int words, int capacity)
     {
         var funded = Budget(1UL << 30);
-        var measured = Acquire(repeats, captures, restoreRepeats, restoreCaptures, ref funded);
-        Assert.Equal(restoreCaptures && captures != 0, measured.CaptureRestoreGenerations is not null);
+        var measured = Acquire(words, ref funded);
+        Assert.Equal(capacity, measured.Words.Length);
         var required = Physical(ref measured);
         Assert.Equal(required, funded.ReservedWorkingBytes);
         measured.Dispose(ref funded);
@@ -113,13 +102,13 @@ public sealed class Pcre2InvocationWorkspaceTests
             {
                 if (!allow && required > 0)
                 {
-                    try { workspace = Acquire(repeats, captures, restoreRepeats, restoreCaptures, ref budget); Assert.Fail("Expected aggregate heap denial."); }
+                    try { workspace = Acquire(words, ref budget); Assert.Fail("Expected heap denial."); }
                     catch (Pcre2MatchException failure) { Assert.Equal(Pcre2ErrorKind.HeapLimit, failure.ErrorKind); }
                     Assert.Equal(parent, budget.ReservedWorkingBytes);
                 }
                 else
                 {
-                    workspace = Acquire(repeats, captures, restoreRepeats, restoreCaptures, ref budget);
+                    workspace = Acquire(words, ref budget);
                     Assert.Equal(required, Physical(ref workspace));
                     Assert.Equal(parent + required, budget.ReservedWorkingBytes);
                     workspace.Dispose(ref budget);
@@ -134,7 +123,7 @@ public sealed class Pcre2InvocationWorkspaceTests
     public void NestedWorkspaceAndDifferentStacksShareOneOwner()
     {
         var budget = Budget(1UL << 20);
-        var parent = Acquire(1, 2, true, true, ref budget);
+        var parent = Acquire(15, ref budget);
         var parentBytes = Physical(ref parent);
         var frames = new Pcre2InvocationStateStack<int>(1024, true);
         var controls = new Pcre2InvocationStateStack<Pcre2AtomicCheckpoint>(1024, true);
@@ -144,7 +133,7 @@ public sealed class Pcre2InvocationWorkspaceTests
             Assert.True(controls.TryPush(new(1, 2), ref budget));
             var outerBytes = parentBytes + Utf8ConstructionBudget.ArrayBytes<int>(16) + Utf8ConstructionBudget.ArrayBytes<Pcre2AtomicCheckpoint>(16);
             Assert.Equal(outerBytes, budget.ReservedWorkingBytes);
-            var nested = Acquire(3, 4, true, true, ref budget);
+            var nested = Acquire(33, ref budget);
             try { Assert.Equal(outerBytes + Physical(ref nested), budget.ReservedWorkingBytes); }
             finally { nested.Dispose(ref budget); }
             Assert.Equal(outerBytes, budget.ReservedWorkingBytes);
@@ -182,14 +171,14 @@ public sealed class Pcre2InvocationWorkspaceTests
     public void GrowthAdmitsOldAndNewCapacityAlongsideParentWorkspace(bool allow)
     {
         var control = Budget(1UL << 20);
-        var measured = Acquire(1, 2, true, true, ref control);
+        var measured = Acquire(15, ref control);
         var parentBytes = Physical(ref measured);
         measured.Dispose(ref control);
         var oldBytes = Utf8ConstructionBudget.ArrayBytes<int>(16);
         var newBytes = Utf8ConstructionBudget.ArrayBytes<int>(32);
         var maximum = parentBytes + oldBytes + newBytes;
         var budget = Budget(maximum - (allow ? 0UL : 1UL));
-        var parent = Acquire(1, 2, true, true, ref budget);
+        var parent = Acquire(15, ref budget);
         var stack = new Pcre2InvocationStateStack<int>(1024, true);
         try
         {
@@ -256,7 +245,7 @@ public sealed class Pcre2InvocationWorkspaceTests
         try
         {
             var budget = Budget(1UL << 20);
-            var workspace = Acquire(1, 2, true, true, ref budget);
+            var workspace = Acquire(15, ref budget);
             var stack = new Pcre2InvocationStateStack<int>(1024, true);
             try { Assert.True(stack.TryPush(1, ref budget)); }
             finally { stack.Dispose(ref budget); workspace.Dispose(ref budget); }
@@ -359,7 +348,7 @@ public sealed class Pcre2InvocationWorkspaceTests
     // Linear captures omit unused undo storage; the fixed vector still includes its header.
     [InlineData("(a)\\1", "aa", 80)]
     [InlineData("(*MARK:tag)(a+)\\1", "aa", 512)]
-    public void PublicVmHeapLimitIncludesPhysicalHeadersAndAllFixedVectors(string pattern, string subject, ulong limit)
+    public void PublicVmHeapLimitIncludesPhysicalHeadersAndFixedWorkspace(string pattern, string subject, ulong limit)
     {
         var regex = new Utf8Pcre2Regex(pattern, options: Pcre2CompileOptions.None, compileSettings:             default, policy: new Utf8RegexPolicy
         {

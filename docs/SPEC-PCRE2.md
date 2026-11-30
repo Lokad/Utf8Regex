@@ -238,9 +238,12 @@ as zero and preserves these PCRE2 units. A numeric denial throws
 | `MaxWorkingBytes` | `HeapLimitInBytes` | Major live buffers, including growth overlap | `HeapLimit` |
 | `MaxResultBytes` | `ResultLimitInBytes` | Cumulative covered results and staging | `ResultLimit` |
 
-Storage requirements vary by version and pattern. Borrowed input,
-caller destinations, host retention and metadata queries fall outside
-numeric execution limits. [Shared resource rules](SPEC.md#cancellation-deadlines-and-resource-limits)
+Storage requirements vary by version and pattern. The backtracking VM admits
+one fixed buffer for captures, repeats and their restoration state. Admission
+covers its allocated capacity, including padding and the array header. Nested
+assertions admit separate buffers while their parent is live. Borrowed input,
+caller destinations, host retention and metadata queries fall outside numeric
+execution limits. [Shared resource rules](SPEC.md#cancellation-deadlines-and-resource-limits)
 
 The backtracking matcher finds lookbehind candidates with a single reverse
 scalar walk. After the first 64 scalar retreats, each block checks the

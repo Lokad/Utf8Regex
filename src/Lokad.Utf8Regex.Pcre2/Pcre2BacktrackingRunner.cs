@@ -899,22 +899,23 @@ internal static class Pcre2BacktrackingRunner
         var restoresSubroutines = program.HasSubroutineCalls;
         // Slot zero belongs to the match result, outside the capture journal.
         var restoresMultipleCaptures = restoresSubroutines && captureSlots > 2 && onlyCaptureSlot == 0;
-        var acquiredWorkspace = workspace.EnsureInitialized(repeatSlots, captureSlots,
-            restoresSubroutines, restoresMultipleCaptures, ref budget);
-        var rentedRepeatState = workspace.RepeatState;
-        var rentedCaptureState = workspace.CaptureState;
-        var rentedCaptureRestoreGenerations = workspace.CaptureRestoreGenerations;
-        var rentedRepeatRestoreGenerations = workspace.RepeatRestoreGenerations;
+        var repeatWords = checked(repeatSlots * 2);
+        var captureWords = checked(captureSlots * Pcre2CaptureState.WordCount);
+        var repeatGenerationOffset = checked(repeatWords + captureWords);
+        var captureGenerationOffset = checked(repeatGenerationOffset + (restoresSubroutines ? repeatSlots : 0));
+        var wordCount = checked(captureGenerationOffset + (restoresMultipleCaptures ? captureSlots : 0));
+        var acquiredWorkspace = workspace.EnsureInitialized(wordCount, ref budget);
+        var fixedWords = workspace.Words;
         Span<int> counts = default, positions = default, repeatRestoreGenerations = default;
         if (repeatSlots != 0)
         {
-            var repeatState = rentedRepeatState.AsSpan(0, repeatSlots * 2);
+            var repeatState = fixedWords[..repeatWords];
             repeatState.Fill(-1);
             counts = repeatState[..repeatSlots];
             positions = repeatState[repeatSlots..];
-            if (rentedRepeatRestoreGenerations is not null)
+            if (restoresSubroutines)
             {
-                repeatRestoreGenerations = rentedRepeatRestoreGenerations.AsSpan(0, repeatSlots);
+                repeatRestoreGenerations = fixedWords.Slice(repeatGenerationOffset, repeatSlots);
                 repeatRestoreGenerations.Clear();
             }
         }
@@ -923,12 +924,12 @@ internal static class Pcre2BacktrackingRunner
         Span<int> captureRestoreGenerations = default;
         if (captureSlots != 0)
         {
-            var words = rentedCaptureState.AsSpan(0, captureSlots * Pcre2CaptureState.WordCount);
+            var words = fixedWords.Slice(repeatWords, captureWords);
             words.Fill(-1);
             captureState = MemoryMarshal.Cast<int, Pcre2CaptureState>(words);
-            if (rentedCaptureRestoreGenerations is not null)
+            if (restoresMultipleCaptures)
             {
-                captureRestoreGenerations = rentedCaptureRestoreGenerations.AsSpan(0, captureSlots);
+                captureRestoreGenerations = fixedWords.Slice(captureGenerationOffset, captureSlots);
                 captureRestoreGenerations.Clear();
             }
         }
@@ -1717,11 +1718,7 @@ internal static class Pcre2BacktrackingRunner
                     Math.Max(0, atomicCheckpoints.RentCount - 1) +
                     Math.Max(0, markMutations.RentCount - 1) +
                     Math.Max(0, markTrail.RentCount - 1);
-                var fixedRents = !acquiredWorkspace ? 0 : (rentedRepeatState is null ? 0 : 1) +
-                    (rentedCaptureState is null ? 0 : 1) +
-                    (rentedCaptureRestoreGenerations is null ? 0 : 1) +
-                    (rentedRepeatRestoreGenerations is null ? 0 : 1);
-                budget.RecordWorkspacePoolTraffic((ulong)fixedRents, (ulong)frameRents, (ulong)repeatRents,
+                budget.RecordWorkspacePoolTraffic(acquiredWorkspace ? 1UL : 0UL, (ulong)frameRents, (ulong)repeatRents,
                     (ulong)captureMutations.RentCount, (ulong)controlRents, (ulong)stackGrowths);
             }
             markTrail.Dispose(ref budget);
