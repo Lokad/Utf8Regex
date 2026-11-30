@@ -25,15 +25,9 @@ internal static class Utf8OwnedRequiredLiterals
         var top = UnwrapStructuralNode(node, budget);
 
         using var arena = Utf8ConstructionArena.Create(budget);
-        byte[][]? selected;
-        if (top.Kind == Utf8TreeNodeKind.Alternate)
-            selected = UnionCleanBranches(top, budget, arena) ?? BestCommonFamily(top, budget, arena);
-        else
-        {
-            using var families = Utf8ConstructionBuffer<byte[][]>.Create(budget);
-            CollectInto(node, families, false, budget, arena);
-            selected = families.Count == 0 ? null : BestByTotalLength(families, budget);
-        }
+        var selected = top.Kind == Utf8TreeNodeKind.Alternate
+            ? UnionCleanBranches(top, budget, arena) ?? BestCommonFamily(top, budget, arena)
+            : Collect(node, budget, arena);
         if (selected is null) return null;
         // Candidate arrays remain scratch. Copy only the selected family into a
         // transferred payload, admitting overlap with the still-live candidates.
@@ -43,43 +37,36 @@ internal static class Utf8OwnedRequiredLiterals
         scope.Complete();
         return result;
 
-        static byte[][] BestByTotalLength(Utf8ConstructionBuffer<byte[][]> families, Utf8ConstructionBudget budget)
+        static void ConsiderFamily(byte[][] candidate, Utf8ConstructionBudget budget, ref byte[][]? best, ref long bestScore)
         {
-            var best = families[0];
-            var bestScore = TotalLength(best, budget);
-            for (var i = 1; i < families.Count; i++)
+            long score = 0;
+            foreach (var member in candidate)
             {
                 budget.Checkpoint();
-                var candidate = families[i];
-                var score = TotalLength(candidate, budget);
-                // For equal one-byte exact filters, the rarer byte is more
-                // likely to reject the subject before candidate discovery.
-                if (score > bestScore || score == bestScore &&
-                    candidate is [[< 128 and var value]] && best is [[< 128 and var prior]] &&
-                    AsciiSearch.GetAsciiFrequencyRank(value) < AsciiSearch.GetAsciiFrequencyRank(prior))
-                {
-                    best = candidate;
-                    bestScore = score;
-                }
+                score += member.Length;
             }
-            return best;
+            // For equal one-byte exact filters, the rarer byte is more likely
+            // to reject the subject before candidate discovery.
+            if (best is null || score > bestScore || score == bestScore &&
+                candidate is [[< 128 and var value]] && best is [[< 128 and var prior]] &&
+                AsciiSearch.GetAsciiFrequencyRank(value) < AsciiSearch.GetAsciiFrequencyRank(prior))
+            {
+                best = candidate;
+                bestScore = score;
+            }
         }
 
-        static long TotalLength(byte[][] family, Utf8ConstructionBudget budget)
+        // Only the alternative intersection needs every family in a branch.
+        static byte[][]? Collect(Utf8TreeNode node, Utf8ConstructionBudget budget, Utf8ConstructionArena arena,
+            Utf8ConstructionBuffer<byte[][]>? branchFamilies = null)
         {
-            long total = 0;
-            foreach (var member in family) { budget.Checkpoint(); total += member.Length; }
-            return total;
-        }
-
-        static void CollectInto(Utf8TreeNode node, Utf8ConstructionBuffer<byte[][]> families,
-            bool branch, Utf8ConstructionBudget budget, Utf8ConstructionArena arena)
-        {
+            byte[][]? best = null;
+            long bestScore = 0;
             var childCount = RequiredChildCount(node);
             if (childCount == 0)
             {
                 CollectTerminal(node);
-                return;
+                return best;
             }
 
             // Structural nodes delegate to their children. Only those nodes
@@ -100,6 +87,13 @@ internal static class Utf8OwnedRequiredLiterals
                 if (childCount == 0) CollectTerminal(child);
                 else frames.Push(new(child, childCount));
             }
+            return best;
+
+            void RecordFamily(byte[][] candidate)
+            {
+                if (branchFamilies is null) ConsiderFamily(candidate, budget, ref best, ref bestScore);
+                else branchFamilies.Add(candidate);
+            }
 
             void CollectTerminal(Utf8TreeNode terminal)
             {
@@ -112,22 +106,22 @@ internal static class Utf8OwnedRequiredLiterals
                         case Utf8TreeNodeKind.One when Utf8OwnedFindOptimizations.IsExactLiteral(terminal):
                             var one = arena.Allocate<byte[]>(1, false);
                             one[0] = budget.EncodeUtf8([terminal.Ch]);
-                            families.Add(one);
+                            RecordFamily(one);
                             break;
                         case Utf8TreeNodeKind.Multi when Utf8OwnedFindOptimizations.IsExactLiteral(terminal):
                             var multi = arena.Allocate<byte[]>(1, false);
                             multi[0] = terminal.LiteralUtf8 ?? budget.EncodeUtf8(terminal.Str);
-                            families.Add(multi);
+                            RecordFamily(multi);
                             break;
                         case Utf8TreeNodeKind.Alternate:
                             var union = UnionCleanBranches(terminal, budget, arena);
-                            if (union is not null) families.Add(union);
+                            if (union is not null) RecordFamily(union);
                             break;
                         case Utf8TreeNodeKind.Oneloop:
                         case Utf8TreeNodeKind.Onelazy:
                         case Utf8TreeNodeKind.Setloop:
                         case Utf8TreeNodeKind.Setlazy:
-                            if (!branch && terminal.N > 1 && (!terminal.IsUnboundedRepeat || terminal.M > 1)) families.Clear();
+                            if (branchFamilies is null && terminal.N > 1 && (!terminal.IsUnboundedRepeat || terminal.M > 1)) best = null;
                             break;
                     }
                 }
@@ -168,12 +162,12 @@ internal static class Utf8OwnedRequiredLiterals
         {
             if (node.ChildCount == 0) return null;
             using var candidates = Utf8ConstructionBuffer<byte[][]>.Create(budget);
-            CollectInto(node.Child(0), candidates, true, budget, arena);
+            Collect(node.Child(0), budget, arena, candidates);
             for (var branch = 1; branch < node.ChildCount && candidates.Count != 0; branch++)
             {
                 budget.Checkpoint();
                 using var families = Utf8ConstructionBuffer<byte[][]>.Create(budget);
-                CollectInto(node.Child(branch), families, true, budget, arena);
+                Collect(node.Child(branch), budget, arena, families);
                 var kept = 0;
                 for (var index = 0; index < candidates.Count; index++)
                 {
@@ -189,7 +183,11 @@ internal static class Utf8OwnedRequiredLiterals
                 }
                 while (candidates.Count > kept) { budget.Checkpoint(); candidates.Pop(); }
             }
-            return candidates.Count == 0 ? null : BestByTotalLength(candidates, budget);
+            byte[][]? best = null;
+            long bestScore = 0;
+            foreach (var candidate in candidates)
+                ConsiderFamily(candidate, budget, ref best, ref bestScore);
+            return best;
 
             // A candidate disjunction covers a branch when it contains every
             // member of at least one mandatory family of that branch. Sorted
