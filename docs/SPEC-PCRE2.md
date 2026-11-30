@@ -183,8 +183,8 @@ invocation. Cold template keys and parser buffers require admission.
 `TryReplace` accepts input or template bytes that overlap its destination.
 Staging a result requires working and result admission. A short destination
 stays unchanged and returns `DestinationTooSmall`, with zero bytes written
-or the required length under `SubstituteOverflowLength`. Interruption during
-the final copy can leave partial output.
+or the required length under `SubstituteOverflowLength`. On interruption,
+the destination can contain bytes copied before the final check.
 [Output ownership](SPEC.md#results-splitting-and-replacement)
 
 ## Interruption and resource controls
@@ -215,6 +215,8 @@ checkpoints report the originating token. A single absolute deadline covers
 discovery, projection, publication, cold replacement preparation and cursor
 waits. Expiry throws `Pcre2MatchException` with `Timeout`. An omitted
 `MatchTimeout` inherits `Utf8Pcre2Regex.DefaultMatchTimeout`, initially infinite.
+Synchronous matching, counting, probing and replacement check the original
+controls after refunding caller-funded temporary storage and releasing program use.
 
 Cold replacement scans use blocks of at most 2 KiB for literal
 runs. Each block checks the original cancellation token and deadline.

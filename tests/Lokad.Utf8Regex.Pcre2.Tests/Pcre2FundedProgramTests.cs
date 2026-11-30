@@ -7,6 +7,78 @@ namespace Lokad.Utf8Regex.Pcre2.Tests;
 
 public sealed class Pcre2FundedProgramTests
 {
+    [Theory]
+    [InlineData(false, true)]
+    [InlineData(true, true)]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    public void SynchronousResultsObserveInterruptionFromTerminalRefund(bool timeout, bool closeProgram)
+    {
+        var operations = closeProgram
+            ? new[] { "IsMatch", "Count", "Match", "Replace", "TryReplace", "ProbeFull", "ProbePartial" }
+            : new[] { "Match" };
+        foreach (var operation in operations)
+        {
+            var pattern = operation is "ProbeFull" or "ProbePartial" ? "abc" : @"([a-z]+)-([0-9]+)\2";
+            var root = new Root();
+            var programs = new Account(root);
+            var working = new Account(root);
+            using var source = new CancellationTokenSource();
+            using var owner = Utf8Pcre2Regex.Compile(pattern, policy: new()
+            {
+                MatchTimeout = TimeSpan.FromMilliseconds(20),
+                ProgramMemoryAllowance = programs
+            });
+            if (operation is "Replace" or "TryReplace")
+            {
+                using var warmClock = Utf8ExecutionDeadline.UseClockForDiagnostics(() => 0);
+                Assert.True(owner.Replace("item-1212"u8, "<$1>"u8).AsSpan().SequenceEqual("<item>"u8));
+            }
+            var held = programs.Used;
+            long ticks = 0;
+            var closePending = closeProgram;
+            using var clock = Utf8ExecutionDeadline.UseClockForDiagnostics(() =>
+            {
+                if (closePending) { closePending = false; owner.Dispose(); }
+                return ticks;
+            });
+            var refunded = closeProgram ? programs : working;
+            refunded.AfterRelease = () =>
+            {
+                if (refunded.Used != 0) return;
+                if (timeout) ticks = 50; else source.Cancel();
+            };
+
+            var sentinel = new Utf8Pcre2CaptureRange(99, true, 20, 21, true);
+            var output = new[] { sentinel, sentinel, sentinel, sentinel };
+            var destination = new byte[16];
+            var failure = Record.Exception(() =>
+            {
+                var input = "item-1212"u8;
+                switch (operation)
+                {
+                    case "IsMatch": owner.IsMatch(input, cancellationToken: source.Token, workingMemoryAllowance: working); break;
+                    case "Count": owner.Count(input, cancellationToken: source.Token, workingMemoryAllowance: working); break;
+                    case "Match": owner.Match(input, captures: output, cancellationToken: source.Token, workingMemoryAllowance: working); break;
+                    case "Replace": owner.Replace(input, "<$1>"u8, cancellationToken: source.Token); break;
+                    case "ProbeFull": owner.Probe("abc"u8, Pcre2PartialMode.None, cancellationToken: source.Token); break;
+                    case "ProbePartial": owner.Probe("ab"u8, Pcre2PartialMode.Hard, cancellationToken: source.Token); break;
+                    default: owner.TryReplace(input, "<$1>"u8, destination, out _, cancellationToken: source.Token, workingMemoryAllowance: working); break;
+                }
+            });
+            Assert.False(closePending, operation);
+            if (timeout) Assert.Equal(Pcre2ErrorKind.Timeout, Assert.IsType<Pcre2MatchException>(failure).ErrorKind);
+            else Assert.Equal(source.Token, Assert.IsType<OperationCanceledException>(failure).CancellationToken);
+            if (operation == "Match") Assert.All(output[..3], slot => Assert.False(slot.Success));
+            if (operation == "TryReplace") Assert.True(destination.AsSpan(0, 6).SequenceEqual("<item>"u8));
+            Assert.Equal(sentinel, output[3]);
+            Assert.Equal(0UL, working.Used);
+            Assert.Equal(closeProgram ? 0UL : held, programs.Used);
+            owner.Dispose();
+            Assert.Equal(0UL, root.Used);
+        }
+    }
+
     [Theory] [InlineData(false)] [InlineData(true)]
     public void SeparateAccountsKeepCompilationFundedAndRefundTemporaryLoans(bool bytes)
     {
@@ -470,7 +542,7 @@ public sealed class Pcre2FundedProgramTests
     private sealed class Root { internal readonly object Gate = new(); internal ulong Used; internal ulong Maximum = 64 << 20; }
     private sealed class Account(Root root) : IUtf8MemoryAllowance
     {
-        internal ulong Used; internal ulong Peak; internal ulong Maximum = 64 << 20; internal int Attempts; internal Action? AfterGrant;
+        internal ulong Used; internal ulong Peak; internal ulong Maximum = 64 << 20; internal int Attempts; internal Action? AfterGrant, AfterRelease;
         public bool TryReserve(ulong bytes)
         {
             lock (root.Gate)
@@ -488,6 +560,7 @@ public sealed class Pcre2FundedProgramTests
                 if (bytes > Used) throw new InvalidOperationException("Unfunded release.");
                 Used -= bytes; root.Used -= bytes;
             }
+            AfterRelease?.Invoke();
         }
     }
 }

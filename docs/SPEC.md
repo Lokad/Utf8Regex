@@ -151,8 +151,8 @@ host-defined substitutions. Host copying and decoding belong to the caller.
 
 `TryReplace` returns `Done` or `DestinationTooSmall`. Shortage writes zero
 bytes and leaves the destination unchanged. Overlap is supported and
-overlapping input requires staging. Other failures throw. Interruption during
-final copying can leave a partial destination. Staging and output capacities
+overlapping input requires staging. Other failures throw. On interruption,
+the destination can contain bytes copied before the final check. Staging and output capacities
 count toward the applicable working and result limits.
 
 ## Cancellation, deadlines and resource limits
@@ -160,6 +160,8 @@ count toward the applicable working and result limits.
 A pre-canceled token wins before invocation validation and program access.
 Cooperative checks cover bounded input inspection, search, matching, copying
 and publication, including a failed advance before reporting EOF.
+Synchronous matching, counting and replacement check the original controls
+after refunding caller-funded temporary storage and releasing program use.
 `OperationCanceledException` carries the token that triggered it. Invocation
 tokens never become part of the compiled program or a cached plan.
 

@@ -9,21 +9,22 @@ namespace Lokad.Utf8Regex;
 
 public sealed partial class Utf8Regex
 {
-    // The public entry holds any program/cache admission until this returns. Cold
-    // key/parser loans stay live through output, including uncached large plans.
-    internal OperationStatus TryReplaceFunded(ReadOnlySpan<byte> input, ReadOnlySpan<byte> replacementUtf8,
-        Span<byte> destination, out int bytesWritten, CancellationToken token, IUtf8MemoryAllowance working)
+    private OperationStatus TryReplaceFunded(ReadOnlySpan<byte> input, ReadOnlySpan<byte> replacementUtf8,
+        Span<byte> destination, out int bytesWritten, CancellationToken token, IUtf8MemoryAllowance? working)
     {
-        token.ThrowIfCancellationRequested();
+        var programMemory = _programMemory;
+        programMemory?.AcquireUse();
         bytesWritten = 0;
-        var invocation = new Utf8SliceInvocation(InvocationLimits, MatchTimeout, token, working);
+        Utf8SliceInvocation invocation = default;
         try
         {
             Utf8SliceReplacementResult result;
-            using (var construction = Utf8ConstructionScope.Enter(
-                new() { MaxBytes = Utf8ConstructionScope.DefaultBufferBytes }, Timeout.InfiniteTimeSpan,
-                token, invocation.BorrowWorkingMemoryAllowance()))
+            try
             {
+                invocation = new Utf8SliceInvocation(InvocationLimits, MatchTimeout, token, working ?? programMemory!.Allowance);
+                using var construction = Utf8ConstructionScope.Enter(
+                    new() { MaxBytes = Utf8ConstructionScope.DefaultBufferBytes }, Timeout.InfiniteTimeSpan,
+                    token, invocation.BorrowWorkingMemoryAllowance());
                 var deadline = invocation.Budget.Deadline;
                 construction.Budget.Deadline = deadline;
                 var control = new ReplacementPreparationControl(deadline, token);
@@ -34,6 +35,7 @@ public sealed partial class Utf8Regex
                     Utf8SliceReplacementResultKind.Destination, destination, invocation);
                 construction.Complete();
             }
+            finally { ReleaseFundedInvocation(ref invocation, programMemory); }
             FinishFundedInvocation(ref invocation);
             bytesWritten = result.BytesWritten;
             return result.Status;
@@ -42,7 +44,6 @@ public sealed partial class Utf8Regex
             invocation.Budget.LimitBreach != Utf8ExecutionLimitKind.None)
         { throw CreateExecutionResourceFailure(ref invocation); }
         catch (Utf8ExecutionDeadlineExpiredException) { throw CreateMatchTimeoutException(ReadOnlySpan<byte>.Empty); }
-        finally { invocation.Ledger.Release(invocation.Ledger.ReservedBytes); }
     }
 
     /// <summary>Tests for a match with optional shared admission for temporary matching storage.</summary>
@@ -63,23 +64,24 @@ public sealed partial class Utf8Regex
     {
         var programMemory = _programMemory;
         programMemory?.AcquireUse();
+        Utf8SliceInvocation invocation = default;
         try
         {
-            workingMemoryAllowance ??= programMemory!.Allowance;
-            Utf8SliceInvocation.InitializeExclusive(out var invocation, InvocationLimits, MatchTimeout, cancellationToken, workingMemoryAllowance);
+            bool result;
             try
             {
-                var result = OwnedSliceIsMatchFromByte(input, _ownedSliceProgram,
+                Utf8SliceInvocation.InitializeExclusive(out invocation, InvocationLimits, MatchTimeout,
+                    cancellationToken, workingMemoryAllowance ?? programMemory!.Allowance);
+                result = OwnedSliceIsMatchFromByte(input, _ownedSliceProgram,
                     _ownedSliceProgram.RightToLeft ? input.Length : 0, ref invocation);
-                FinishFundedInvocation(ref invocation);
-                return result;
             }
-            catch (InvalidOperationException error) when (error is not Utf8ResourceLimitExceededException && invocation.Budget.LimitBreach != Utf8ExecutionLimitKind.None)
-            { throw CreateExecutionResourceFailure(ref invocation); }
-            catch (Utf8ExecutionDeadlineExpiredException) { throw CreateMatchTimeoutException(ReadOnlySpan<byte>.Empty); }
-            finally { invocation.Ledger.Release(invocation.Ledger.ReservedBytes); }
+            finally { ReleaseFundedInvocation(ref invocation, programMemory); }
+            FinishFundedInvocation(ref invocation);
+            return result;
         }
-        finally { programMemory?.ReleaseUse(); }
+        catch (InvalidOperationException error) when (error is not Utf8ResourceLimitExceededException && invocation.Budget.LimitBreach != Utf8ExecutionLimitKind.None)
+        { throw CreateExecutionResourceFailure(ref invocation); }
+        catch (Utf8ExecutionDeadlineExpiredException) { throw CreateMatchTimeoutException(ReadOnlySpan<byte>.Empty); }
     }
 
     /// <summary>Counts matches with optional shared admission for temporary matching storage.</summary>
@@ -100,25 +102,38 @@ public sealed partial class Utf8Regex
     {
         var programMemory = _programMemory;
         programMemory?.AcquireUse();
+        Utf8SliceInvocation invocation = default;
         try
         {
-            workingMemoryAllowance ??= programMemory!.Allowance;
-            var invocation = Utf8SliceInvocation.CreateExclusive(InvocationLimits, MatchTimeout, cancellationToken, workingMemoryAllowance);
+            int result;
             try
             {
+                invocation = Utf8SliceInvocation.CreateExclusive(InvocationLimits, MatchTimeout,
+                    cancellationToken, workingMemoryAllowance ?? programMemory!.Allowance);
                 Utf8SliceBufferWork.Checkpoint(ref invocation);
-                var result = OwnedSliceCountFromByte(input, _ownedSliceProgram,
+                result = OwnedSliceCountFromByte(input, _ownedSliceProgram,
                     _ownedSliceProgram.RightToLeft ? input.Length : 0, ref invocation);
-                FinishFundedInvocation(ref invocation);
-                return result;
             }
-            catch (InvalidOperationException error) when (error is not Utf8ResourceLimitExceededException &&
-                invocation.Budget.LimitBreach != Utf8ExecutionLimitKind.None)
-            { throw CreateExecutionResourceFailure(ref invocation); }
-            catch (Utf8ExecutionDeadlineExpiredException) { throw CreateMatchTimeoutException(ReadOnlySpan<byte>.Empty); }
-            finally { invocation.Ledger.Release(invocation.Ledger.ReservedBytes); }
+            finally { ReleaseFundedInvocation(ref invocation, programMemory); }
+            FinishFundedInvocation(ref invocation);
+            return result;
         }
+        catch (InvalidOperationException error) when (error is not Utf8ResourceLimitExceededException &&
+            invocation.Budget.LimitBreach != Utf8ExecutionLimitKind.None)
+        { throw CreateExecutionResourceFailure(ref invocation); }
+        catch (Utf8ExecutionDeadlineExpiredException) { throw CreateMatchTimeoutException(ReadOnlySpan<byte>.Empty); }
+    }
+
+    private static void ReleaseFundedInvocation(ref Utf8SliceInvocation invocation, Utf8FundedStorage? programMemory)
+    {
+        try { invocation.Ledger.Release(invocation.Ledger.ReservedBytes); }
         finally { programMemory?.ReleaseUse(); }
+    }
+
+    private void CheckAfterRefunds(Utf8ExecutionDeadline deadline, CancellationToken token)
+    {
+        try { deadline.CheckNow(token); }
+        catch (Utf8ExecutionDeadlineExpiredException) { throw CreateMatchTimeoutException(ReadOnlySpan<byte>.Empty); }
     }
 
     private void FinishFundedInvocation(ref Utf8SliceInvocation invocation)

@@ -150,10 +150,12 @@ public sealed partial class Utf8Pcre2Regex : IDisposable
     private Pcre2NameEntry[] NameEntries => _program.NameEntries;
 
     private bool IsMatchCore(ReadOnlySpan<byte> input, int startOffsetInBytes, Pcre2MatchOptions matchOptions,
-        CancellationToken cancellationToken, IUtf8MemoryAllowance? workingMemoryAllowance = null)
+        CancellationToken cancellationToken, IUtf8MemoryAllowance? workingMemoryAllowance,
+        out Utf8ExecutionDeadline deadline)
     {
         var budget = new Pcre2ResourceBudget(_program.Request, cancellationToken, workingMemoryAllowance);
         ref var invocation = ref budget.WorkingInvocation;
+        deadline = invocation.Budget.Deadline;
         try
         {
             var start = Pcre2Runner.AdmitStart(input, startOffsetInBytes, ref invocation, _program.Request.MatchesInvalidUtf8);
@@ -192,20 +194,28 @@ public sealed partial class Utf8Pcre2Regex : IDisposable
         CancellationToken cancellationToken = default, IUtf8MemoryAllowance? workingMemoryAllowance = null)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        using var programUse = _programMemory?.Enter();
-        workingMemoryAllowance ??= _programMemory?.Allowance;
+        var programMemory = _programMemory;
+        workingMemoryAllowance ??= programMemory?.Allowance;
         if (workingMemoryAllowance is null && startOffsetInBytes == 0 && matchOptions == Pcre2MatchOptions.None &&
             !cancellationToken.CanBeCanceled && _unmeteredLiteralLanguage is { } literalLanguage)
             return literalLanguage.BooleanSearch.IsMatch(input, 0);
 
-        return IsMatchCore(input, startOffsetInBytes, matchOptions, cancellationToken, workingMemoryAllowance);
+        programMemory?.AcquireUse();
+        bool result;
+        Utf8ExecutionDeadline deadline;
+        try { result = IsMatchCore(input, startOffsetInBytes, matchOptions, cancellationToken, workingMemoryAllowance, out deadline); }
+        finally { programMemory?.ReleaseUse(); }
+        if (workingMemoryAllowance is not null) CheckAfterRefunds(deadline, cancellationToken);
+        return result;
     }
 
     private int CountCore(ReadOnlySpan<byte> input, int startOffsetInBytes, Pcre2MatchOptions matchOptions,
-        CancellationToken cancellationToken, IUtf8MemoryAllowance? workingMemoryAllowance = null)
+        CancellationToken cancellationToken, IUtf8MemoryAllowance? workingMemoryAllowance,
+        out Utf8ExecutionDeadline deadline)
     {
         ThrowIfGenericIterationMayBeNonMonotone();
         var invocation = Pcre2SliceDriver.CreateExclusiveInvocation(_program.Request, cancellationToken, workingMemoryAllowance);
+        deadline = invocation.Budget.Deadline;
         try
         {
             // Literal Count needs only byte-boundary admission and original
@@ -253,16 +263,24 @@ public sealed partial class Utf8Pcre2Regex : IDisposable
         CancellationToken cancellationToken = default, IUtf8MemoryAllowance? workingMemoryAllowance = null)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        using var programUse = _programMemory?.Enter();
-        workingMemoryAllowance ??= _programMemory?.Allowance;
-        return CountCore(input, startOffsetInBytes, matchOptions, cancellationToken, workingMemoryAllowance);
+        var programMemory = _programMemory;
+        workingMemoryAllowance ??= programMemory?.Allowance;
+        programMemory?.AcquireUse();
+        int result;
+        Utf8ExecutionDeadline deadline;
+        try { result = CountCore(input, startOffsetInBytes, matchOptions, cancellationToken, workingMemoryAllowance, out deadline); }
+        finally { programMemory?.ReleaseUse(); }
+        if (workingMemoryAllowance is not null) CheckAfterRefunds(deadline, cancellationToken);
+        return result;
     }
 
     private Utf8Pcre2ValueMatch MatchCore(ReadOnlySpan<byte> input, int startOffsetInBytes, Pcre2MatchOptions matchOptions, CancellationToken cancellationToken,
-        IUtf8MemoryAllowance? workingMemoryAllowance, scoped Span<Utf8Pcre2CaptureRange> output)
+        IUtf8MemoryAllowance? workingMemoryAllowance, scoped Span<Utf8Pcre2CaptureRange> output,
+        out Utf8ExecutionDeadline deadline)
     {
         var budget = new Pcre2ResourceBudget(_program.Request, cancellationToken, workingMemoryAllowance);
         ref var invocation = ref budget.WorkingInvocation;
+        deadline = invocation.Budget.Deadline;
         try
         {
             var start = Pcre2Runner.AdmitStart(input, startOffsetInBytes, ref invocation, _program.Request.MatchesInvalidUtf8);
@@ -298,24 +316,34 @@ public sealed partial class Utf8Pcre2Regex : IDisposable
         CancellationToken cancellationToken = default, IUtf8MemoryAllowance? workingMemoryAllowance = null)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        using var programUse = _programMemory?.Enter();
-        workingMemoryAllowance ??= _programMemory?.Allowance;
+        var programMemory = _programMemory;
+        workingMemoryAllowance ??= programMemory?.Allowance;
+        programMemory?.AcquireUse();
         var output = captures[..Math.Min(captures.Length, _program.CaptureGroupCount + 1)];
         try
         {
-            return output.Length <= 1
-                ? MatchCore(input, startOffsetInBytes, matchOptions, cancellationToken, workingMemoryAllowance, output)
-                : MatchCaptures(input, startOffsetInBytes, output, matchOptions, cancellationToken, workingMemoryAllowance);
+            Utf8Pcre2ValueMatch result;
+            Utf8ExecutionDeadline deadline;
+            try
+            {
+                result = output.Length <= 1
+                    ? MatchCore(input, startOffsetInBytes, matchOptions, cancellationToken, workingMemoryAllowance, output, out deadline)
+                    : MatchCaptures(input, startOffsetInBytes, output, matchOptions, cancellationToken, workingMemoryAllowance, out deadline);
+            }
+            finally { programMemory?.ReleaseUse(); }
+            if (workingMemoryAllowance is not null) CheckAfterRefunds(deadline, cancellationToken);
+            return result;
         }
         catch { output.Clear(); throw; }
     }
 
     private Utf8Pcre2ValueMatch MatchCaptures(ReadOnlySpan<byte> input, int startOffsetInBytes,
         scoped Span<Utf8Pcre2CaptureRange> output, Pcre2MatchOptions matchOptions, CancellationToken token,
-        IUtf8MemoryAllowance? workingMemoryAllowance)
+        IUtf8MemoryAllowance? workingMemoryAllowance, out Utf8ExecutionDeadline deadline)
     {
         var budget = new Pcre2ResourceBudget(_program.Request, token, workingMemoryAllowance);
         ref var invocation = ref budget.WorkingInvocation;
+        deadline = invocation.Budget.Deadline;
         invocation.CheckpointHook = null;
         var workspace = new Utf8SliceRunner.AttemptWorkspace();
         try
@@ -451,7 +479,8 @@ public sealed partial class Utf8Pcre2Regex : IDisposable
     }
 
     private Utf8Pcre2ProbeResult ProbeCore(ReadOnlySpan<byte> input, Pcre2PartialMode partialMode,
-        int startOffsetInBytes, Pcre2MatchOptions matchOptions, CancellationToken cancellationToken)
+        int startOffsetInBytes, Pcre2MatchOptions matchOptions, CancellationToken cancellationToken,
+        out Utf8ExecutionDeadline deadline)
     {
         // PCRE2 10.47 rejects partial matching with compile- or match-time
         // ENDANCHORED before engine selection. Keep the same closed failure.
@@ -460,6 +489,7 @@ public sealed partial class Utf8Pcre2Regex : IDisposable
              (_program.Request.Options & Pcre2CompileOptions.EndAnchored) != 0))
             throw new Pcre2MatchException("Partial matching cannot be combined with EndAnchored.", Pcre2ErrorKind.BadOption);
         var invocation = Pcre2SliceDriver.CreateExclusiveInvocation(_program.Request, cancellationToken);
+        deadline = invocation.Budget.Deadline;
         try
         {
             var start = Pcre2Runner.AdmitStart(input, startOffsetInBytes, ref invocation, _program.Request.MatchesInvalidUtf8);
@@ -532,8 +562,14 @@ public sealed partial class Utf8Pcre2Regex : IDisposable
     public Utf8Pcre2ProbeResult Probe(ReadOnlySpan<byte> input, Pcre2PartialMode partialMode, int startOffsetInBytes = 0, Pcre2MatchOptions matchOptions = Pcre2MatchOptions.None, CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        using var programUse = _programMemory?.Enter();
-        return ProbeCore(input, partialMode, startOffsetInBytes, matchOptions, cancellationToken);
+        var programMemory = _programMemory;
+        programMemory?.AcquireUse();
+        Utf8Pcre2ProbeResult result;
+        Utf8ExecutionDeadline deadline;
+        try { result = ProbeCore(input, partialMode, startOffsetInBytes, matchOptions, cancellationToken, out deadline); }
+        finally { programMemory?.ReleaseUse(); }
+        if (programMemory is not null) CheckAfterRefunds(deadline, cancellationToken);
+        return result;
     }
 
     /// <summary>Replaces matches using a UTF-8 template with explicit start, substitution, and per-match options, observing cancellation during matching and output shaping.</summary>
@@ -547,15 +583,27 @@ public sealed partial class Utf8Pcre2Regex : IDisposable
     public byte[] Replace(ReadOnlySpan<byte> input, ReadOnlySpan<byte> replacementPatternUtf8, int startOffsetInBytes = 0, Pcre2SubstitutionOptions substitutionOptions = Pcre2SubstitutionOptions.None, Pcre2MatchOptions matchOptions = Pcre2MatchOptions.None, CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        using var programUse = _programMemory?.Enter();
-        return ReplaceUtf8TemplateCore(input, replacementPatternUtf8, substitutionOptions, startOffsetInBytes, matchOptions, cancellationToken).Bytes;
+        var programMemory = _programMemory;
+        programMemory?.AcquireUse();
+        byte[] result;
+        Utf8ExecutionDeadline deadline;
+        try
+        {
+            result = ReplaceUtf8TemplateCore(input, replacementPatternUtf8, substitutionOptions,
+                startOffsetInBytes, matchOptions, cancellationToken, out deadline).Bytes;
+        }
+        finally { programMemory?.ReleaseUse(); }
+        if (programMemory is not null) CheckAfterRefunds(deadline, cancellationToken);
+        return result;
     }
 
     private OperationStatus TryReplaceCore(ReadOnlySpan<byte> input, ReadOnlySpan<byte> replacementPatternUtf8,
         Span<byte> destination, out int bytesWritten, int startOffsetInBytes, Pcre2SubstitutionOptions substitutionOptions,
-        Pcre2MatchOptions matchOptions, CancellationToken token, IUtf8MemoryAllowance? workingMemoryAllowance = null)
+        Pcre2MatchOptions matchOptions, CancellationToken token, IUtf8MemoryAllowance? workingMemoryAllowance,
+        out Utf8ExecutionDeadline deadline)
     {
         var invocation = Pcre2SliceDriver.CreateInvocation(_program.Request, token, workingMemoryAllowance);
+        deadline = invocation.Budget.Deadline;
         try
         {
             // Covered cold preparation and output borrow one working ledger.
@@ -608,9 +656,26 @@ public sealed partial class Utf8Pcre2Regex : IDisposable
     public OperationStatus TryReplace(ReadOnlySpan<byte> input, ReadOnlySpan<byte> replacementPatternUtf8, Span<byte> destination, out int bytesWritten, int startOffsetInBytes = 0, Pcre2SubstitutionOptions substitutionOptions = Pcre2SubstitutionOptions.None, Pcre2MatchOptions matchOptions = Pcre2MatchOptions.None, CancellationToken cancellationToken = default, IUtf8MemoryAllowance? workingMemoryAllowance = null)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        using var programUse = _programMemory?.Enter();
-        workingMemoryAllowance ??= _programMemory?.Allowance;
-        return TryReplaceCore(input, replacementPatternUtf8, destination, out bytesWritten, startOffsetInBytes, substitutionOptions, matchOptions, cancellationToken, workingMemoryAllowance);
+        var programMemory = _programMemory;
+        workingMemoryAllowance ??= programMemory?.Allowance;
+        programMemory?.AcquireUse();
+        OperationStatus result;
+        Utf8ExecutionDeadline deadline;
+        try
+        {
+            result = TryReplaceCore(input, replacementPatternUtf8, destination, out bytesWritten, startOffsetInBytes,
+                substitutionOptions, matchOptions, cancellationToken, workingMemoryAllowance, out deadline);
+        }
+        finally { programMemory?.ReleaseUse(); }
+        if (workingMemoryAllowance is not null) CheckAfterRefunds(deadline, cancellationToken);
+        return result;
+    }
+
+    private static void CheckAfterRefunds(Utf8ExecutionDeadline deadline, CancellationToken token)
+    {
+        try { deadline.CheckNow(token); }
+        catch (Utf8ExecutionDeadlineExpiredException)
+        { throw new Pcre2MatchException("The PCRE2 match deadline expired.", Pcre2ErrorKind.Timeout); }
     }
 
     /// <summary>Gets the number of name-to-slot entries, including duplicate names.</summary>
@@ -934,9 +999,11 @@ public sealed partial class Utf8Pcre2Regex : IDisposable
     }
 
     private Pcre2ReplacementResult ReplaceUtf8TemplateCore(ReadOnlySpan<byte> input, ReadOnlySpan<byte> replacement,
-        Pcre2SubstitutionOptions options, int startOffsetInBytes, Pcre2MatchOptions matchOptions, CancellationToken token)
+        Pcre2SubstitutionOptions options, int startOffsetInBytes, Pcre2MatchOptions matchOptions, CancellationToken token,
+        out Utf8ExecutionDeadline deadline)
     {
         var invocation = Pcre2SliceDriver.CreateInvocation(_program.Request, token);
+        deadline = invocation.Budget.Deadline;
         using var preparationControl = Pcre2ReplacementPreparationControl.Borrow(invocation, token);
         try
         {

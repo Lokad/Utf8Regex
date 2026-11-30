@@ -1052,20 +1052,27 @@ public sealed partial class Utf8Regex : IDisposable
     public byte[] Replace(ReadOnlySpan<byte> input, ReadOnlySpan<byte> replacementPatternUtf8, CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        using var programUse = _programMemory?.Enter();
+        var programMemory = _programMemory;
+        programMemory?.AcquireUse();
+        Utf8ExecutionDeadline deadline;
+        byte[] result;
         try
         {
-            return ReplaceUtf8(input, replacementPatternUtf8, cancellationToken);
+            deadline = CreateExecutionBudget();
+            result = ReplaceUtf8(input, replacementPatternUtf8, cancellationToken, deadline);
         }
         catch (Utf8ExecutionDeadlineExpiredException)
         {
             throw CreateMatchTimeoutException(input);
         }
+        finally { programMemory?.ReleaseUse(); }
+        if (programMemory is not null) CheckAfterRefunds(deadline, cancellationToken);
+        return result;
     }
 
-    private byte[] ReplaceUtf8(ReadOnlySpan<byte> input, ReadOnlySpan<byte> replacementPatternUtf8, CancellationToken cancellationToken)
+    private byte[] ReplaceUtf8(ReadOnlySpan<byte> input, ReadOnlySpan<byte> replacementPatternUtf8,
+        CancellationToken cancellationToken, Utf8ExecutionDeadline deadline)
     {
-        var deadline = CreateExecutionBudget();
         var control = new ReplacementPreparationControl(deadline, cancellationToken);
         ValidateReplacementTemplateUtf8(replacementPatternUtf8, control);
 
@@ -1150,9 +1157,7 @@ public sealed partial class Utf8Regex : IDisposable
     public OperationStatus TryReplace(ReadOnlySpan<byte> input, ReadOnlySpan<byte> replacementPatternUtf8, Span<byte> destination, out int bytesWritten, CancellationToken cancellationToken = default, IUtf8MemoryAllowance? workingMemoryAllowance = null)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        using var programUse = _programMemory?.Enter();
-        workingMemoryAllowance ??= _programMemory?.Allowance;
-        if (workingMemoryAllowance is not null)
+        if (workingMemoryAllowance is not null || _programMemory is not null)
             return TryReplaceFunded(input, replacementPatternUtf8, destination, out bytesWritten, cancellationToken, workingMemoryAllowance);
         try
         {

@@ -586,10 +586,7 @@ internal static class Pcre2SliceDriver
         }
     }
 
-    // Request limits apply to slice per-instruction-visit steps, frame depth, and
-    // ledger bytes. Step counts are not comparable across engines (a backtracking VM
-    // step is not a slice visit); only limit enforcement behavior is shared, so
-    // numeric limits must not be read as cross-engine budgets.
+    // The request supplies the invocation's depth and storage limits.
     internal static Utf8SliceInvocation CreateInvocation(
         Pcre2CompileRequest request,
         CancellationToken cancellationToken, IUtf8MemoryAllowance? memoryAllowance = null)

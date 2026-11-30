@@ -108,6 +108,16 @@ internal sealed class Utf8ExecutionDeadline
         if (!IsInfinite && ReadTickCount64() - _startTickCount64 >= _timeoutMilliseconds)
             throw new Utf8ExecutionDeadlineExpiredException();
     }
+
+    // Publication may follow caller callbacks during synchronous refunds.
+    // A finite clock read can also trigger the operation's original token.
+    internal void CheckNow(CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
+        if (IsInfinite) return;
+        CheckNow();
+        token.ThrowIfCancellationRequested();
+    }
 }
 
 internal sealed class Utf8ExecutionDeadlineExpiredException : Exception

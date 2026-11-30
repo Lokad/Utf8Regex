@@ -13,6 +13,74 @@ public sealed class Utf8FundedProgramOwnerTests
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
+    public void SynchronousResultsObserveInterruptionFromClosedProgramRefund(bool timeout)
+    {
+        foreach (var operation in new[] { "IsMatch", "Count", "Match", "Replace", "TryReplace" })
+        {
+            const string pattern = @"([a-z]+)-([0-9]+)\2";
+            ReadOnlySpan<byte> input = "item-1212"u8;
+            var root = new SharedRoot();
+            var programs = new Account(root);
+            var working = new Account(root);
+            using var source = new CancellationTokenSource();
+            var duration = TimeSpan.FromMilliseconds(20);
+            using var owner = Utf8Regex.Compile(pattern, policy: new()
+            {
+                MatchTimeout = duration,
+                ProgramMemoryAllowance = programs
+            });
+            if (operation is "Replace" or "TryReplace")
+            {
+                using var warmClock = Utf8ExecutionDeadline.UseClockForDiagnostics(() => 0);
+                Assert.True(owner.Replace(input, "<$1>"u8).AsSpan().SequenceEqual("<item>"u8));
+            }
+            long ticks = 0;
+            var closePending = true;
+            using var clock = Utf8ExecutionDeadline.UseClockForDiagnostics(() =>
+            {
+                if (closePending) { closePending = false; owner.Dispose(); }
+                return ticks;
+            });
+            programs.AfterRelease = () =>
+            {
+                if (programs.Used != 0) return;
+                if (timeout) ticks = 50; else source.Cancel();
+            };
+
+            var sentinel = new Utf8CaptureRange(20, 21);
+            var output = new[] { sentinel, sentinel, sentinel, sentinel };
+            var destination = new byte[16];
+            var failure = Record.Exception(() =>
+            {
+                var subject = "item-1212"u8;
+                switch (operation)
+                {
+                    case "IsMatch": owner.IsMatch(subject, source.Token, working); break;
+                    case "Count": owner.Count(subject, source.Token, working); break;
+                    case "Match": owner.Match(subject, captures: output, cancellationToken: source.Token, workingMemoryAllowance: working); break;
+                    case "Replace": owner.Replace(subject, "<$1>"u8, source.Token); break;
+                    default: owner.TryReplace(subject, "<$1>"u8, destination, out _, source.Token, working); break;
+                }
+            });
+            Assert.False(closePending, operation);
+            if (timeout)
+            {
+                var error = Assert.IsType<RegexMatchTimeoutException>(failure);
+                Assert.Equal(pattern, error.Pattern);
+                Assert.Equal(duration, error.MatchTimeout);
+                Assert.Empty(error.Input);
+            }
+            else Assert.Equal(source.Token, Assert.IsType<OperationCanceledException>(failure).CancellationToken);
+            if (operation == "Match") Assert.All(output[..3], slot => Assert.False(slot.Success));
+            if (operation == "TryReplace") Assert.True(destination.AsSpan(0, 6).SequenceEqual("<item>"u8));
+            Assert.Equal(sentinel, output[3]);
+            Assert.Equal(0UL, root.Used);
+        }
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
     public void NullWorkingAllowanceUsesNumericPolicyAndKeepsOriginalCancellation(bool exists)
     {
         var ordinary = new Utf8Regex("a+");

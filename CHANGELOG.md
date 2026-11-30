@@ -16,6 +16,8 @@
 - Observe cancellation and deadlines after PythonRe matching, counting,
   splitting and substitution refund caller-funded storage. Clear requested
   capture slots or refund any unpublished retained result on failure.
+- Check cancellation and deadlines after final caller-funded refunds in Core
+  and PCRE2 matching and replacement, including PCRE2 partial probes.
 - Align PCRE2 `\X` boundaries with native 10.47 for Indic conjuncts,
   regional indicators followed by marks or joiners, and `Prepend` before pictographs.
 - Preserve regional-indicator pairing when PCRE2 `\X` starts inside a run.

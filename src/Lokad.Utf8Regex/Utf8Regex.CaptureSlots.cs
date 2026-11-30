@@ -21,25 +21,35 @@ public sealed partial class Utf8Regex
             catch (Utf8ExecutionDeadlineExpiredException) { throw CreateMatchTimeoutException(input); }
         }
         programMemory?.AcquireUse();
+        var output = captures[..Math.Min(captures.Length, _program.CaptureCatalog.GroupNumbers.Length)];
+        workingMemoryAllowance ??= programMemory?.Allowance;
         try
         {
-            var start = startOffsetInBytes ?? (UsesRightToLeft() ? endOffsetInBytes ?? input.Length : 0);
-            return MatchCaptureSlotsCore(input, start, captures, cancellationToken,
-                workingMemoryAllowance ?? programMemory?.Allowance, endOffsetInBytes);
+            Utf8CaptureRange result;
+            Utf8ExecutionDeadline deadline;
+            try
+            {
+                var start = startOffsetInBytes ?? (UsesRightToLeft() ? endOffsetInBytes ?? input.Length : 0);
+                result = MatchCaptureSlotsCore(input, start, output, cancellationToken,
+                    workingMemoryAllowance, endOffsetInBytes, out deadline);
+            }
+            finally { programMemory?.ReleaseUse(); }
+            if (workingMemoryAllowance is not null) CheckAfterRefunds(deadline, cancellationToken);
+            return result;
         }
-        finally { programMemory?.ReleaseUse(); }
+        catch { output.Clear(); throw; }
     }
 
     private Utf8CaptureRange MatchCaptureSlotsCore(ReadOnlySpan<byte> input, int startOffsetInBytes,
-        Span<Utf8CaptureRange> captures, CancellationToken cancellationToken,
-        IUtf8MemoryAllowance? workingMemoryAllowance, int? endOffsetInBytes)
+        Span<Utf8CaptureRange> output, CancellationToken cancellationToken,
+        IUtf8MemoryAllowance? workingMemoryAllowance, int? endOffsetInBytes, out Utf8ExecutionDeadline deadline)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        var output = captures[..Math.Min(captures.Length, _program.CaptureCatalog.GroupNumbers.Length)];
         // This synchronous call passes the invocation by reference through
         // search, capture replay and publication.
         Utf8SliceInvocation.InitializeExclusive(out var invocation, InvocationLimits, MatchTimeout,
             cancellationToken, workingMemoryAllowance);
+        deadline = invocation.Budget.Deadline;
         try
         {
             Utf8SliceBufferWork.Checkpoint(ref invocation);
@@ -80,14 +90,12 @@ public sealed partial class Utf8Regex
         }
         catch (InvalidOperationException error) when (error is not Utf8ResourceLimitExceededException &&
             invocation.Budget.LimitBreach != Utf8ExecutionLimitKind.None)
-        { output.Clear(); throw invocation.Budget.CreateResourceFailure(); }
+        { throw invocation.Budget.CreateResourceFailure(); }
         catch (Utf8ExecutionDeadlineExpiredException)
         {
-            output.Clear();
             throw CreateMatchTimeoutException(workingMemoryAllowance is null ? input : default,
                 Pattern, MatchTimeout, invocation.Budget.Limits);
         }
-        catch { output.Clear(); throw; }
         finally { invocation.Ledger.Release(invocation.Ledger.ReservedBytes); }
     }
 
