@@ -1242,8 +1242,14 @@ internal static class Utf8SliceLowerer
     {
         using var construction = Utf8ConstructionScope.Enter();
         var budget = construction.Budget;
-        using var facts = AnalyzeNodes(root, nonBacktracking, budget, out var directRootNullability);
-        using var frames = Utf8ConstructionFrames<EmissionFrame>.Create(budget, new(root, true, rightToLeft, null, 0));
+        using var facts = AnalyzeNodes(root, nonBacktracking, budget, out var directRootNullability, out var hasDirectRepeat);
+        // This ordinary sequence reaches a repeat body at frame depth three.
+        // Use the same four-slot extent as growth, when the live depth cap
+        // admits that route. Caller funding retains its acquisition order.
+        var initialCapacity = directRootNullability.HasValue && hasDirectRepeat && !nonBacktracking &&
+            !budget.HasMemoryAllowance && budget.MaximumDepth - budget.Depth >= 3 ? 4 : 1;
+        using var frames = Utf8ConstructionFrames<EmissionFrame>.Create(
+            budget, new(root, true, rightToLeft, null, 0), initialCapacity);
         try
         {
             while (frames.Count != 0)
@@ -1375,8 +1381,10 @@ internal static class Utf8SliceLowerer
         }
     }
 
-    private static bool? GetDirectRootNullability(Utf8SliceNode root, bool nonBacktracking, Utf8ConstructionBudget budget)
+    private static bool? GetDirectRootNullability(Utf8SliceNode root, bool nonBacktracking, Utf8ConstructionBudget budget,
+        out bool hasDirectRepeat)
     {
+        hasDirectRepeat = false;
         if (TryGetLeafFacts(root, nonBacktracking, out var leaf)) return leaf.CanMatchEmpty;
         // The outer sequence only supplies its nullability. Each child can
         // supply its own facts during emission if it has a leaf proof.
@@ -1387,20 +1395,22 @@ internal static class Utf8SliceLowerer
         foreach (var child in concat.Children)
         {
             budget.Checkpoint();
-            if (!TryGetLeafFacts(UnwrapFactNode(child, budget), nonBacktracking, out var facts)) return null;
+            var leafNode = UnwrapFactNode(child, budget);
+            if (!TryGetLeafFacts(leafNode, nonBacktracking, out var facts)) return null;
             canMatchEmpty &= facts.CanMatchEmpty;
+            hasDirectRepeat |= leafNode is Utf8SliceNode.RepeatNode;
         }
         return canMatchEmpty;
     }
 
     private static Utf8ConstructionMap<Utf8SliceNode, NodeFacts>? AnalyzeNodes(Utf8SliceNode root,
-        bool nonBacktracking, Utf8ConstructionBudget budget, out bool? directRootNullability)
+        bool nonBacktracking, Utf8ConstructionBudget budget, out bool? directRootNullability, out bool hasDirectRepeat)
     {
         // Slice nodes are records. Reference identity avoids recursive hashing.
         // The main and assertion programs share composite facts. Leaf facts
         // are derived on demand, so this traversal visits only composite nodes.
         root = UnwrapFactNode(root, budget);
-        directRootNullability = GetDirectRootNullability(root, nonBacktracking, budget);
+        directRootNullability = GetDirectRootNullability(root, nonBacktracking, budget, out hasDirectRepeat);
         if (directRootNullability.HasValue) return null;
 
         using var frames = Utf8ConstructionFrames<AnalysisFrame>.Create(budget, new(root));

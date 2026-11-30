@@ -1,11 +1,11 @@
 namespace Lokad.Utf8Regex.Internal.FrontEnd;
 
 /// <summary>Construction-owned value frames. Depth admission precedes descriptor
-/// or array acquisition; disposal unwinds live depth without spending more work.
+/// or array acquisition; disposal unwinds live depth.
 /// Frames borrow referenced payloads, whose consumers retain independent loans.</summary>
 internal readonly struct Utf8ConstructionFrames<T>(Utf8ConstructionBuffer<T> frames, Utf8ConstructionBudget budget) : IDisposable
 {
-    internal static Utf8ConstructionFrames<T> Create(Utf8ConstructionBudget owner, T root)
+    internal static Utf8ConstructionFrames<T> Create(Utf8ConstructionBudget owner, T root, int initialCapacity = 1)
     {
         var slots = owner.Reserved;
         var bytes = owner.ReservedBytes;
@@ -15,6 +15,8 @@ internal readonly struct Utf8ConstructionFrames<T>(Utf8ConstructionBuffer<T> fra
         try
         {
             storage = Utf8ConstructionBuffer<T>.Create(owner);
+            if (initialCapacity > 1 && owner.AvailableArrayCapacity<T>() >= initialCapacity)
+                storage.EnsureCapacity(initialCapacity);
             storage.Push(root);
             return new(storage, owner);
         }

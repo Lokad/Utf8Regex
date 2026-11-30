@@ -82,22 +82,23 @@ public sealed class Utf8ScalarLoweringFrameAdmissionTests
     }
 
     [Theory]
-    [InlineData(false)] [InlineData(true)]
-    public void CancellationAtEveryLoweringCheckpointRestoresParentLoans(bool nonBacktracking)
+    [InlineData(false, false)] [InlineData(true, false)] [InlineData(false, true)]
+    public void CancellationAtEveryLoweringCheckpointRestoresParentLoans(bool nonBacktracking, bool shortSequence)
     {
-        // Borrow one immutable DAG throughout replay so reference-identity hash
-        // probes remain the same. Include shared nodes, empty branches, finite
-        // optional copies, a nullable loop, assertions and a conditional test.
-        Utf8SliceNode root = new Utf8SliceNode.ConcatNode([
-            new Utf8SliceNode.AlternationNode([
-                new Utf8SliceNode.EmptyNode(),
-                new Utf8SliceNode.RepeatNode(Leaf, 1, 3, true),
-                new Utf8SliceNode.ConcatNode([Leaf, Leaf]),
-            ]),
-            new Utf8SliceNode.RepeatNode(new Utf8SliceNode.AlternationNode([new Utf8SliceNode.EmptyNode(), Leaf]), 0, long.MaxValue, false),
-            new Utf8SliceNode.ConditionalNode(-1, Leaf, new Utf8SliceNode.EmptyNode(), new Utf8SliceNode.LookaheadNode(Leaf, true)),
-            new Utf8SliceNode.LookbehindNode(Leaf, true),
-        ]);
+        // Replay one immutable graph so reference-identity probes stay stable.
+        // The short sequence uses the pre-sized emission stack.
+        Utf8SliceNode root = shortSequence
+            ? new Utf8SliceNode.ConcatNode([Leaf, new Utf8SliceNode.RepeatNode(Leaf, 1, long.MaxValue, false), Leaf])
+            : new Utf8SliceNode.ConcatNode([
+                new Utf8SliceNode.AlternationNode([
+                    new Utf8SliceNode.EmptyNode(),
+                    new Utf8SliceNode.RepeatNode(Leaf, 1, 3, true),
+                    new Utf8SliceNode.ConcatNode([Leaf, Leaf]),
+                ]),
+                new Utf8SliceNode.RepeatNode(new Utf8SliceNode.AlternationNode([new Utf8SliceNode.EmptyNode(), Leaf]), 0, long.MaxValue, false),
+                new Utf8SliceNode.ConditionalNode(-1, Leaf, new Utf8SliceNode.EmptyNode(), new Utf8SliceNode.LookaheadNode(Leaf, true)),
+                new Utf8SliceNode.LookbehindNode(Leaf, true),
+            ]);
         var checkpointCount = 0;
         using (var measure = new Utf8ConstructionScope(ulong.MaxValue, ulong.MaxValue, ulong.MaxValue))
         {
