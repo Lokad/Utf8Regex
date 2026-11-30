@@ -1386,21 +1386,37 @@ internal static class Utf8SliceLowerer
     {
         hasDirectRepeat = false;
         if (TryGetLeafFacts(root, nonBacktracking, out var leaf)) return leaf.CanMatchEmpty;
-        // The outer sequence only supplies its nullability. Each child can
-        // supply its own facts during emission if it has a leaf proof.
-        const int directChildLimit = 8;
-        if (root is not Utf8SliceNode.ConcatNode concat || concat.Children.Length > directChildLimit) return null;
+        return ReadSequence(root, nonBacktracking, budget, allowNestedSequence: true, out hasDirectRepeat);
 
-        var canMatchEmpty = true;
-        foreach (var child in concat.Children)
+        // A short sequence inside a capture also only needs nullability.
+        // Keep the proof to one nested level, with leaf facts for each
+        // repeat body and no composite assertions or branches to summarize.
+        static bool? ReadSequence(Utf8SliceNode node, bool nonBacktracking, Utf8ConstructionBudget budget,
+            bool allowNestedSequence, out bool hasImmediateRepeat)
         {
-            budget.Checkpoint();
-            var leafNode = UnwrapFactNode(child, budget);
-            if (!TryGetLeafFacts(leafNode, nonBacktracking, out var facts)) return null;
-            canMatchEmpty &= facts.CanMatchEmpty;
-            hasDirectRepeat |= leafNode is Utf8SliceNode.RepeatNode;
+            hasImmediateRepeat = false;
+            const int directChildLimit = 8;
+            if (node is not Utf8SliceNode.ConcatNode concat || concat.Children.Length > directChildLimit) return null;
+
+            var canMatchEmpty = true;
+            foreach (var child in concat.Children)
+            {
+                budget.Checkpoint();
+                var body = UnwrapFactNode(child, budget);
+                if (TryGetLeafFacts(body, nonBacktracking, out var facts))
+                {
+                    canMatchEmpty &= facts.CanMatchEmpty;
+                    hasImmediateRepeat |= body is Utf8SliceNode.RepeatNode;
+                }
+                else
+                {
+                    if (!allowNestedSequence ||
+                        ReadSequence(body, nonBacktracking, budget, false, out _) is not bool nullable) return null;
+                    canMatchEmpty &= nullable;
+                }
+            }
+            return canMatchEmpty;
         }
-        return canMatchEmpty;
     }
 
     private static Utf8ConstructionMap<Utf8SliceNode, NodeFacts>? AnalyzeNodes(Utf8SliceNode root,
