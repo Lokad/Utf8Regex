@@ -1,3 +1,5 @@
+using System.Globalization;
+
 namespace Lokad.Utf8Regex.Internal.FrontEnd;
 
 /// <summary>Owned scalar class data. Each subtraction segment has a negation,
@@ -8,15 +10,37 @@ namespace Lokad.Utf8Regex.Internal.FrontEnd;
 internal sealed class Utf8ScalarClass
 {
     internal const int RangePredicateCode = 101;
+    private const int DecimalDigit = (int)UnicodeCategory.DecimalDigitNumber + 1;
 
-    private readonly record struct ConstructionState(int[] Data);
-    internal static ulong ObjectBytes => Utf8ConstructionBudget.ObjectBytes<ConstructionState>();
-    private Utf8ScalarClass(ConstructionState state)
+    // Fixed grammar definitions are shared. Each pattern retains its own
+    // node and lexical options, and admission still covers lowered data.
+    internal static readonly Utf8ScalarClass Dot = new([1, 2, 0, '\n', '\n' + 1]);
+    internal static readonly Utf8ScalarClass DotAll = new([0, 2, 0, 0, 0x110000]);
+    private static readonly Utf8ScalarClass s_digit = new([0, 0, 1, DecimalDigit]);
+    private static readonly Utf8ScalarClass s_nonDigit = new([0, 0, 1, -DecimalDigit]);
+    private static readonly Utf8ScalarClass s_word = new([0, 0, 10, 0, 2, 4, 5, 3, 1, 6, 9, 19, 0]);
+    private static readonly Utf8ScalarClass s_nonWord = new([0, 0, 10, 0, -2, -4, -5, -3, -1, -6, -9, -19, 0]);
+    private static readonly Utf8ScalarClass s_space = new([0, 0, 1, 100]);
+    private static readonly Utf8ScalarClass s_nonSpace = new([0, 0, 1, -100]);
+
+    private readonly int[] _data;
+
+    private Utf8ScalarClass(int[] data) => _data = data;
+
+    internal ReadOnlySpan<int> Data => _data;
+
+    internal static ulong ObjectBytes => Utf8ConstructionBudget.ObjectBytes<int[]>();
+
+    internal static Utf8ScalarClass? GetUnicodeShorthand(char head) => head switch
     {
-        Data = state.Data;
-    }
-
-    internal int[] Data { get; }
+        'd' => s_digit,
+        'D' => s_nonDigit,
+        'w' => s_word,
+        'W' => s_nonWord,
+        's' => s_space,
+        'S' => s_nonSpace,
+        _ => null,
+    };
 
     internal static Utf8ScalarClass Create(ReadOnlySpan<int> data)
     {
@@ -26,7 +50,7 @@ internal sealed class Utf8ScalarClass
         {
             budget.Checkpoint();
             data.CopyTo(payload);
-            return budget.AllocateObject(new ConstructionState(payload), static state => new Utf8ScalarClass(state));
+            return budget.AllocateObject(payload, static data => new Utf8ScalarClass(data));
         }
         catch { budget.ReleaseArray(payload, false); throw; }
     }
@@ -37,7 +61,7 @@ internal sealed class Utf8ScalarClass
         // extent if the class cannot be published.
         var budget = Utf8ConstructionScope.CurrentBudget;
         var payload = data.Take();
-        try { return budget.AllocateObject(new ConstructionState(payload), static state => new Utf8ScalarClass(state)); }
+        try { return budget.AllocateObject(payload, static data => new Utf8ScalarClass(data)); }
         catch { budget.ReleaseArray(payload, false); throw; }
     }
 

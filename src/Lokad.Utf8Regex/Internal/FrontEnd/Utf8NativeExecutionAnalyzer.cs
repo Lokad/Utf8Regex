@@ -642,7 +642,7 @@ internal static class Utf8NativeExecutionAnalyzer
     {
         literals = [];
         if (scalarClass is null) return false;
-        var data = scalarClass.Data.AsSpan();
+        var data = scalarClass.Data;
         // Canonical positive ranges only: no negation, predicates or subtraction.
         if (data.Length < 5 || data[0] != 0 || data[2] != 0 ||
             data[1] is not (2 or 4) || data.Length != 3 + data[1]) return false;

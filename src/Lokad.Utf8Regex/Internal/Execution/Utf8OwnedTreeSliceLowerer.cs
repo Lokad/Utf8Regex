@@ -299,7 +299,7 @@ internal static class Utf8OwnedTreeSliceLowerer
         static Utf8SliceNode? DecodeClass(Utf8ScalarClass scalarClass, bool foldCase,
             Utf8ScalarCaseBehavior caseBehavior, Utf8ConstructionArena arena)
         {
-            var data = scalarClass.Data.AsSpan();
+            var data = scalarClass.Data;
             if (data.SequenceEqual([0, 2, 0, 0, 0x110000])) return new Utf8SliceNode.DotNode(true);
             if (data.SequenceEqual([1, 2, 0, '\n', '\n' + 1])) return new Utf8SliceNode.DotNode(false);
             // A complete, range-free shorthand needs no category or range builders.

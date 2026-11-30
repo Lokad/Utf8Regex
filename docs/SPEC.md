@@ -343,6 +343,8 @@ or an empty pattern for byte source diagnostics.
 Admission precedes major buffers, instruction expansion and growth overlap.
 Parsing, lowering and emission check cancellation and deadlines.
 Covered byte charges can change with compiler algorithms and storage layouts.
+Built-in dot and Unicode shorthand definitions use fixed process-wide storage.
+Their pattern nodes and lowered data are admitted per construction.
 Unpublished storage is released on failure. Replacement preparation uses
 its own construction backstops within the original invocation deadline.
 Finite working bytes also cover cold preparation and can cause

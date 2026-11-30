@@ -18,7 +18,9 @@ internal static partial class Utf8FiniteLiteralLowerer
         // A consuming, positive ASCII interval this wide already exceeds the
         // expansion cap, even if folding pairs every byte with another member.
         // Let lowering decide all other class forms and zero-count repeats.
-        return node.N == 0 || node.ScalarClass?.Data is not { Length: >= 5 } data ||
+        if (node.N == 0 || node.ScalarClass is not { } scalarClass) return true;
+        var data = scalarClass.Data;
+        return data.Length < 5 ||
             data[0] != 0 || data[1] < 2 || data[2] != 0 || 3L + data[1] != data.Length ||
             data[3] < 0 || data[4] > 128 || (long)data[4] - data[3] <= MaxLiteralCharClassExpansion * 2;
     }

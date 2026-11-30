@@ -92,7 +92,7 @@ public sealed class Utf8ScalarClassPreparationTests
         using var owner = new Utf8ConstructionScope(0, total);
         var retained = Utf8ScalarClass.Create(definition);
         Array.Clear(definition);
-        Assert.Equal([0, 4, 0, 'A', 'B', 'a', 'b'], retained.Data);
+        Assert.Equal([0, 4, 0, 'A', 'B', 'a', 'b'], retained.Data.ToArray());
         Assert.Equal(total, owner.Budget.ReservedBytes);
         Assert.Equal(total, owner.Budget.PeakBytes);
     }

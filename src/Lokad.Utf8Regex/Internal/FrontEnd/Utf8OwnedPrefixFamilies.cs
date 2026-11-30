@@ -481,7 +481,7 @@ internal static class Utf8OwnedPrefixFamilies
     private static ReadOnlySpan<int> GetPlainClassRanges(Utf8TreeNode node)
     {
         if (node.ScalarClass is not { } scalarClass) return default;
-        var data = scalarClass.Data.AsSpan();
+        var data = scalarClass.Data;
         if (data.Length < 3 || data[0] != 0 || data[2] != 0 || data[1] < 2 ||
             (data[1] & 1) != 0 || 3L + data[1] != data.Length) return default;
         return data[3..];

@@ -1244,10 +1244,8 @@ internal static class Utf8OwnedTreeParser
 
         static Utf8TreeNode CreateDotNode(RegexOptions options)
         {
-            ReadOnlySpan<int> data = (options & RegexOptions.Singleline) != 0
-                ? [0, 2, 0, 0, 0x110000]
-                : [1, 2, 0, '\n', '\n' + 1];
-            return Utf8TreeNode.Create(Utf8TreeNodeKind.Set, options & ~RegexOptions.IgnoreCase, Utf8ScalarClass.Create(data));
+            var definition = (options & RegexOptions.Singleline) != 0 ? Utf8ScalarClass.DotAll : Utf8ScalarClass.Dot;
+            return Utf8TreeNode.Create(Utf8TreeNodeKind.Set, options & ~RegexOptions.IgnoreCase, definition);
         }
 
         static bool TryTakeShorthandAtom(ref ParserState state, out Utf8TreeNode? node)
@@ -1255,13 +1253,13 @@ internal static class Utf8OwnedTreeParser
             node = null;
             if (state.Position + 1 >= state.Pattern.Length) return false;
             var head = state.Pattern[state.Position + 1];
-            var shorthand = UnicodeShorthandClass(head);
-            if (shorthand.IsEmpty && head is not ('p' or 'P')) return false;
-            var ecmaShorthand = !shorthand.IsEmpty && (state.Options & RegexOptions.ECMAScript) != 0;
+            var shorthand = Utf8ScalarClass.GetUnicodeShorthand(head);
+            if (shorthand is null && head is not ('p' or 'P')) return false;
+            var ecmaShorthand = shorthand is not null && (state.Options & RegexOptions.ECMAScript) != 0;
             Utf8ScalarClass definition;
-            if (!shorthand.IsEmpty && !ecmaShorthand)
+            if (shorthand is not null && !ecmaShorthand)
             {
-                definition = Utf8ScalarClass.Create(shorthand);
+                definition = shorthand;
                 state.Position += 2;
             }
             else
@@ -1298,11 +1296,10 @@ internal static class Utf8OwnedTreeParser
                 return true;
             }
 
-            var shorthand = UnicodeShorthandClass(head);
-            if (!shorthand.IsEmpty)
+            if (Utf8ScalarClass.GetUnicodeShorthand(head) is { } shorthand)
             {
                 // Bracket unions need only the predicate payload after the header.
-                categories.AddRange(shorthand[3..]);
+                categories.AddRange(shorthand.Data[3..]);
                 state.Position += 2;
                 return true;
             }
@@ -1312,21 +1309,6 @@ internal static class Utf8OwnedTreeParser
                 'p' => TryTakeProperty(ref state, invert: false, ranges, categories),
                 'P' => TryTakeProperty(ref state, invert: true, ranges, categories),
                 _ => false,
-            };
-        }
-
-        static ReadOnlySpan<int> UnicodeShorthandClass(char head)
-        {
-            const int digit = (int)UnicodeCategory.DecimalDigitNumber + 1;
-            return head switch
-            {
-                'd' => [0, 0, 1, digit],
-                'D' => [0, 0, 1, -digit],
-                'w' => [0, 0, 10, 0, 2, 4, 5, 3, 1, 6, 9, 19, 0],
-                'W' => [0, 0, 10, 0, -2, -4, -5, -3, -1, -6, -9, -19, 0],
-                's' => [0, 0, 1, 100],
-                'S' => [0, 0, 1, -100],
-                _ => [],
             };
         }
 

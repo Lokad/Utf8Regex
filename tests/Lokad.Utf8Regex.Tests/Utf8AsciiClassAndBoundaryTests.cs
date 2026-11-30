@@ -178,7 +178,6 @@ public sealed class Utf8AsciiClassAndBoundaryTests
     {
         var root = FindRepositoryRoot();
         var projector = File.ReadAllText(Path.Combine(root, "src", "Lokad.Utf8Regex", "Internal", "FrontEnd", "Utf8ScalarAsciiProjector.cs"));
-        Assert.Contains("scalarClass.Data.AsSpan()", projector, StringComparison.Ordinal);
         Assert.DoesNotContain("Utf8OwnedCharClass", projector, StringComparison.Ordinal);
         Assert.DoesNotContain("NativeProjection", projector, StringComparison.Ordinal);
 

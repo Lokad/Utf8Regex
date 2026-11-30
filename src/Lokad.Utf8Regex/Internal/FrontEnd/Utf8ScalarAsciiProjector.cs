@@ -17,7 +17,7 @@ internal static class Utf8ScalarAsciiProjector
         var data = scalarClass.Data;
         Utf8ConstructionScope.Checkpoint();
         return data[0] == 0 && data[2] == 0 && 3L + data[1] == data.Length &&
-            TryProjectRanges(data.AsSpan(3), 128, out charClass);
+            TryProjectRanges(data[3..], 128, out charClass);
     }
 
     // A byte candidate must cover the complete lexical case fiber. Wider
@@ -84,7 +84,7 @@ internal static class Utf8ScalarAsciiProjector
     {
         charClass = default;
         if (scalarClass is null || scalarClass.Data.Length == 0) return false;
-        var data = scalarClass.Data.AsSpan();
+        var data = scalarClass.Data;
         ulong unresolvedLow = ulong.MaxValue, unresolvedHigh = ulong.MaxValue;
         ulong acceptedLow = 0, acceptedHigh = 0;
         var position = 0;
@@ -206,7 +206,7 @@ internal static class Utf8ScalarAsciiProjector
     {
         token = default;
         if (scalarClass is null) return false;
-        var data = scalarClass.Data.AsSpan();
+        var data = scalarClass.Data;
         if (data.Length < 3) return false;
         var rangeCount = data[1];
         var categoryCount = data[2];
