@@ -442,54 +442,84 @@ internal static class Utf8OwnedFindOptimizations
     {
         using var construction = Utf8ConstructionScope.Enter();
         var budget = construction.Budget;
-        using var frames = Utf8ConstructionFrames<LongestLiteralFrame>.Create(budget, new(node));
-        while (true)
+        var enclosingDepth = budget.Depth;
+        string? literal;
+        try
         {
-            budget.Checkpoint();
-            ref var frame = ref frames.Peek();
-            var current = frame.Node;
-            var kind = current.Kind;
-            // Concatenations inspect direct literal runs. Only wrappers and
-            // alternatives consume the facts of their child subtrees.
-            var usesChildFacts = kind == Utf8TreeNodeKind.Alternate ||
-                (kind is Utf8TreeNodeKind.Capture or Utf8TreeNodeKind.Group && current.ChildCount == 1);
-            if (usesChildFacts && frame.NextChild < current.ChildCount &&
-                (frame.NextChild == 0 || frame.Literal is not null))
+            // These wrappers return their child's proof unchanged. Keep their
+            // live depth admitted without storing a continuation for each one.
+            while (IsSingleChildWrapper(node))
             {
-                var child = current.Child(frame.NextChild++);
-                frames.Push(new(child));
-                continue;
-            }
-
-            var literal = kind switch
-            {
-                Utf8TreeNodeKind.One when IsExactLiteral(current) => budget.CopyText([current.Ch]),
-                Utf8TreeNodeKind.Multi when IsExactLiteral(current) => current.Str,
-                Utf8TreeNodeKind.Concatenate => LongestRun(current, budget),
-                _ => frame.Literal,
-            };
-            frames.Pop();
-            if (frames.Count == 0)
-            {
-                if (literal is not null) construction.Complete();
-                return literal;
-            }
-
-            ref var parent = ref frames.Peek();
-            if (parent.NextChild == 1)
-            {
-                parent.Literal = literal;
-            }
-            else if (literal is not null && parent.Literal is { } common && literal.Length == common.Length)
-            {
-                // An alternate contributes a literal only when every branch
-                // proves the same spelling.
+                budget.EnterDepth();
                 budget.Checkpoint();
-                if (!string.Equals(common, literal, StringComparison.Ordinal)) parent.Literal = null;
+                node = node.Child(0);
+            }
+            if (node.Kind == Utf8TreeNodeKind.Alternate)
+            {
+                literal = AcrossAlternatives(node, budget);
             }
             else
             {
-                parent.Literal = null;
+                budget.EnterDepth();
+                budget.Checkpoint();
+                literal = ReadLiteral(node, budget);
+            }
+        }
+        finally
+        {
+            while (budget.Depth > enclosingDepth) budget.LeaveDepth();
+        }
+        if (literal is not null) construction.Complete();
+        return literal;
+
+        static bool IsSingleChildWrapper(Utf8TreeNode current) =>
+            current.Kind is Utf8TreeNodeKind.Capture or Utf8TreeNodeKind.Group && current.ChildCount == 1;
+
+        static string? ReadLiteral(Utf8TreeNode current, Utf8ConstructionBudget budget) => current.Kind switch
+        {
+            Utf8TreeNodeKind.One when IsExactLiteral(current) => budget.CopyText([current.Ch]),
+            Utf8TreeNodeKind.Multi when IsExactLiteral(current) => current.Str,
+            Utf8TreeNodeKind.Concatenate => LongestRun(current, budget),
+            _ => null,
+        };
+
+        static string? AcrossAlternatives(Utf8TreeNode node, Utf8ConstructionBudget budget)
+        {
+            using var frames = Utf8ConstructionFrames<LongestLiteralFrame>.Create(budget, new(node));
+            while (true)
+            {
+                budget.Checkpoint();
+                ref var frame = ref frames.Peek();
+                var current = frame.Node;
+                var usesChildFacts = current.Kind == Utf8TreeNodeKind.Alternate || IsSingleChildWrapper(current);
+                if (usesChildFacts && frame.NextChild < current.ChildCount &&
+                    (frame.NextChild == 0 || frame.Literal is not null))
+                {
+                    var child = current.Child(frame.NextChild++);
+                    frames.Push(new(child));
+                    continue;
+                }
+
+                var literal = usesChildFacts ? frame.Literal : ReadLiteral(current, budget);
+                frames.Pop();
+                if (frames.Count == 0) return literal;
+
+                ref var parent = ref frames.Peek();
+                if (parent.NextChild == 1)
+                {
+                    parent.Literal = literal;
+                }
+                else if (literal is not null && parent.Literal is { } common && literal.Length == common.Length)
+                {
+                    // An alternate contributes a literal only when every branch
+                    // proves the same spelling.
+                    budget.Checkpoint();
+                    if (!string.Equals(common, literal, StringComparison.Ordinal)) parent.Literal = null;
+                }
+                else
+                {
+                    parent.Literal = null;
+                }
             }
         }
 

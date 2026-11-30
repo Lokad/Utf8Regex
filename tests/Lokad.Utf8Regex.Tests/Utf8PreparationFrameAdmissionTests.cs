@@ -153,6 +153,14 @@ public sealed class Utf8PreparationFrameAdmissionTests
     public void ChildArrayGrowthDenialRestoresParentBytes(int route)
     {
         var find = FindTree(128);
+        if (route == 1)
+        {
+            // The longest-literal proof needs frames when it must return to
+            // the other branch. A wrapper chain on its own needs only depth.
+            var alternate = Utf8TreeNode.Create(Utf8TreeNodeKind.Alternate, RegexOptions.None);
+            alternate.Children = new[] { find, FindTree() };
+            find = alternate;
+        }
         using var owner = new Utf8ConstructionScope(ulong.MaxValue, 2048, ulong.MaxValue);
         var parent = owner.Budget.AllocateObject(17, static value => new ParentValue(value));
         var checkpoint = owner.Budget.ReservedBytes;

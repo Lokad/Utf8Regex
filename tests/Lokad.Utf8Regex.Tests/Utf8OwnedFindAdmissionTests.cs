@@ -93,7 +93,9 @@ public sealed class Utf8OwnedFindAdmissionTests
     [Fact]
     public void LongestLiteralAncestorGrowthDenialReleasesScratchAndText()
     {
-        var input = Input(2, 128);
+        var input = Utf8TreeNode.Create(Utf8TreeNodeKind.Alternate, RegexOptions.None);
+        input.WithChild(Input(2, 0));
+        input.WithChild(Input(2, 128));
         using var owner = new Utf8ConstructionScope(0, 2048, ulong.MaxValue);
         var parent = owner.Budget.AllocateObject(17, static value => new ParentValue(value));
         var checkpoint = owner.Budget.ReservedBytes;
@@ -173,7 +175,9 @@ public sealed class Utf8OwnedFindAdmissionTests
         input.WithChild(Utf8TreeNode.Create(Utf8TreeNodeKind.One, RegexOptions.None, 'a'));
         input.WithChild(Utf8TreeNode.Create(Utf8TreeNodeKind.Multi, RegexOptions.None, "😀"));
         input.WithChild(Utf8TreeNode.Create(Utf8TreeNodeKind.End, RegexOptions.None));
-        input.WithChild(Utf8TreeNode.Create(Utf8TreeNodeKind.Multi, RegexOptions.None, "longest"));
+        input.WithChild(Utf8TreeNode.Create(Utf8TreeNodeKind.Multi, RegexOptions.None, "long"));
+        input.WithChild(Utf8TreeNode.Create(Utf8TreeNodeKind.One, RegexOptions.None, 'e'));
+        input.WithChild(Utf8TreeNode.Create(Utf8TreeNodeKind.Multi, RegexOptions.None, "st"));
         var expected = route == 1 ? "a😀" : "longest";
         ulong peak;
         using (var measure = new Utf8ConstructionScope(0, ulong.MaxValue, ulong.MaxValue))
@@ -229,7 +233,7 @@ public sealed class Utf8OwnedFindAdmissionTests
         using var checkpointObservation = global::Lokad.Utf8Regex.Internal.Diagnostics.Utf8SearchDiagnosticsSession.Start();
         var input = Wrap(Utf8TreeNode.Create(Utf8TreeNodeKind.Nothing, RegexOptions.None), 65);
         var anchor = Input(0, 65);
-        using var owner = new Utf8ConstructionScope(0, route == 2 ? ulong.MaxValue : 128, ulong.MaxValue);
+        using var owner = new Utf8ConstructionScope(0, 128, ulong.MaxValue);
         var parent = owner.Budget.AllocateObject(17, static value => new ParentValue(value));
         var checkpoint = owner.Budget.ReservedBytes;
         if (route == 0)
@@ -238,8 +242,7 @@ public sealed class Utf8OwnedFindAdmissionTests
             Assert.Equal(Utf8TreeNodeKind.End, Prepare(route, anchor));
         }
         else Assert.Null(Prepare(route, input));
-        if (route == 2) Assert.True(owner.Budget.PeakBytes > checkpoint);
-        else Assert.Equal(checkpoint, owner.Budget.PeakBytes);
+        Assert.Equal(checkpoint, owner.Budget.PeakBytes);
         Assert.True(owner.Budget.DiagnosticCheckpoints > 2);
         Assert.Equal(128ul, owner.Budget.ReservedBytes);
         Assert.Equal(0ul, owner.Budget.Depth);
