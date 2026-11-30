@@ -144,21 +144,15 @@ public sealed partial class Utf8PythonRegex
         }
     }
 
-    private bool TryReplaceViaUtf8Literal(
-        ReadOnlySpan<byte> input, PythonReReplacementPlan plan, int count, int startOffsetInBytes,
-        ref Utf8SliceInvocation invocation, out byte[] resultBytes, out int replacementCount,
-        out Utf8PythonRetainedSubnResult? retained, bool retain = false)
+    private Utf8PythonSubnUtf8Result ReplaceViaUtf8Literal(
+        Utf8Regex exactRegex, ReadOnlySpan<byte> input, ReadOnlySpan<byte> literalBytes, int count, int startOffsetInBytes,
+        ref Utf8SliceInvocation invocation, out Utf8PythonRetainedSubnResult? retained, bool retain)
     {
-        resultBytes = [];
-        replacementCount = 0;
         retained = null;
-        if (count < 0 || !_canUseExactLiteralReplacement || _utf8Regex is null ||
-            !plan.TryGetLiteralUtf8(out var literalBytes)) return false;
-
         Utf8InvocationResultLedger results = default;
         try
         {
-            var bytes = _utf8Regex.ReplaceExactLiteralForResult(input, literalBytes,
+            var bytes = exactRegex.ReplaceExactLiteralForResult(input, literalBytes,
                 count == 0 ? int.MaxValue : count, startOffsetInBytes, ref invocation, ref results, out var replaced);
             if (bytes is null)
             {
@@ -166,17 +160,16 @@ public sealed partial class Utf8PythonRegex
                 Utf8InvocationOutput.Copy(input, bytes, new Utf8InvocationBufferControl(ref invocation));
             }
             Utf8InvocationOutput.Checkpoint(new Utf8InvocationBufferControl(ref invocation));
-            resultBytes = bytes;
-            replacementCount = replaced;
+            var result = new Utf8PythonSubnUtf8Result { ResultBytes = bytes, ReplacementCount = replaced };
             if (retain)
             {
-                var receipt = results.AllocateObject((Result: new Utf8PythonSubnUtf8Result { ResultBytes = resultBytes, ReplacementCount = replaced },
+                var receipt = results.AllocateObject((Result: result,
                     Allowance: invocation.Ledger.MemoryAllowance!), static state => new Utf8PythonRetainedSubnResult(state.Result, state.Allowance), ref invocation);
                 Utf8InvocationOutput.Checkpoint(new Utf8InvocationBufferControl(ref invocation));
                 receipt.SetTransferredBytes(results.TransferSince(0, ref invocation));
                 retained = receipt;
             }
-            return true;
+            return result;
         }
         catch (InvalidOperationException error) when (error is not Utf8ResourceLimitExceededException && invocation.Budget.LimitBreach != Utf8ExecutionLimitKind.None)
         { throw invocation.Budget.CreateResourceFailure(); }

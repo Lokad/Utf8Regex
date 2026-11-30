@@ -46,6 +46,28 @@ public sealed class PythonReNativeSubstitutionTests
         Assert.Equal(Encoding.UTF8.GetBytes(expected), actual.ResultBytes);
     }
 
+    [Theory]
+    [InlineData("tiger", "é tiger cat")]
+    [InlineData("", "é  cat")]
+    public void ShortAsciiLiteralCanReplaceWithoutTemplateWorkingStorage(string template, string expected)
+    {
+        using var regex = new Utf8PythonRegex("cat", policy: new Utf8RegexPolicy
+        {
+            ResourcePolicy = new()
+            {
+                MaxWorkingBytes = Utf8ConstructionBudget.ArrayBytes<byte>(Encoding.UTF8.GetByteCount(expected)),
+                MaxResultBytes = 128,
+            },
+        });
+        var bytes = Encoding.UTF8.GetBytes(template);
+        var actual = regex.Subn("é cat cat"u8, bytes, 1);
+        Array.Clear(bytes);
+
+        Assert.Equal(1, actual.ReplacementCount);
+        Assert.Equal(Encoding.UTF8.GetBytes(expected), actual.ResultBytes);
+        Assert.Equal(0, regex.DebugReplacementPlanCacheEntryCount);
+    }
+
     [Fact]
     public void NativeKeysAreImmutableAndWarmCallsBorrowTheirQueries()
     {
@@ -80,6 +102,7 @@ public sealed class PythonReNativeSubstitutionTests
             Assert.Equal(3, grammar.Position); Assert.Equal(PythonReErrorSource.Replacement, grammar.ErrorSource);
             byte[] malformed = [.. "é😀\\q"u8, 0x80];
             Assert.Throws<ArgumentException>(() => regex.Replace("none"u8, malformed, count));
+            Assert.Throws<ArgumentException>(() => regex.Replace("none"u8, [0x80], count));
             Assert.Equal(retained, regex.DebugReplacementPlanCachePayloadBytes);
         }
 

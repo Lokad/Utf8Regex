@@ -204,8 +204,10 @@ Admitted calls and cursors hold the program until they finish. Properties
 such as `Pattern` and `EffectiveOptions` remain accessible. Unfunded
 expression disposal has no effect.
 
-Replacement preparation uses a cache with 256 KiB of covered payload. Plans
-that exceed the cache limit use temporary preparation under the same limits.
+Exact literal substitution can use a short, unescaped ASCII template
+directly after validation. Replacement preparation uses a cache with
+256 KiB of covered payload. Plans that exceed the cache limit use temporary
+preparation under the same limits.
 A cold lookup admits its immutable key before copying, under the operation's
 deadline, working limits and construction backstops. A key denial can report `ExecutionWorkingBytes`
 and a preparation denial can report `ConstructionBytes`. Failed templates

@@ -1,3 +1,4 @@
+using System.Text;
 using Lokad.Utf8Regex.Internal;
 using Lokad.Utf8Regex.Internal.Execution;
 using Lokad.Utf8Regex.Internal.Input;
@@ -176,7 +177,7 @@ public sealed partial class Utf8PythonRegex
         => Subn(input, replacementUtf8, count, startOffsetInBytes, cancellationToken).ResultBytes;
 
     /// <summary>Substitutes a strict UTF-8 Python template and returns owned bytes and the replacement count.</summary>
-    /// <remarks>Retains scalar semantics, capture expansion, synchronous cancellation and the original deadline/resource policy. Template errors retain their UTF-16 Position; malformed UTF-8 is rejected before template grammar. A cold template copies an admitted immutable key; warm lookups borrow the supplied span.</remarks>
+    /// <remarks>Retains scalar semantics, capture expansion, synchronous cancellation and the original deadline/resource policy. Template errors retain their UTF-16 Position; malformed UTF-8 is rejected before template grammar. Templates that require preparation copy an admitted immutable key on a cache miss. Cache lookups borrow the supplied span.</remarks>
     public Utf8PythonSubnUtf8Result Subn(ReadOnlySpan<byte> input, ReadOnlySpan<byte> replacementUtf8,
         int count = 0, int startOffsetInBytes = 0, CancellationToken cancellationToken = default)
     {
@@ -218,13 +219,25 @@ public sealed partial class Utf8PythonRegex
                 Utf8BytePosition.CreateScalarChecked(input, startOffsetInBytes, nameof(startOffsetInBytes));
                 var invocation = CreateInvocation(cancellationToken);
                 deadline = invocation.Budget.Deadline;
-                var scalarPlan = GetReplacementPlan(input, replacement, ref invocation, cancellationToken, out var memoryUse);
-                using var planUse = memoryUse;
-                if (TryReplaceViaUtf8Literal(input, scalarPlan, count, startOffsetInBytes, ref invocation,
-                    out var literalBytes, out var literalCount, out retained, retain))
-                    result = new Utf8PythonSubnUtf8Result { ResultBytes = literalBytes, ReplacementCount = literalCount };
+                var exactRegex = count >= 0 && _canUseExactLiteralReplacement ? _utf8Regex : null;
+                // ASCII without an escape is a complete literal template. A
+                // short check fits between the existing interruption polls.
+                if (exactRegex is not null && replacement.Length <= 32 &&
+                    Ascii.IsValid(replacement) && !replacement.Contains((byte)'\\'))
+                {
+                    result = ReplaceViaUtf8Literal(exactRegex, input, replacement, count, startOffsetInBytes,
+                        ref invocation, out retained, retain);
+                }
                 else
-                    SubstituteScalar(input, scalarPlan, count, startOffsetInBytes, invocation, out result, out retained, retain);
+                {
+                    var scalarPlan = GetReplacementPlan(input, replacement, ref invocation, cancellationToken, out var memoryUse);
+                    using var planUse = memoryUse;
+                    if (exactRegex is not null && scalarPlan.TryGetLiteralUtf8(out var literal))
+                        result = ReplaceViaUtf8Literal(exactRegex, input, literal, count, startOffsetInBytes,
+                            ref invocation, out retained, retain);
+                    else
+                        SubstituteScalar(input, scalarPlan, count, startOffsetInBytes, invocation, out result, out retained, retain);
+                }
             }
             finally { programMemory?.ReleaseUse(); }
             if (programMemory is not null) CheckAfterRefunds(deadline, cancellationToken);

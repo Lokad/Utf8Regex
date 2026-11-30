@@ -41,7 +41,7 @@ public sealed class PythonReTemplateByteCeilingTests
             Assert.Equal(17, held.Length);
         }
 
-        Assert.Empty(regex.Replace([], "ok"u8));
+        Assert.Empty(regex.Replace([], @"\n"u8));
         Assert.Equal(1, regex.DebugReplacementPlanCacheEntryCount);
     }
 
@@ -58,7 +58,7 @@ public sealed class PythonReTemplateByteCeilingTests
                 MaxResultBytes = 1
             }
         });
-        var failure = Assert.Throws<Utf8ResourceLimitExceededException>(() => regex.Replace([], "x"u8));
+        var failure = Assert.Throws<Utf8ResourceLimitExceededException>(() => regex.Replace([], @"\n"u8));
         Assert.Equal(Utf8ResourceLimitKind.ExecutionWorkingBytes, failure.ResourceKind);
         Assert.Equal(0, regex.DebugReplacementPlanCacheEntryCount);
     }
