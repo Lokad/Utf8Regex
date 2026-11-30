@@ -39,13 +39,21 @@ internal static class Utf8OwnedTreeParser
         var context = new OwnedParseContext(new ParserState(pattern, options, storage));
         try
         {
-            while (frames.Count != 0 && !context.Failed)
+            try
             {
-                budget.Checkpoint();
-                // Advance updates the current slot before the stack can grow or pop.
-                var suspended = Advance(ref context, ref frames.Peek(), out var child);
-                if (suspended) frames.Push(child);
-                else frames.Pop();
+                while (frames.Count != 0 && !context.Failed)
+                {
+                    budget.Checkpoint();
+                    // Advance updates the current slot before the stack can grow or pop.
+                    var suspended = Advance(ref context, ref frames.Peek(), out var child);
+                    if (suspended) frames.Push(child);
+                    else frames.Pop();
+                }
+            }
+            finally
+            {
+                context.Run.Dispose();
+                context.Run = default;
             }
             frames.Dispose(); // Release continuation-array scratch before numbering.
             ref var state = ref context.State;
@@ -2484,7 +2492,7 @@ internal static class Utf8OwnedTreeParser
                 return write + 1;
             }
 
-            var run = new OwnedLiteralRun(storage, native);
+            using var run = new OwnedLiteralRun(storage.Budget, native);
             foreach (var literal in children.Span[start..end])
             {
                 Utf8ConstructionScope.Checkpoint();
@@ -3478,24 +3486,23 @@ internal static class Utf8OwnedTreeParser
 
     // Each suspended production occupies admitted value-array capacity. Payload
     // references borrow separately admitted parser nodes/text/scratch buffers.
-    // A parser-local value selects the source representation; existing session
-    // buffers own every acquisition. No extra run object or retention layer.
-    private readonly struct OwnedLiteralRun
+    // Owns mutable scratch. Materialized literals own their text or bytes.
+    private readonly struct OwnedLiteralRun : IDisposable
     {
         private readonly Utf8ConstructionText? _text;
         private readonly Utf8ConstructionBuffer<byte>? _utf8;
 
-        internal OwnedLiteralRun(Utf8ConstructionSession storage, bool native)
+        internal OwnedLiteralRun(Utf8ConstructionBudget budget, bool native)
         {
-            _text = native ? null : storage.Text();
-            _utf8 = native ? storage.Buffer<byte>() : null;
+            _text = native ? null : Utf8ConstructionText.Create();
+            _utf8 = native ? Utf8ConstructionBuffer<byte>.Create(budget) : null;
         }
         internal bool IsUtf8 => _utf8 is not null;
-        // The default run is empty and needs no session scratch until it receives text.
+        // The default run is empty and needs no scratch until it receives text.
         internal static OwnedLiteralRun ForAppend(ref OwnedLiteralRun run, in ParserState state)
         {
             if (run._text is null && run._utf8 is null)
-                run = new(state.Storage, state.Pattern.IsUtf8);
+                run = new(state.Storage.Budget, state.Pattern.IsUtf8);
             return run;
         }
 
@@ -3536,6 +3543,12 @@ internal static class Utf8OwnedTreeParser
                 throw new InvalidOperationException("A resolved native literal must contain complete UTF-8 scalars.");
             _utf8.Truncate(_utf8.Count - consumed);
             return scalar.Value;
+        }
+
+        public void Dispose()
+        {
+            _text?.Dispose();
+            _utf8?.Dispose();
         }
     }
 
