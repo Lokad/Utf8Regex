@@ -17,6 +17,13 @@ internal sealed class Utf8CaptureCatalog
 
     private readonly record struct AutomaticDefinition(int Index, int OpenPosition);
 
+    // These fixed catalogs are borrowed by the program and published results.
+    // All consumers treat the number and name arrays as read-only.
+    private static readonly Utf8CaptureCatalog s_wholeMatch = new(
+        new([], [0], ["0"], null, null, false, false, false, null));
+    private static readonly Utf8CaptureCatalog s_oneUnnamed = new(
+        new([], [0, 1], ["0", "1"], null, null, false, false, false, null));
+
     private Utf8CaptureCatalog(ConstructionState state)
     {
         DefinitionNumbers = state.DefinitionNumbers;
@@ -33,11 +40,19 @@ internal sealed class Utf8CaptureCatalog
     internal static Utf8CaptureCatalog Create(int unnamedCount, ReadOnlySpan<Utf8CaptureDefinition> definitions,
         bool hasReferencedCaptures)
     {
-        using var scope = Utf8ConstructionScope.Enter();
-        var budget = scope.Budget;
+        var fixedCatalog = definitions.IsEmpty && !hasReferencedCaptures && (uint)unnamedCount <= 1;
+        using var scope = fixedCatalog && Utf8ConstructionScope.IsActive ? null : Utf8ConstructionScope.Enter();
+        var budget = Utf8ConstructionScope.CurrentBudget;
         budget.EnterDepth();
         try
         {
+            if (fixedCatalog)
+            {
+                budget.Checkpoint();
+                scope?.Complete();
+                return unnamedCount == 0 ? s_wholeMatch : s_oneUnnamed;
+            }
+
             // The common unnamed-only catalog needs no scratch collections.
             if (definitions.IsEmpty)
             {
@@ -51,7 +66,7 @@ internal sealed class Utf8CaptureCatalog
                 }
                 var dense = budget.AllocateObject(new ConstructionState([], numbers, names, null, null,
                     hasReferencedCaptures, false, false, null), static state => new Utf8CaptureCatalog(state));
-                scope.Complete();
+                scope!.Complete();
                 return dense;
             }
 
@@ -166,7 +181,7 @@ internal sealed class Utf8CaptureCatalog
                 nameToNumber, sparseMapping, definitions.Length + unnamedCount > unique - 1 || hasReferencedCaptures,
                 explicitNumbers, hasUnnamedGroups && automaticCount != 0, utf8Names), static state => new Utf8CaptureCatalog(state));
             arena.Complete();
-            scope.Complete();
+            scope!.Complete();
             return catalog;
         }
         finally { budget.LeaveDepth(); }

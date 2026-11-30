@@ -4,11 +4,11 @@ namespace Lokad.Utf8Regex.Tests;
 
 public sealed class Utf8CaptureCatalogAdmissionTests
 {
-    public static TheoryData<int> Cases => new(Enumerable.Range(0, 8));
+    public static TheoryData<int> Cases => new(Enumerable.Range(0, 9));
 
     public static IEnumerable<object[]> Limits()
     {
-        foreach (var index in Enumerable.Range(0, 8))
+        foreach (var index in Enumerable.Range(0, 9))
             foreach (var kind in new[] { Utf8ResourceLimitKind.ConstructionBytes, Utf8ResourceLimitKind.ConstructionDepth })
                 yield return [index, kind];
     }
@@ -42,15 +42,13 @@ public sealed class Utf8CaptureCatalogAdmissionTests
     [MemberData(nameof(Limits))]
     public void EveryCutoffEitherAdmitsIdenticalMetadataOrRestoresTheFundedParent(int index, Utf8ResourceLimitKind kind)
     {
-        using var checkpointObservation = global::Lokad.Utf8Regex.Internal.Diagnostics.Utf8SearchDiagnosticsSession.Start();
         var seed = Seed(index);
-        ulong bytes, work;
+        ulong bytes;
         using (var funded = Utf8ConstructionScope.Enter())
         {
             _ = funded.Budget.AllocateObject(17, static value => new Parent(value));
             _ = Utf8CaptureCatalog.Create(seed.Unnamed, seed.Definitions, seed.References);
             bytes = funded.Budget.PeakBytes - 128;
-            work = funded.Budget.DiagnosticCheckpoints - 2;
             Assert.Equal(0ul, funded.Budget.Depth);
         }
         var maximum = kind == Utf8ResourceLimitKind.ConstructionBytes ? bytes
@@ -75,7 +73,8 @@ public sealed class Utf8CaptureCatalogAdmissionTests
                 Assert.Equal(seed.Numbers, result.GroupNumbers);
                 Assert.Equal(seed.Names, result.GroupNames);
                 Assert.Equal(seed.Mixed, result.HasMixedNamedGroups);
-                Assert.True(budget.ReservedBytes > 128);
+                if (bytes == 0) Assert.Equal(checkpoint, budget.ReservedBytes);
+                else Assert.True(budget.ReservedBytes > checkpoint);
             }
             else
             {
@@ -93,18 +92,26 @@ public sealed class Utf8CaptureCatalogAdmissionTests
                 Assert.Equal(0ul, budget.PeakDepth);
             }
         }
-        Assert.True(rejected > 0);
+        Assert.Equal(kind == Utf8ResourceLimitKind.ConstructionDepth || bytes != 0, rejected > 0);
     }
 
-    [Fact]
-    public void EmptyCatalogRetainsMetadataAndGroupZeroArrays()
+    [Theory]
+    [InlineData(0)]
+    [InlineData(1)]
+    public void FixedCatalogsBorrowReadOnlyMetadataAcrossOwners(int unnamed)
     {
+        Utf8CaptureCatalog catalog;
+        using (var original = Utf8ConstructionScope.Enter())
+        {
+            catalog = Utf8CaptureCatalog.Create(unnamed, [], false);
+            Assert.Equal(0ul, original.Budget.ReservedBytes);
+        }
+        Assert.Equal(unnamed == 0 ? [0] : new[] { 0, 1 }, catalog.GroupNumbers);
+        Assert.Equal(unnamed == 0 ? ["0"] : new[] { "0", "1" }, catalog.GroupNames);
+        Assert.False(catalog.HasSharedCaptureDeclarations);
         using var owner = Utf8ConstructionScope.Enter();
-        var catalog = Utf8CaptureCatalog.Create(0, [], false);
-        Assert.Equal(0, Assert.Single(catalog.GroupNumbers));
-        Assert.Equal("0", Assert.Single(catalog.GroupNames));
-        Assert.Equal(128ul + Utf8ConstructionBudget.ArrayBytes<int>(1)
-            + Utf8ConstructionBudget.ArrayBytes<string>(1), owner.Budget.ReservedBytes);
+        Assert.Same(catalog, Utf8CaptureCatalog.Create(unnamed, [], false));
+        Assert.Equal(0ul, owner.Budget.ReservedBytes);
     }
 
     [Fact]
@@ -143,6 +150,7 @@ public sealed class Utf8CaptureCatalogAdmissionTests
         5 => new(0, [new("2147483647", int.MaxValue, false, 1)], false, [int.MaxValue], [0, int.MaxValue], ["0", "2147483647"], Explicit: true),
         6 => new(0, [new("0", 0, false, 1)], false, [0], [0], ["0"], Shared: true),
         7 => new(0, [], true, [], [0], ["0"], Shared: true),
+        8 => new(1, [], false, [], [0, 1], ["0", "1"]),
         _ => throw new ArgumentOutOfRangeException(nameof(index)),
     };
 }

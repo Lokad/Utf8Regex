@@ -345,6 +345,9 @@ Parsing, lowering and emission check cancellation and deadlines.
 Covered byte charges can change with compiler algorithms and storage layouts.
 Built-in dot and Unicode shorthand definitions use fixed process-wide storage.
 Their pattern nodes and lowered data are admitted per construction.
+Dense catalogs containing only the whole match or one unnamed capture can
+also use fixed storage. Live depth admission still covers the catalog step,
+and result publication keeps its own controls.
 Unpublished storage is released on failure. Replacement preparation uses
 its own construction backstops within the original invocation deadline.
 Finite working bytes also cover cold preparation and can cause
