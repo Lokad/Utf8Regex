@@ -34,7 +34,11 @@ internal static class Utf8OwnedFindOptimizations
             finally { budget.LeaveDepth(); }
         }
 
-        using var frames = Utf8ConstructionFrames<WidthFrame>.Create(budget, new(node));
+        // The sole compound child will suspend the root. Leave tight depth
+        // limits and caller-funded storage on progressive admission.
+        var initialCapacity = node.ChildCount == 1 && node.Child(0).ChildCount != 0 &&
+            !budget.HasMemoryAllowance && budget.MaximumDepth - budget.Depth >= 3 ? 2 : 1;
+        using var frames = Utf8ConstructionFrames<WidthFrame>.Create(budget, new(node), initialCapacity);
         (Utf8TreeNode Node, int Distance)? fixedLiteral = null;
         var bestLength = 0;
         var distance = 0;
