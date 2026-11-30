@@ -1245,16 +1245,28 @@ internal static class Utf8OwnedTreeParser
         static bool TryTakeShorthandAtom(ref ParserState state, out Utf8TreeNode? node)
         {
             node = null;
-            using var ranges = Utf8ConstructionBuffer<int>.Create(Utf8ConstructionScope.CurrentBudget);
-            using var categories = Utf8ConstructionBuffer<int>.Create(Utf8ConstructionScope.CurrentBudget);
-            var ecmaShorthand = (state.Options & RegexOptions.ECMAScript) != 0 &&
-                state.Position + 1 < state.Pattern.Length && state.Pattern[state.Position + 1] is 'd' or 'D' or 'w' or 'W' or 's' or 'S';
-            if (!TryTakeShorthandMembers(ref state, ranges, categories)) return false;
-            using var data = Utf8ConstructionBuffer<int>.Create(Utf8ConstructionScope.CurrentBudget);
-            data.EnsureCapacity(checked(3 + ranges.Count + categories.Count));
-            data.Add(0); data.Add(ranges.Count); data.Add(categories.Count);
-            data.AddRange(ranges.Span); data.AddRange(categories.Span);
-            node = Utf8TreeNode.Create(Utf8TreeNodeKind.Set, state.Options & ~RegexOptions.IgnoreCase, Utf8ScalarClass.Create(data));
+            if (state.Position + 1 >= state.Pattern.Length) return false;
+            var shorthand = UnicodeShorthandClass(state.Pattern[state.Position + 1]);
+            var ecmaShorthand = !shorthand.IsEmpty && (state.Options & RegexOptions.ECMAScript) != 0;
+            Utf8ScalarClass definition;
+            if (!shorthand.IsEmpty && !ecmaShorthand)
+            {
+                definition = Utf8ScalarClass.Create(shorthand);
+                state.Position += 2;
+            }
+            else
+            {
+                var budget = Utf8ConstructionScope.CurrentBudget;
+                using var ranges = Utf8ConstructionBuffer<int>.Create(budget);
+                using var categories = Utf8ConstructionBuffer<int>.Create(budget);
+                if (!TryTakeShorthandMembers(ref state, ranges, categories)) return false;
+                using var data = Utf8ConstructionBuffer<int>.Create(budget);
+                data.EnsureCapacity(checked(3 + ranges.Count + categories.Count));
+                data.Add(0); data.Add(ranges.Count); data.Add(categories.Count);
+                data.AddRange(ranges.Span); data.AddRange(categories.Span);
+                definition = Utf8ScalarClass.Create(data);
+            }
+            node = Utf8TreeNode.Create(Utf8TreeNodeKind.Set, state.Options & ~RegexOptions.IgnoreCase, definition);
             // Standalone ECMAScript shorthands keep their fixed scalar set;
             // bracketed unions receive lexical class expansion.
             node.MatchCaseInsensitive = !ecmaShorthand && (state.Options & RegexOptions.IgnoreCase) != 0;
@@ -1269,46 +1281,43 @@ internal static class Utf8OwnedTreeParser
                 return false;
             }
 
-            if ((state.Options & RegexOptions.ECMAScript) != 0 &&
-                TryEcmaShorthand(state.Pattern[state.Position + 1], ranges, categories))
+            var head = state.Pattern[state.Position + 1];
+            if ((state.Options & RegexOptions.ECMAScript) != 0 && TryEcmaShorthand(head, ranges, categories))
             {
                 state.Position += 2;
                 return true;
             }
 
-            switch (state.Pattern[state.Position + 1])
+            var shorthand = UnicodeShorthandClass(head);
+            if (!shorthand.IsEmpty)
             {
-                case 'd':
-                    categories.Add((int)UnicodeCategory.DecimalDigitNumber + 1);
-                    state.Position += 2;
-                    return true;
-                case 'D':
-                    categories.Add(-((int)UnicodeCategory.DecimalDigitNumber + 1));
-                    state.Position += 2;
-                    return true;
-                case 'w':
-                    categories.AddRange([0, 2, 4, 5, 3, 1, 6, 9, 19, 0]);
-                    state.Position += 2;
-                    return true;
-                case 'W':
-                    categories.AddRange([0, -2, -4, -5, -3, -1, -6, -9, -19, 0]);
-                    state.Position += 2;
-                    return true;
-                case 's':
-                    categories.Add(100);
-                    state.Position += 2;
-                    return true;
-                case 'S':
-                    categories.Add(-100);
-                    state.Position += 2;
-                    return true;
-                case 'p':
-                    return TryTakeProperty(ref state, invert: false, ranges, categories);
-                case 'P':
-                    return TryTakeProperty(ref state, invert: true, ranges, categories);
-                default:
-                    return false;
+                // Bracket unions need only the predicate payload after the header.
+                categories.AddRange(shorthand[3..]);
+                state.Position += 2;
+                return true;
             }
+
+            return head switch
+            {
+                'p' => TryTakeProperty(ref state, invert: false, ranges, categories),
+                'P' => TryTakeProperty(ref state, invert: true, ranges, categories),
+                _ => false,
+            };
+        }
+
+        static ReadOnlySpan<int> UnicodeShorthandClass(char head)
+        {
+            const int digit = (int)UnicodeCategory.DecimalDigitNumber + 1;
+            return head switch
+            {
+                'd' => [0, 0, 1, digit],
+                'D' => [0, 0, 1, -digit],
+                'w' => [0, 0, 10, 0, 2, 4, 5, 3, 1, 6, 9, 19, 0],
+                'W' => [0, 0, 10, 0, -2, -4, -5, -3, -1, -6, -9, -19, 0],
+                's' => [0, 0, 1, 100],
+                'S' => [0, 0, 1, -100],
+                _ => [],
+            };
         }
 
         static bool TryEcmaShorthand(char head, Utf8ConstructionBuffer<int> ranges, Utf8ConstructionBuffer<int> categories)
