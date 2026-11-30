@@ -50,10 +50,28 @@ internal static class Utf8OwnedFindOptimizations
             if (frame.NextChild < frame.Node.ChildCount)
             {
                 var child = frame.Node.Child(frame.NextChild++);
-                frames[index] = frame;
-                if (selectFixedLiteral && prefixAtom < 0 && IsPrefixAtom(child))
-                    prefixAtom = index + 1;
-                frames.Push(new(child));
+                var startsPrefixAtom = selectFixedLiteral && prefixAtom < 0 && IsPrefixAtom(child);
+                if (child.ChildCount == 0)
+                {
+                    // A leaf needs depth admission, but it cannot suspend the walk.
+                    ByteWidth childWidth;
+                    budget.EnterDepth();
+                    try
+                    {
+                        budget.Checkpoint();
+                        childWidth = new WidthFrame(child).Complete();
+                        if (startsPrefixAtom) ObservePrefixAtom(child, childWidth);
+                    }
+                    finally { budget.LeaveDepth(); }
+                    frame.AddChild(childWidth, budget);
+                    frames[index] = frame;
+                }
+                else
+                {
+                    frames[index] = frame;
+                    if (startsPrefixAtom) prefixAtom = index + 1;
+                    frames.Push(new(child));
+                }
                 continue;
             }
 
@@ -61,19 +79,7 @@ internal static class Utf8OwnedFindOptimizations
             if (index == prefixAtom)
             {
                 prefixAtom = -1;
-                // The first variable-width atom ends the fixed-distance
-                // prefix. The rest of the tree still contributes to bounds.
-                selectFixedLiteral = width.IsFixed && width.Minimum <= int.MaxValue - distance;
-                if (selectFixedLiteral)
-                {
-                    var length = ExactLiteralLength(frame.Node);
-                    if (length > 0 && length >= bestLength)
-                    {
-                        fixedLiteral = (frame.Node, distance);
-                        bestLength = length;
-                    }
-                    distance += width.Minimum;
-                }
+                ObservePrefixAtom(frame.Node, width);
             }
             frames.Pop();
             if (index == 0) return (width, fixedLiteral);
@@ -81,6 +87,21 @@ internal static class Utf8OwnedFindOptimizations
             var parent = frames[index - 1];
             parent.AddChild(width, budget);
             frames[index - 1] = parent;
+        }
+
+        void ObservePrefixAtom(Utf8TreeNode atom, ByteWidth width)
+        {
+            // A variable-width atom ends the fixed-distance prefix.
+            selectFixedLiteral = width.IsFixed && width.Minimum <= int.MaxValue - distance;
+            if (!selectFixedLiteral) return;
+
+            var length = ExactLiteralLength(atom);
+            if (length > 0 && length >= bestLength)
+            {
+                fixedLiteral = (atom, distance);
+                bestLength = length;
+            }
+            distance += width.Minimum;
         }
     }
 

@@ -441,6 +441,39 @@ public sealed class Utf8FindByteFactsTests
         Assert.Equal(new Utf8OwnedFindOptimizations.ByteWidth(1, 2), Utf8OwnedFindOptimizations.MeasureByteFacts(node, selectFixedLiteral: false).Width);
     }
 
+    [Fact]
+    public void FoldedUtf8LeafKeepsDepthAdmissionAndEndsTheFixedPrefix()
+    {
+        const RegexOptions options = RegexOptions.CultureInvariant;
+        var leaf = Utf8TreeNode.CreateUtf8Literal(options | RegexOptions.IgnoreCase, "Ka"u8.ToArray());
+        var word = leaf;
+        for (var index = 0; index < 7; index++)
+        {
+            var group = Utf8TreeNode.Create(Utf8TreeNodeKind.Group, options);
+            group.WithChild(word);
+            word = group;
+        }
+        var root = Utf8TreeNode.Create(Utf8TreeNodeKind.Concatenate, options);
+        root.WithChild(Utf8TreeNode.Create(Utf8TreeNodeKind.Multi, options, "head"));
+        root.WithChild(word);
+        root.WithChild(Utf8TreeNode.Create(Utf8TreeNodeKind.Multi, options, "tail-long"));
+
+        using (var denied = new Utf8ConstructionScope(0, ulong.MaxValue, 8))
+        {
+            var failure = Assert.Throws<Utf8ResourceLimitExceededException>(() => Utf8OwnedFindOptimizations.MeasureByteFacts(root));
+            Assert.Equal(Utf8ResourceLimitKind.ConstructionDepth, failure.ResourceKind);
+            Assert.Equal(9ul, failure.Requested);
+            Assert.Equal(0ul, denied.Budget.Depth);
+            Assert.Equal(0ul, denied.Budget.ReservedBytes);
+        }
+        using var admitted = new Utf8ConstructionScope(0, ulong.MaxValue, 9);
+        var (width, literal) = Utf8OwnedFindOptimizations.MeasureByteFacts(root);
+        Assert.Equal(new Utf8OwnedFindOptimizations.ByteWidth(15, 17), width);
+        Assert.Equal(("head", 0), Utf8OwnedFindOptimizationsTests.ReadFixedLiteral(literal));
+        Assert.Equal(9ul, admitted.Budget.PeakDepth);
+        Assert.Equal(0ul, admitted.Budget.Depth);
+    }
+
     [Theory]
     [InlineData(0)] [InlineData(1)]
     public void FixedLiteralProofAdmitsItsRootBeforeAnyAcquisition(int denial)
