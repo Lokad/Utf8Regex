@@ -417,35 +417,24 @@ internal static class Utf8OwnedFindOptimizations
         static string? LeadingRun(Utf8TreeNode parent)
         {
             var budget = Utf8ConstructionScope.CurrentBudget;
-            using var run = Utf8ConstructionText.Create();
+            var first = -1;
+            var last = -1;
             for (var i = 0; i < parent.ChildCount; i++)
             {
                 budget.Checkpoint();
                 var child = parent.Child(i);
-                if (child.Kind == Utf8TreeNodeKind.One && IsExactLiteral(child))
+                if ((child.Kind == Utf8TreeNodeKind.One || child.Kind == Utf8TreeNodeKind.Multi && child.Str is not null) &&
+                    IsExactLiteral(child))
                 {
-                    run.Append(child.Ch);
+                    if (first < 0) first = i;
+                    last = i;
                 }
-                else if (child.Kind == Utf8TreeNodeKind.Multi && child.Str is { } text && IsExactLiteral(child))
-                {
-                    run.Append(text);
-                }
-                else if (child.Kind == Utf8TreeNodeKind.Empty)
-                {
-                    continue;
-                }
-                else if (run.Length == 0 &&
-                    (child.Kind == Utf8TreeNodeKind.Bol || child.Kind == Utf8TreeNodeKind.Eol))
-                {
-                    continue;
-                }
-                else
-                {
+                else if (child.Kind != Utf8TreeNodeKind.Empty &&
+                    !(first < 0 && child.Kind is Utf8TreeNodeKind.Bol or Utf8TreeNodeKind.Eol))
                     break;
-                }
             }
 
-            return run.Length == 0 ? null : run.ToText();
+            return first < 0 ? null : MaterializeLiteralRun(parent, first, last, budget);
         }
     }
 
@@ -539,23 +528,27 @@ internal static class Utf8OwnedFindOptimizations
                     bestLength = length;
                 }
             }
-            if (bestLength == 0) return null;
-            if (bestStart == bestEnd)
-            {
-                var literal = parent.Child(bestStart);
-                return literal.Kind == Utf8TreeNodeKind.One ? budget.CopyText([literal.Ch]) : literal.Str;
-            }
-
-            using var run = Utf8ConstructionText.Create();
-            for (var i = bestStart; i <= bestEnd; i++)
-            {
-                budget.Checkpoint();
-                var child = parent.Child(i);
-                if (child.Kind == Utf8TreeNodeKind.One) run.Append(child.Ch);
-                else if (child.Kind == Utf8TreeNodeKind.Multi) run.Append(child.Str);
-            }
-            return run.ToText();
+            return bestLength == 0 ? null : MaterializeLiteralRun(parent, bestStart, bestEnd, budget);
         }
+    }
+
+    private static string? MaterializeLiteralRun(Utf8TreeNode parent, int first, int last, Utf8ConstructionBudget budget)
+    {
+        if (first == last)
+        {
+            var literal = parent.Child(first);
+            return literal.Kind == Utf8TreeNodeKind.One ? budget.CopyText([literal.Ch]) : literal.Str;
+        }
+
+        using var run = Utf8ConstructionText.Create();
+        for (var i = first; i <= last; i++)
+        {
+            budget.Checkpoint();
+            var child = parent.Child(i);
+            if (child.Kind == Utf8TreeNodeKind.One) run.Append(child.Ch);
+            else if (child.Kind == Utf8TreeNodeKind.Multi) run.Append(child.Str);
+        }
+        return run.ToText();
     }
 
     // A covering family is proved from the canonical logical tree. Partial
