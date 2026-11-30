@@ -51,28 +51,36 @@ internal static class Utf8OwnedTreeSliceLowerer
     {
         using var frames = new Utf8ConstructionBuffer<(Utf8TreeNode Node, int Depth, int NextChild, int ChildStart, bool ChildWritesCaptures)>(arena.Budget);
         using var children = new Utf8ConstructionBuffer<Utf8SliceNode?>(arena.Budget);
+        Utf8SliceNode? singleChild = null;
         frames.Push((root, 0, 0, 0, false));
         while (true)
         {
             Utf8ConstructionScope.Checkpoint();
             ref var frame = ref frames.Peek();
             var node = frame.Node;
-            if (frame.NextChild < node.ChildCount)
+            var childCount = node.ChildCount;
+            if (frame.NextChild < childCount)
             {
                 frames.Push((node.Child(frame.NextChild++), frame.Depth + 1, 0, children.Count, false));
                 continue;
             }
             var childStart = frame.ChildStart;
             var captures = frame.ChildWritesCaptures || node.Kind == Utf8TreeNodeKind.Capture && (node.M > 0 || node.N >= 0);
-            var lowered = ConvertNode(node, catalog, frame.Depth, children.Span[childStart..], frame.ChildWritesCaptures, arena, caseBehavior,
+            var loweredChildren = childCount == 1 ? new ReadOnlySpan<Utf8SliceNode?>(in singleChild) : children.Span[childStart..];
+            var lowered = ConvertNode(node, catalog, frame.Depth, loweredChildren, frame.ChildWritesCaptures, arena, caseBehavior,
                 ref hasBalancing, ref hasCaptureWritingLazyRange);
             frames.Pop();
             if (frames.Count == 0) return lowered;
             if (children.Count != childStart) children.Truncate(childStart);
-            // Only the parent needs the combined capture fact. The child
-            // vector retains the lowered nodes in source order.
-            frames.Peek().ChildWritesCaptures |= captures;
-            children.Add(lowered);
+            ref var parent = ref frames.Peek();
+            parent.ChildWritesCaptures |= captures;
+            // A unary parent resumes immediately. Siblings wait in source order.
+            if (parent.Node.ChildCount == 1) singleChild = lowered;
+            else
+            {
+                singleChild = null;
+                children.Add(lowered);
+            }
         }
 
         static Utf8SliceNode? ConvertNode(Utf8TreeNode node, Utf8CaptureCatalog catalog, int depth,

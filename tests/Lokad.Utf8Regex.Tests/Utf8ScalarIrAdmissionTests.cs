@@ -47,9 +47,10 @@ public sealed class Utf8ScalarIrAdmissionTests
     }
 
     [Theory]
-    [InlineData("\u0000\u0002\u0000abx")]
-    [InlineData("\u0000\u0002\u0000ab\u0000\u0000\u0001\u7fff")]
-    public void DeclinedClassConversionReleasesPayloadsAndKeepsParentLoan(string wire)
+    [InlineData("\u0000\u0002\u0000abx", false)]
+    [InlineData("\u0000\u0002\u0000ab\u0000\u0000\u0001\u7fff", false)]
+    [InlineData("\u0000\u0002\u0000abx", true)]
+    public void DeclinedClassConversionReleasesPayloadsAndKeepsParentLoan(string wire, bool enclosed)
     {
         var tree = Utf8OwnedTreeParser.TryParse("a", RegexOptions.None);
         Assert.NotNull(tree);
@@ -67,6 +68,13 @@ public sealed class Utf8ScalarIrAdmissionTests
             using var data = Utf8ConstructionBuffer<int>.Create(child.Budget);
             data.AddRange(wire.EndsWith('x') ? [0, 2, 0, 'a', 'b', 'x'] : [0, 2, 0, 'a', 'b', 0, 0, 1, 0x7fff]);
             var node = Utf8TreeNode.Create(Utf8TreeNodeKind.Set, RegexOptions.None, Utf8ScalarClass.Create(data));
+            if (enclosed)
+            {
+                var group = Utf8TreeNode.Create(Utf8TreeNodeKind.Group, RegexOptions.None);
+                group.Children = node;
+                node = Utf8TreeNode.Create(Utf8TreeNodeKind.Concatenate, RegexOptions.None);
+                node.Children = new[] { Utf8TreeNode.Create(Utf8TreeNodeKind.One, RegexOptions.None, 'a'), group };
+            }
             Assert.Null(Utf8OwnedTreeSliceLowerer.TryConvertRoot(node, tree.CaptureCatalog, arena,
                 Utf8ScalarCaseBehavior.Invariant, ref balancing, ref lazy));
             Assert.True(parent.Budget.ReservedBytes > before);
