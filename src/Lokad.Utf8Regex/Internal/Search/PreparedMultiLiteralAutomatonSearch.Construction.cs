@@ -15,7 +15,7 @@ internal readonly partial struct PreparedMultiLiteralAutomatonSearch
         budget.EnterDepth();
         try
         {
-            var columns = CreateColumns(literals, budget, out var stride);
+            var columns = CreateColumns(literals, trie, budget, out var stride);
             using var states = Utf8ConstructionBuffer<ConstructionState>.Create(budget);
             using var transitions = Utf8ConstructionBuffer<int>.Create(budget);
             budget.Checkpoint();
@@ -156,19 +156,24 @@ internal readonly partial struct PreparedMultiLiteralAutomatonSearch
         return longestLength;
     }
 
-    private static byte[] CreateColumns(byte[][] literals, Utf8ConstructionBudget budget, out int stride)
+    private static byte[] CreateColumns(byte[][] literals, in PreparedMultiLiteralTrieSearch trie,
+        Utf8ConstructionBudget budget, out int stride)
     {
         var columns = budget.AllocateArray<byte>(256, false);
-        var distinct = 0;
-        foreach (var literal in literals)
+        int distinct;
+        if (trie.StateCount > 0)
         {
-            budget.Checkpoint();
-            foreach (var value in literal)
+            // Every byte in the original literals occurs on a trie edge. The
+            // shared prefixes are already represented once in this array.
+            distinct = MarkColumns(trie.Keys, columns, budget);
+        }
+        else
+        {
+            distinct = 0;
+            foreach (var literal in literals)
             {
                 budget.Checkpoint();
-                if (columns[value] != 0) continue;
-                columns[value] = 1;
-                distinct++;
+                distinct += MarkColumns(literal, columns, budget);
             }
         }
 
@@ -182,5 +187,18 @@ internal readonly partial struct PreparedMultiLiteralAutomatonSearch
         for (var value = 0; value < columns.Length; value++)
             columns[value] = columns[value] != 0 ? (byte)next++ : checked((byte)distinct);
         return columns;
+    }
+
+    private static int MarkColumns(ReadOnlySpan<byte> keys, Span<byte> columns, Utf8ConstructionBudget budget)
+    {
+        var distinct = 0;
+        foreach (var value in keys)
+        {
+            budget.Checkpoint();
+            if (columns[value] != 0) continue;
+            columns[value] = 1;
+            distinct++;
+        }
+        return distinct;
     }
 }
