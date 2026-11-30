@@ -273,8 +273,8 @@ internal sealed class PosixParser
             }
             var start = ReadScalar();
             var end = start;
-            if (!(isFirst && start == '-') && _position + 1 < _pattern.Length &&
-                _pattern[_position] == '-' && _pattern[_position + 1] != ']')
+            // A leading hyphen can itself start a range, as in [--@].
+            if (_position + 1 < _pattern.Length && _pattern[_position] == '-' && _pattern[_position + 1] != ']')
             {
                 _position++;
                 if (_pattern[_position] == '[' && _position + 1 < _pattern.Length)

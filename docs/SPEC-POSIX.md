@@ -29,8 +29,9 @@ Patterns are well-formed Unicode strings.
 | Empty expression, branch or `()` | Participating empty match. |
 | Backslash before ERE punctuation | Literal `.^$[]()\|*+?{}\\` outside brackets. |
 
-Inside brackets, `]` is literal first after optional `^`, `-` is literal
-first or last, and backslash is ordinary. Escape braces outside valid
+Inside brackets, `]` is literal first after optional `^`, and backslash is
+ordinary. A first or last `-` can stand alone or serve as a range endpoint,
+as in `[--@]` or `[%--]`. Escape braces outside valid
 intervals. Descending ranges, malformed intervals, adjacent quantifiers and
 repetition of anchors are errors.
 
