@@ -63,20 +63,20 @@ Warm .NET 11 public operations over prepared UTF-8; compilation and input prepar
 
 | Case | Operation | Utf8Regex (µs) | Native NFA (µs) | Managed B/op | Status | Ratio (lower is better) |
 |---|---|---:|---:|---:|---|---:|
-| `capture/ignorecase-disjoint` | Captures | 0.13 | 0.13 | 0 | Inconclusive | 1.01 |
-| `capture/newline-rewind` | Captures | 0.14 | 0.15 | 0 | Managed faster | 0.93 |
-| `projection/short-1` | Captures | 0.08 | 0.10 | 0 | Managed faster | 0.81 |
-| `capture/empty` | Captures | 0.10 | 0.13 | 0 | Managed faster | 0.81 |
-| `capture/absent` | Captures | 0.10 | 0.13 | 0 | Managed faster | 0.81 |
-| `projection/unicode-prefix-1` | Captures | 0.08 | 0.10 | 0 | Managed faster | 0.81 |
-| `capture/nullable` | Captures | 0.14 | 0.18 | 0 | Managed faster | 0.80 |
-| `projection/unicode-prefix-4` | Captures | 0.12 | 0.16 | 0 | Managed faster | 0.70 |
-| `projection/short-4` | Captures | 0.12 | 0.17 | 0 | Managed faster | 0.70 |
-| `capture/ambiguous` | Captures | 0.83 | — | 680 | Excluded | — |
-| `capture/nested` | Captures | 1.11 | — | 680 | Excluded | — |
-| `capture/unicode-longest` | Captures | 0.82 | — | 680 | Excluded | — |
-| `count/ambiguous` | Count | 0.36 | — | 0 | Excluded | — |
-| `cursor/ambiguous` | Cursor | 1.43 | — | 1056 | Excluded | — |
+| `capture/ignorecase-disjoint` | Captures | 0.15 | 0.14 | 0 | Native faster | 1.07 |
+| `capture/newline-rewind` | Captures | 0.15 | 0.16 | 0 | Managed faster | 0.93 |
+| `projection/short-1` | Captures | 0.09 | 0.10 | 0 | Managed faster | 0.87 |
+| `projection/unicode-prefix-1` | Captures | 0.09 | 0.10 | 0 | Managed faster | 0.86 |
+| `capture/absent` | Captures | 0.11 | 0.13 | 0 | Managed faster | 0.85 |
+| `capture/empty` | Captures | 0.11 | 0.13 | 0 | Managed faster | 0.85 |
+| `capture/nullable` | Captures | 0.15 | 0.18 | 0 | Managed faster | 0.84 |
+| `projection/unicode-prefix-4` | Captures | 0.13 | 0.17 | 0 | Managed faster | 0.73 |
+| `projection/short-4` | Captures | 0.13 | 0.17 | 0 | Managed faster | 0.73 |
+| `capture/ambiguous` | Captures | 0.87 | — | 680 | Excluded | — |
+| `capture/nested` | Captures | 1.17 | — | 680 | Excluded | — |
+| `capture/unicode-longest` | Captures | 0.88 | — | 680 | Excluded | — |
+| `count/ambiguous` | Count | 0.37 | — | 0 | Excluded | — |
+| `cursor/ambiguous` | Cursor | 1.47 | — | 1056 | Excluded | — |
 
 The ratio is the median paired managed/native time; raw samples retain 95% bootstrap intervals and lane-order observations. Excluded rows have different native ranges/captures and no ratio. All rows retain ordinary costs, even when no equivalent native result exists.
 
@@ -86,9 +86,9 @@ The same `(a|aa)*` capture operation at three lengths exposes ambiguity cost. Ea
 
 | Case | Input bytes | Utf8Regex (µs) | Managed B/op | Peak working B |
 |---|---:|---:|---:|---:|
-| `history/length-4` | 4 | 0.88 | 680 | 2320 |
-| `history/length-8` | 8 | 1.38 | 680 | 2320 |
-| `history/length-12` | 12 | 2.05 | 1920 | 5904 |
+| `history/length-4` | 4 | 0.93 | 680 | 2320 |
+| `history/length-8` | 8 | 1.45 | 680 | 2320 |
+| `history/length-12` | 12 | 2.20 | 1920 | 5904 |
 
 ### Historical adapter control
 
@@ -96,18 +96,18 @@ SKU is an unambiguous consumer control, not a POSIX selection claim. One timed b
 
 | Case | Utf8Regex / call (µs) | Native NFA / call (µs) | Managed B/call | Ratio (lower is better) |
 |---|---:|---:|---:|---:|
-| `capture/sku007` | 0.12 | 0.12 | 0 | 0.97 |
+| `capture/sku007` | 0.12 | 0.14 | 0 | 0.91 |
 
 ### Representative policy costs
 
 | Case | Finite + live token | Funded finite + live token | Finite + deadline + live token | Funded / unlimited |
 |---|---:|---:|---:|---:|
-| `capture/empty` | 0.11 µs | 0.14 µs | 0.17 µs | 1.37 |
-| `capture/sku007` | 504.75 µs | 647.97 µs | 761.20 µs | 1.36 |
-| `capture/ignorecase-disjoint` | 0.15 µs | 0.17 µs | 0.21 µs | 1.31 |
-| `cursor/ambiguous` | 1.55 µs | 1.78 µs | 1.81 µs | 1.25 |
+| `capture/empty` | 0.12 µs | 0.15 µs | 0.18 µs | 1.39 |
+| `capture/sku007` | 533.51 µs | 683.05 µs | 853.66 µs | 1.35 |
+| `capture/ignorecase-disjoint` | 0.16 µs | 0.19 µs | 0.23 µs | 1.28 |
+| `cursor/ambiguous` | 1.64 µs | 1.87 µs | 1.86 µs | 1.27 |
 
 Each row was measured under all three listed policies. SKU times are per 4,096-call batch. Finite lanes enforce depth, working-byte and result-byte limits with a live token. The funded lane adds a 16 MiB host allowance. The deadline lane adds a 30-second invocation timeout. Value matches and caller-owned capture destinations create no producer result payload. These are managed policy costs. The native PCRE2 comparator has no corresponding host policy.
 
-[Compact summary](../../bench/Snapshots/Posix.json). Snapshot SHA-256: `1B9FC42B4745F945E11A413DAEB71A37A31D4E61731828E7DC496DEEFE2B246D`.
+[Compact summary](../../bench/Snapshots/Posix.json). Snapshot SHA-256: `F396B276CC05532AF4619AF840EA5764AC3768402637EB02CB3A3DD2EF754EA2`.
 <!-- END GENERATED POSIX BENCHMARKS -->

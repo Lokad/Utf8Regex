@@ -135,27 +135,27 @@ Ignore-case `sherlock-casei-*` rows use `RegexOptions.IgnoreCase | RegexOptions.
 
 | Case | Utf8Regex elapsed | .NET predecoded elapsed | .NET + decode elapsed | Ratio (lower is better) |
 |---|---:|---:|---:|---:|
-| `literal/sherlock-zh` | 13.559 us | 18.200 us | 2,135.500 us | 0.75x |
-| `literal/sherlock-ru` | 68.617 us | 95.513 us | 5,152.633 us | 0.72x |
-| `literal-alternate/sherlock-zh` | 41.581 us | 66.592 us | 2,189.026 us | 0.62x |
-| `ruff-noqa/tweaked` | 3,856.295 us | 7,715.580 us | 40,644.100 us | 0.50x |
-| `literal/sherlock-casei-ru` | 143.345 us | 347.556 us | 5,337.736 us | 0.41x |
-| `bounded-repeat/letters-en` | 1,020.284 us | 2,730.070 us | 2,898.338 us | 0.37x |
-| `literal/sherlock-en` | 30.422 us | 83.373 us | 462.623 us | 0.36x |
-| `bounded-repeat/letters-ru` | 1,954.369 us | 5,584.136 us | 6,456.408 us | 0.35x |
-| `literal/sherlock-casei-en` | 65.882 us | 191.634 us | 637.334 us | 0.34x |
-| `dictionary/single` | 7,971.830 us | 24,820.200 us | 24,967.125 us | 0.32x |
-| `literal-alternate/sherlock-ru` | 1,366.615 us | 4,613.724 us | 9,553.450 us | 0.30x |
-| `literal-alternate/sherlock-en-mixed` | 158.386 us | 572.210 us | 1,022.448 us | 0.28x |
-| `bounded-repeat/capitals` | 11,411.383 us | 44,867.950 us | 47,775.150 us | 0.25x |
-| `literal-alternate/sherlock-en` | 353.226 us | 1,443.430 us | 2,006.060 us | 0.24x |
-| `aws-keys/quick` | 1,883.253 us | 9,134.312 us | 45,505.300 us | 0.21x |
-| `literal-alternate/sherlock-en-nomatch` | 123.163 us | 642.919 us | 1,080.751 us | 0.19x |
-| `aws-keys/full` | 8,283.850 us | 82,297.000 us | 112,874.600 us | 0.10x |
-| `bounded-repeat/context` | 8,354.130 us | 143,640.700 us | 148,016.000 us | 0.06x |
-| `ruff-noqa/real` | 3,370.126 us | 66,976.900 us | 94,800.900 us | 0.05x |
-| `literal-alternate/sherlock-casei-ru` | 830.467 us | 22,070.475 us | 26,969.750 us | 0.04x |
-| `literal-alternate/sherlock-casei-en` | 99.208 us | 10,705.129 us | 11,530.543 us | 0.0093x |
+| `literal/sherlock-zh` | 14.229 us | 18.746 us | 2,184.463 us | 0.76x |
+| `literal/sherlock-ru` | 68.275 us | 98.283 us | 5,322.986 us | 0.69x |
+| `literal-alternate/sherlock-zh` | 43.433 us | 69.081 us | 2,199.079 us | 0.63x |
+| `ruff-noqa/tweaked` | 4,115.820 us | 7,613.836 us | 41,559.600 us | 0.54x |
+| `literal/sherlock-casei-en` | 78.801 us | 184.886 us | 705.627 us | 0.43x |
+| `literal/sherlock-casei-ru` | 150.102 us | 362.871 us | 5,555.371 us | 0.41x |
+| `bounded-repeat/letters-en` | 1,060.167 us | 2,788.246 us | 2,962.996 us | 0.38x |
+| `literal/sherlock-en` | 31.516 us | 88.649 us | 506.232 us | 0.36x |
+| `bounded-repeat/letters-ru` | 1,990.326 us | 5,787.346 us | 6,703.883 us | 0.34x |
+| `dictionary/single` | 8,307.700 us | 26,494.467 us | 26,551.100 us | 0.31x |
+| `literal-alternate/sherlock-ru` | 1,406.470 us | 4,718.900 us | 9,926.200 us | 0.30x |
+| `literal-alternate/sherlock-en-mixed` | 174.221 us | 597.437 us | 1,240.343 us | 0.29x |
+| `bounded-repeat/capitals` | 11,651.071 us | 45,887.900 us | 52,846.750 us | 0.25x |
+| `literal-alternate/sherlock-en` | 350.153 us | 1,491.614 us | 2,045.110 us | 0.23x |
+| `aws-keys/quick` | 1,842.360 us | 9,281.425 us | 47,377.950 us | 0.20x |
+| `literal-alternate/sherlock-en-nomatch` | 127.502 us | 661.616 us | 1,142.902 us | 0.19x |
+| `aws-keys/full` | 8,439.433 us | 86,271.100 us | 120,569.300 us | 0.10x |
+| `bounded-repeat/context` | 8,675.789 us | 147,335.900 us | 151,185.800 us | 0.06x |
+| `ruff-noqa/real` | 3,433.982 us | 69,782.600 us | 99,114.900 us | 0.05x |
+| `literal-alternate/sherlock-casei-ru` | 860.264 us | 23,376.825 us | 28,647.500 us | 0.04x |
+| `literal-alternate/sherlock-casei-en` | 103.875 us | 11,503.400 us | 12,437.643 us | 0.009x |
 
 ### Public/Common and Industry Workloads
 
@@ -163,40 +163,40 @@ These rows mix `Count(...)`, `IsMatch(...)`, `Match(...)`, `Replace(...)`, and `
 
 | Case | Operation | Utf8Regex elapsed | .NET predecoded elapsed | .NET + decode elapsed | Ratio (lower is better) |
 |---|---|---:|---:|---:|---:|
-| `industry/boostdocs-ftp-line-match` | `IsMatch` | 0.082 us | 0.107 us | 0.141 us | 0.77x |
-| `industry/boostdocs-float-match` | `IsMatch` | 0.046 us | 0.072 us | 0.086 us | 0.64x |
-| `common/date-match` | `IsMatch` | 0.068 us | 0.108 us | 0.136 us | 0.63x |
-| `industry/mariomka-uri-count` | `Count` | 1,125.467 us | 1,847.014 us | 10,096.300 us | 0.61x |
-| `common/ip-match` | `IsMatch` | 0.100 us | 0.165 us | 0.184 us | 0.61x |
-| `industry/boostdocs-date-match` | `IsMatch` | 0.047 us | 0.082 us | 0.097 us | 0.58x |
-| `industry/mariomka-email-count` | `Count` | 267.684 us | 487.605 us | 8,628.600 us | 0.55x |
-| `common/email-match` | `IsMatch` | 0.134 us | 0.263 us | 0.294 us | 0.51x |
-| `industry/leipzig-twain-count` | `Count` | 615.982 us | 1,282.639 us | 8,397.878 us | 0.48x |
-| `industry/boostdocs-credit-card-match` | `IsMatch` | 0.077 us | 0.162 us | 0.179 us | 0.48x |
-| `common/uri-miss` | `IsMatch` | 0.088 us | 0.192 us | 0.211 us | 0.46x |
-| `common/match-word` | `Match` | 0.049 us | 0.124 us | 1.135 us | 0.40x |
-| `common/uri-match` | `IsMatch` | 0.085 us | 0.225 us | 0.259 us | 0.38x |
-| `industry/boostdocs-postcode-match` | `IsMatch` | 0.041 us | 0.109 us | 0.122 us | 0.38x |
-| `common/ip-miss` | `IsMatch` | 0.260 us | 0.692 us | 0.706 us | 0.38x |
-| `industry/mariomka-ip-count` | `Count` | 3,030.119 us | 8,179.190 us | 16,160.867 us | 0.37x |
-| `common/matches-set` | `Count` | 58.627 us | 185.241 us | 187.284 us | 0.32x |
-| `common/matches-word` | `Count` | 1.206 us | 4.088 us | 5.779 us | 0.30x |
-| `industry/rust-sherlock-holmes-window-count` | `Count` | 66.251 us | 251.582 us | 499.543 us | 0.26x |
-| `common/replace-words` | `Replace` | 19.314 us | 74.145 us | 74.818 us | 0.26x |
-| `common/date-miss` | `IsMatch` | 0.104 us | 0.533 us | 0.565 us | 0.19x |
-| `common/matches-boundary` | `Count` | 29.439 us | 157.694 us | 159.366 us | 0.19x |
-| `industry/rust-sherlock-nonnewline-count` | `Count` | 162.138 us | 928.035 us | 1,192.546 us | 0.17x |
-| `common/split-words` | `Split` | 12.476 us | 75.459 us | 77.246 us | 0.17x |
-| `common/matches-words` | `Count` | 8.853 us | 67.220 us | 68.492 us | 0.13x |
-| `industry/leipzig-name-family-count` | `Count` | 1,006.264 us | 9,536.250 us | 16,565.675 us | 0.11x |
-| `industry/rust-sherlock-letter-count` | `Count` | 1,776.348 us | 19,088.125 us | 19,644.275 us | 0.09x |
-| `common/one-node-backtracking` | `IsMatch` | 0.030 us | 0.594 us | 0.623 us | 0.05x |
-| `industry/leipzig-river-window-count` | `Count` | 1,424.455 us | 30,935.700 us | 47,294.250 us | 0.05x |
-| `common/email-miss` | `IsMatch` | 0.015 us | 0.331 us | 0.357 us | 0.04x |
-| `industry/leipzig-symbol-count` | `Count` | 966.620 us | 23,201.125 us | 29,837.400 us | 0.04x |
-| `common/backtracking` | `IsMatch` | 0.026 us | 0.793 us | 0.835 us | 0.03x |
-| `industry/rust-sherlock-word-holmes-count` | `Count` | 227.582 us | 7,767.490 us | 8,137.089 us | 0.03x |
-| `industry/rust-sherlock-ing-count` | `Count` | 290.406 us | 11,414.857 us | 11,996.657 us | 0.03x |
+| `industry/boostdocs-ftp-line-match` | `IsMatch` | 0.081 us | 0.109 us | 0.146 us | 0.75x |
+| `industry/boostdocs-float-match` | `IsMatch` | 0.049 us | 0.075 us | 0.090 us | 0.65x |
+| `common/date-match` | `IsMatch` | 0.070 us | 0.108 us | 0.138 us | 0.65x |
+| `industry/mariomka-uri-count` | `Count` | 1,175.305 us | 1,867.624 us | 10,461.625 us | 0.63x |
+| `industry/boostdocs-date-match` | `IsMatch` | 0.052 us | 0.084 us | 0.101 us | 0.62x |
+| `common/ip-match` | `IsMatch` | 0.101 us | 0.179 us | 0.200 us | 0.56x |
+| `industry/mariomka-email-count` | `Count` | 269.984 us | 493.636 us | 8,835.275 us | 0.55x |
+| `industry/boostdocs-postcode-match` | `IsMatch` | 0.044 us | 0.081 us | 0.096 us | 0.54x |
+| `common/email-match` | `IsMatch` | 0.141 us | 0.266 us | 0.293 us | 0.53x |
+| `industry/boostdocs-credit-card-match` | `IsMatch` | 0.080 us | 0.167 us | 0.184 us | 0.48x |
+| `industry/leipzig-twain-count` | `Count` | 652.020 us | 1,367.489 us | 8,541.460 us | 0.48x |
+| `common/uri-miss` | `IsMatch` | 0.087 us | 0.183 us | 0.202 us | 0.48x |
+| `common/match-word` | `Match` | 0.050 us | 0.127 us | 1.176 us | 0.40x |
+| `common/ip-miss` | `IsMatch` | 0.277 us | 0.720 us | 0.744 us | 0.39x |
+| `industry/mariomka-ip-count` | `Count` | 3,105.724 us | 8,285.240 us | 27,702.167 us | 0.37x |
+| `common/uri-match` | `IsMatch` | 0.087 us | 0.239 us | 0.273 us | 0.36x |
+| `common/matches-set` | `Count` | 59.916 us | 194.624 us | 196.838 us | 0.31x |
+| `common/matches-word` | `Count` | 1.230 us | 4.253 us | 5.971 us | 0.29x |
+| `common/replace-words` | `Replace` | 19.960 us | 76.344 us | 77.762 us | 0.26x |
+| `industry/rust-sherlock-holmes-window-count` | `Count` | 61.430 us | 256.355 us | 505.551 us | 0.24x |
+| `common/matches-boundary` | `Count` | 31.226 us | 165.313 us | 166.579 us | 0.19x |
+| `common/date-miss` | `IsMatch` | 0.106 us | 0.563 us | 0.599 us | 0.19x |
+| `industry/rust-sherlock-nonnewline-count` | `Count` | 167.970 us | 978.391 us | 1,279.177 us | 0.17x |
+| `common/split-words` | `Split` | 13.010 us | 77.653 us | 79.278 us | 0.17x |
+| `common/matches-words` | `Count` | 9.072 us | 68.658 us | 70.387 us | 0.13x |
+| `industry/leipzig-name-family-count` | `Count` | 1,007.675 us | 9,782.575 us | 16,910.300 us | 0.10x |
+| `industry/rust-sherlock-letter-count` | `Count` | 1,946.585 us | 19,773.500 us | 20,318.025 us | 0.10x |
+| `common/one-node-backtracking` | `IsMatch` | 0.031 us | 0.611 us | 0.642 us | 0.05x |
+| `industry/leipzig-river-window-count` | `Count` | 1,442.913 us | 31,717.000 us | 39,119.300 us | 0.05x |
+| `industry/leipzig-symbol-count` | `Count` | 999.107 us | 22,343.550 us | 30,147.050 us | 0.04x |
+| `common/email-miss` | `IsMatch` | 0.015 us | 0.349 us | 0.369 us | 0.04x |
+| `common/backtracking` | `IsMatch` | 0.028 us | 0.830 us | 0.869 us | 0.03x |
+| `industry/rust-sherlock-word-holmes-count` | `Count` | 250.416 us | 8,536.000 us | 8,916.756 us | 0.03x |
+| `industry/rust-sherlock-ing-count` | `Count` | 284.024 us | 12,168.957 us | 12,716.100 us | 0.02x |
 <!-- END GENERATED DOTNET_PERFORMANCE BENCHMARKS -->
 
 <!-- BEGIN GENERATED DOTNET_PERFORMANCE_COMPILED BENCHMARKS -->
@@ -217,27 +217,27 @@ Ignore-case `sherlock-casei-*` rows use `RegexOptions.IgnoreCase | RegexOptions.
 
 | Case | Utf8Regex Compiled elapsed | .NET compiled predecoded elapsed | .NET compiled + decode elapsed | Ratio (lower is better) |
 |---|---:|---:|---:|---:|
-| `literal-alternate/sherlock-zh` | 41.425 us | 34.410 us | 2,152.389 us | 1.20x |
-| `literal-alternate/sherlock-en` | 351.524 us | 325.719 us | 849.515 us | 1.08x |
-| `bounded-repeat/letters-ru` | 1,956.413 us | 2,044.068 us | 2,875.500 us | 0.96x |
-| `literal-alternate/sherlock-en-mixed` | 157.483 us | 170.754 us | 589.467 us | 0.92x |
-| `literal/sherlock-casei-en` | 66.386 us | 75.255 us | 440.344 us | 0.88x |
-| `ruff-noqa/tweaked` | 3,875.575 us | 4,455.850 us | 34,718.600 us | 0.87x |
-| `bounded-repeat/capitals` | 11,223.000 us | 13,065.183 us | 15,749.275 us | 0.86x |
-| `literal/sherlock-ru` | 68.408 us | 87.493 us | 5,107.640 us | 0.78x |
-| `literal/sherlock-casei-ru` | 144.425 us | 188.142 us | 5,162.221 us | 0.77x |
-| `literal-alternate/sherlock-casei-en` | 99.235 us | 147.274 us | 688.785 us | 0.67x |
-| `literal-alternate/sherlock-en-nomatch` | 124.593 us | 191.978 us | 613.153 us | 0.65x |
-| `literal-alternate/sherlock-ru` | 1,373.629 us | 2,282.994 us | 7,153.400 us | 0.60x |
-| `literal/sherlock-zh` | 13.672 us | 23.018 us | 2,094.853 us | 0.59x |
-| `bounded-repeat/letters-en` | 1,013.017 us | 1,767.847 us | 1,902.377 us | 0.57x |
-| `aws-keys/quick` | 1,902.972 us | 3,504.491 us | 37,461.100 us | 0.54x |
-| `aws-keys/full` | 8,376.122 us | 17,691.760 us | 48,488.933 us | 0.47x |
-| `literal-alternate/sherlock-casei-ru` | 829.458 us | 1,897.949 us | 6,923.175 us | 0.44x |
-| `literal/sherlock-en` | 30.232 us | 73.219 us | 462.511 us | 0.41x |
-| `dictionary/single` | 7,959.010 us | 44,229.550 us | 43,770.300 us | 0.18x |
-| `ruff-noqa/real` | 3,333.564 us | 19,748.075 us | 50,556.000 us | 0.17x |
-| `bounded-repeat/context` | 8,467.611 us | 66,641.450 us | 70,196.550 us | 0.13x |
+| `literal-alternate/sherlock-zh` | 43.751 us | 36.012 us | 2,173.686 us | 1.21x |
+| `literal-alternate/sherlock-en-mixed` | 175.020 us | 176.480 us | 678.937 us | 0.99x |
+| `literal/sherlock-casei-en` | 78.861 us | 79.876 us | 457.729 us | 0.99x |
+| `bounded-repeat/letters-ru` | 1,999.216 us | 2,048.266 us | 2,907.885 us | 0.98x |
+| `literal-alternate/sherlock-en` | 348.795 us | 366.190 us | 888.084 us | 0.95x |
+| `ruff-noqa/tweaked` | 4,050.250 us | 4,611.659 us | 36,445.150 us | 0.88x |
+| `bounded-repeat/capitals` | 11,617.386 us | 13,484.167 us | 20,745.800 us | 0.86x |
+| `literal/sherlock-casei-ru` | 153.379 us | 196.037 us | 5,350.200 us | 0.78x |
+| `literal/sherlock-ru` | 68.414 us | 89.265 us | 5,280.993 us | 0.77x |
+| `literal-alternate/sherlock-casei-en` | 103.791 us | 149.057 us | 769.045 us | 0.70x |
+| `literal-alternate/sherlock-en-nomatch` | 127.931 us | 204.497 us | 601.542 us | 0.63x |
+| `literal-alternate/sherlock-ru` | 1,410.109 us | 2,347.016 us | 7,434.725 us | 0.60x |
+| `literal/sherlock-zh` | 14.201 us | 23.850 us | 2,225.729 us | 0.60x |
+| `bounded-repeat/letters-en` | 1,059.369 us | 1,814.281 us | 1,944.015 us | 0.58x |
+| `aws-keys/quick` | 1,856.032 us | 3,588.810 us | 39,244.700 us | 0.52x |
+| `aws-keys/full` | 8,449.189 us | 18,392.020 us | 54,781.133 us | 0.46x |
+| `literal-alternate/sherlock-casei-ru` | 862.513 us | 1,970.692 us | 7,140.050 us | 0.44x |
+| `literal/sherlock-en` | 31.366 us | 77.177 us | 468.764 us | 0.41x |
+| `dictionary/single` | 8,295.740 us | 45,798.050 us | 45,915.650 us | 0.18x |
+| `ruff-noqa/real` | 3,438.032 us | 20,889.125 us | 52,538.467 us | 0.16x |
+| `bounded-repeat/context` | 8,691.611 us | 68,763.850 us | 71,962.600 us | 0.13x |
 
 ### Public/Common and Industry Workloads
 
@@ -245,40 +245,40 @@ These rows mix `Count(...)`, `IsMatch(...)`, `Match(...)`, `Replace(...)`, and `
 
 | Case | Operation | Utf8Regex Compiled elapsed | .NET compiled predecoded elapsed | .NET compiled + decode elapsed | Ratio (lower is better) |
 |---|---|---:|---:|---:|---:|
-| `common/ip-match` | `IsMatch` | 0.095 us | 0.046 us | 0.066 us | 2.07x |
-| `common/date-match` | `IsMatch` | 0.067 us | 0.041 us | 0.070 us | 1.64x |
-| `common/ip-miss` | `IsMatch` | 0.253 us | 0.172 us | 0.199 us | 1.47x |
-| `industry/boostdocs-date-match` | `IsMatch` | 0.046 us | 0.032 us | 0.048 us | 1.42x |
-| `industry/boostdocs-credit-card-match` | `IsMatch` | 0.075 us | 0.054 us | 0.074 us | 1.39x |
-| `common/uri-miss` | `IsMatch` | 0.087 us | 0.063 us | 0.085 us | 1.38x |
-| `industry/boostdocs-postcode-match` | `IsMatch` | 0.037 us | 0.030 us | 0.046 us | 1.23x |
-| `industry/boostdocs-float-match` | `IsMatch` | 0.042 us | 0.035 us | 0.050 us | 1.21x |
-| `industry/rust-sherlock-holmes-window-count` | `Count` | 66.440 us | 56.334 us | 276.439 us | 1.18x |
-| `common/replace-words` | `Replace` | 19.243 us | 16.489 us | 17.488 us | 1.17x |
-| `common/match-word` | `Match` | 0.049 us | 0.046 us | 0.915 us | 1.06x |
-| `industry/boostdocs-ftp-line-match` | `IsMatch` | 0.049 us | 0.047 us | 0.082 us | 1.05x |
-| `industry/mariomka-uri-count` | `Count` | 1,127.727 us | 1,094.716 us | 8,266.900 us | 1.03x |
-| `common/uri-match` | `IsMatch` | 0.086 us | 0.087 us | 0.118 us | 0.98x |
-| `industry/leipzig-river-window-count` | `Count` | 1,418.838 us | 1,513.670 us | 10,218.650 us | 0.94x |
-| `industry/mariomka-ip-count` | `Count` | 3,001.800 us | 3,286.126 us | 10,478.233 us | 0.91x |
-| `common/email-match` | `IsMatch` | 0.069 us | 0.078 us | 0.112 us | 0.90x |
-| `common/matches-words` | `Count` | 8.800 us | 10.478 us | 13.630 us | 0.84x |
-| `industry/leipzig-symbol-count` | `Count` | 981.051 us | 1,185.809 us | 7,178.060 us | 0.83x |
-| `common/split-words` | `Split` | 12.608 us | 20.048 us | 22.034 us | 0.63x |
-| `common/backtracking` | `IsMatch` | 0.026 us | 0.043 us | 0.071 us | 0.61x |
-| `industry/mariomka-email-count` | `Count` | 267.019 us | 459.258 us | 7,423.300 us | 0.58x |
-| `common/matches-set` | `Count` | 58.504 us | 101.935 us | 103.088 us | 0.57x |
-| `common/date-miss` | `IsMatch` | 0.103 us | 0.188 us | 0.227 us | 0.55x |
-| `common/matches-word` | `Count` | 1.204 us | 2.258 us | 3.307 us | 0.53x |
-| `industry/leipzig-twain-count` | `Count` | 617.140 us | 1,277.338 us | 7,281.590 us | 0.48x |
-| `common/one-node-backtracking` | `IsMatch` | 0.030 us | 0.085 us | 0.124 us | 0.36x |
-| `industry/leipzig-name-family-count` | `Count` | 999.444 us | 2,962.508 us | 8,430.800 us | 0.34x |
-| `common/matches-boundary` | `Count` | 29.489 us | 100.294 us | 102.151 us | 0.29x |
-| `industry/rust-sherlock-nonnewline-count` | `Count` | 164.445 us | 570.566 us | 827.675 us | 0.29x |
-| `industry/rust-sherlock-letter-count` | `Count` | 1,779.207 us | 8,585.322 us | 9,101.100 us | 0.21x |
-| `common/email-miss` | `IsMatch` | 0.015 us | 0.085 us | 0.112 us | 0.17x |
-| `industry/rust-sherlock-ing-count` | `Count` | 286.821 us | 4,624.012 us | 5,044.220 us | 0.06x |
-| `industry/rust-sherlock-word-holmes-count` | `Count` | 227.304 us | 3,792.780 us | 4,197.521 us | 0.06x |
+| `common/ip-match` | `IsMatch` | 0.096 us | 0.047 us | 0.068 us | 2.04x |
+| `common/date-match` | `IsMatch` | 0.070 us | 0.044 us | 0.073 us | 1.61x |
+| `industry/boostdocs-date-match` | `IsMatch` | 0.047 us | 0.032 us | 0.049 us | 1.47x |
+| `common/ip-miss` | `IsMatch` | 0.263 us | 0.179 us | 0.202 us | 1.47x |
+| `industry/boostdocs-credit-card-match` | `IsMatch` | 0.079 us | 0.055 us | 0.077 us | 1.44x |
+| `common/uri-miss` | `IsMatch` | 0.087 us | 0.068 us | 0.087 us | 1.28x |
+| `industry/boostdocs-float-match` | `IsMatch` | 0.044 us | 0.035 us | 0.052 us | 1.24x |
+| `industry/boostdocs-postcode-match` | `IsMatch` | 0.038 us | 0.032 us | 0.049 us | 1.20x |
+| `common/replace-words` | `Replace` | 19.915 us | 17.656 us | 20.904 us | 1.13x |
+| `industry/boostdocs-ftp-line-match` | `IsMatch` | 0.052 us | 0.048 us | 0.086 us | 1.08x |
+| `industry/rust-sherlock-holmes-window-count` | `Count` | 62.070 us | 57.844 us | 268.779 us | 1.07x |
+| `industry/mariomka-uri-count` | `Count` | 1,173.694 us | 1,111.110 us | 8,436.450 us | 1.06x |
+| `common/match-word` | `Match` | 0.050 us | 0.051 us | 0.950 us | 0.99x |
+| `industry/leipzig-river-window-count` | `Count` | 1,445.225 us | 1,512.100 us | 8,031.560 us | 0.96x |
+| `common/uri-match` | `IsMatch` | 0.084 us | 0.089 us | 0.121 us | 0.95x |
+| `industry/mariomka-ip-count` | `Count` | 3,119.252 us | 3,434.182 us | 11,037.600 us | 0.91x |
+| `common/email-match` | `IsMatch` | 0.072 us | 0.084 us | 0.110 us | 0.86x |
+| `common/matches-words` | `Count` | 9.091 us | 10.724 us | 13.907 us | 0.85x |
+| `industry/leipzig-symbol-count` | `Count` | 1,003.747 us | 1,233.053 us | 6,915.725 us | 0.81x |
+| `common/split-words` | `Split` | 13.038 us | 20.029 us | 22.070 us | 0.65x |
+| `common/backtracking` | `IsMatch` | 0.027 us | 0.044 us | 0.074 us | 0.62x |
+| `industry/mariomka-email-count` | `Count` | 270.128 us | 459.653 us | 7,645.100 us | 0.59x |
+| `common/matches-set` | `Count` | 60.349 us | 105.396 us | 107.172 us | 0.57x |
+| `common/date-miss` | `IsMatch` | 0.107 us | 0.197 us | 0.235 us | 0.54x |
+| `common/matches-word` | `Count` | 1.233 us | 2.335 us | 3.455 us | 0.53x |
+| `industry/leipzig-twain-count` | `Count` | 655.617 us | 1,334.102 us | 7,595.833 us | 0.49x |
+| `common/one-node-backtracking` | `IsMatch` | 0.031 us | 0.088 us | 0.126 us | 0.36x |
+| `industry/leipzig-name-family-count` | `Count` | 1,011.200 us | 3,006.562 us | 8,201.900 us | 0.34x |
+| `common/matches-boundary` | `Count` | 31.268 us | 104.257 us | 105.920 us | 0.30x |
+| `industry/rust-sherlock-nonnewline-count` | `Count` | 168.418 us | 602.006 us | 868.701 us | 0.28x |
+| `industry/rust-sherlock-letter-count` | `Count` | 1,946.946 us | 8,807.444 us | 9,430.538 us | 0.22x |
+| `common/email-miss` | `IsMatch` | 0.015 us | 0.089 us | 0.116 us | 0.17x |
+| `industry/rust-sherlock-word-holmes-count` | `Count` | 249.305 us | 3,927.960 us | 4,328.967 us | 0.06x |
+| `industry/rust-sherlock-ing-count` | `Count` | 284.957 us | 4,782.125 us | 5,203.954 us | 0.06x |
 <!-- END GENERATED DOTNET_PERFORMANCE_COMPILED BENCHMARKS -->
 
 <!-- BEGIN GENERATED LOKAD BENCHMARKS -->
@@ -296,40 +296,40 @@ This combined suite covers Lokad production-style workloads, mixing coding-agent
 
 | Case | Utf8Regex elapsed | .NET predecoded elapsed | .NET + decode elapsed | Ratio (lower is better) |
 |---|---:|---:|---:|---:|
-| `lokad/imports/module-imports` | 5.617 us | 6.106 us | 32.114 us | 0.92x |
-| `fallback/lookahead` | 5.057 us | 5.807 us | 19.610 us | 0.87x |
-| `structural/method-family-generic-call` | 4.350 us | 6.334 us | 20.950 us | 0.69x |
-| `structural/method-family-call` | 5.173 us | 7.729 us | 21.605 us | 0.67x |
-| `lokad/langserv/color-short-hex` | 0.515 us | 0.775 us | 0.963 us | 0.66x |
-| `structural/ordered-keyword-window` | 11.020 us | 17.122 us | 31.223 us | 0.64x |
-| `lokad/lexer/identifier` | 8.002 us | 13.052 us | 15.982 us | 0.61x |
-| `structural/ordered-modifier-pair` | 10.042 us | 16.749 us | 30.778 us | 0.60x |
-| `lokad/langserv/identifier-validator` | 4.251 us | 7.166 us | 8.791 us | 0.59x |
-| `lokad/lexer/doc-line` | 1.046 us | 1.831 us | 2.558 us | 0.57x |
-| `lokad/docs/inline-doc-prefix` | 1.868 us | 3.320 us | 4.097 us | 0.56x |
-| `structural/keyword-to-generic-type` | 2.163 us | 3.925 us | 18.550 us | 0.55x |
-| `literal/identifier-token` | 2.161 us | 4.166 us | 17.549 us | 0.52x |
-| `lokad/langserv/helper-identifier` | 2.267 us | 4.481 us | 5.410 us | 0.51x |
-| `lokad/lexer/operator-run` | 1.089 us | 2.217 us | 2.660 us | 0.49x |
-| `structural/ordered-keyword-pair` | 2.438 us | 5.226 us | 19.787 us | 0.47x |
-| `literal/call-token` | 1.773 us | 3.993 us | 17.765 us | 0.44x |
-| `lokad/style/hex-color` | 0.215 us | 0.500 us | 0.575 us | 0.43x |
-| `lokad/style/cell-ref` | 0.800 us | 1.865 us | 2.083 us | 0.43x |
-| `lokad/style/range-ref` | 0.748 us | 1.744 us | 1.916 us | 0.43x |
-| `literal-family/type-token-family` | 8.833 us | 22.847 us | 37.620 us | 0.39x |
-| `lokad/langserv/color-rgb-hex` | 0.666 us | 1.740 us | 1.974 us | 0.38x |
-| `lokad/lexer/string` | 30.125 us | 82.145 us | 85.903 us | 0.37x |
-| `lokad/langserv/url-dashboard` | 7.979 us | 23.150 us | 23.649 us | 0.34x |
-| `literal-family/method-token-family` | 2.559 us | 8.767 us | 22.754 us | 0.29x |
-| `structural/ordered-identifier-window` | 7.904 us | 27.555 us | 41.424 us | 0.29x |
-| `lokad/lexer/number` | 2.940 us | 10.500 us | 11.441 us | 0.28x |
-| `literal/identifier-token-casei` | 3.774 us | 14.792 us | 28.676 us | 0.26x |
-| `structural/modifier-family-to-type-window` | 55.998 us | 246.277 us | 260.502 us | 0.23x |
-| `lokad/langserv/url-download` | 10.125 us | 49.500 us | 49.484 us | 0.20x |
-| `lokad/folding/region-marker` | 5.286 us | 33.888 us | 59.937 us | 0.16x |
-| `structural/keyword-family-to-capitalized-identifier` | 9.647 us | 209.762 us | 225.161 us | 0.05x |
-| `structural/modifier-family-to-type-pair` | 2.841 us | 126.423 us | 141.727 us | 0.02x |
-| `balancing/begin-end-blocks` | 44.282 us | 4,050.268 us | 4,086.768 us | 0.01x |
+| `lokad/imports/module-imports` | 5.848 us | 6.279 us | 32.391 us | 0.93x |
+| `fallback/lookahead` | 5.159 us | 5.955 us | 20.071 us | 0.87x |
+| `structural/method-family-generic-call` | 4.128 us | 6.377 us | 21.256 us | 0.65x |
+| `structural/ordered-keyword-window` | 11.377 us | 17.706 us | 32.137 us | 0.64x |
+| `lokad/langserv/identifier-validator` | 4.705 us | 7.376 us | 9.040 us | 0.64x |
+| `lokad/langserv/color-short-hex` | 0.517 us | 0.818 us | 0.988 us | 0.63x |
+| `structural/method-family-call` | 4.957 us | 7.891 us | 22.267 us | 0.63x |
+| `structural/ordered-modifier-pair` | 10.849 us | 17.541 us | 31.501 us | 0.62x |
+| `lokad/lexer/identifier` | 8.405 us | 13.650 us | 16.737 us | 0.62x |
+| `lokad/lexer/doc-line` | 1.061 us | 1.887 us | 2.620 us | 0.56x |
+| `lokad/docs/inline-doc-prefix` | 1.918 us | 3.440 us | 4.196 us | 0.56x |
+| `structural/keyword-to-generic-type` | 2.285 us | 4.104 us | 19.546 us | 0.56x |
+| `literal/identifier-token` | 2.328 us | 4.415 us | 18.338 us | 0.53x |
+| `lokad/langserv/helper-identifier` | 2.327 us | 4.747 us | 5.640 us | 0.49x |
+| `lokad/lexer/operator-run` | 1.127 us | 2.343 us | 2.769 us | 0.48x |
+| `structural/ordered-keyword-pair` | 2.509 us | 5.339 us | 20.129 us | 0.47x |
+| `lokad/style/cell-ref` | 0.835 us | 1.853 us | 2.088 us | 0.45x |
+| `lokad/style/hex-color` | 0.220 us | 0.506 us | 0.595 us | 0.44x |
+| `literal/call-token` | 1.814 us | 4.276 us | 18.089 us | 0.42x |
+| `lokad/style/range-ref` | 0.766 us | 1.814 us | 1.995 us | 0.42x |
+| `literal-family/type-token-family` | 9.214 us | 23.869 us | 39.508 us | 0.39x |
+| `lokad/lexer/string` | 31.196 us | 85.117 us | 88.232 us | 0.37x |
+| `lokad/langserv/color-rgb-hex` | 0.647 us | 1.803 us | 2.053 us | 0.36x |
+| `lokad/langserv/url-dashboard` | 8.144 us | 23.473 us | 24.052 us | 0.35x |
+| `lokad/lexer/number` | 3.057 us | 10.655 us | 11.754 us | 0.29x |
+| `literal-family/method-token-family` | 2.615 us | 9.215 us | 23.277 us | 0.28x |
+| `structural/ordered-identifier-window` | 8.131 us | 28.710 us | 43.740 us | 0.28x |
+| `literal/identifier-token-casei` | 3.897 us | 15.117 us | 29.203 us | 0.26x |
+| `structural/modifier-family-to-type-window` | 56.237 us | 251.686 us | 269.776 us | 0.22x |
+| `lokad/langserv/url-download` | 10.551 us | 51.722 us | 52.425 us | 0.20x |
+| `lokad/folding/region-marker` | 5.436 us | 35.443 us | 63.209 us | 0.15x |
+| `structural/keyword-family-to-capitalized-identifier` | 8.787 us | 216.224 us | 233.879 us | 0.04x |
+| `structural/modifier-family-to-type-pair` | 2.892 us | 129.240 us | 144.902 us | 0.02x |
+| `balancing/begin-end-blocks` | 46.109 us | 4,308.856 us | 4,343.939 us | 0.01x |
 <!-- END GENERATED LOKAD BENCHMARKS -->
 
 <!-- BEGIN GENERATED LOKAD_COMPILED BENCHMARKS -->
@@ -347,40 +347,40 @@ This combined suite covers Lokad production-style workloads, mixing coding-agent
 
 | Case | Utf8Regex Compiled elapsed | .NET compiled predecoded elapsed | .NET compiled + decode elapsed | Ratio (lower is better) |
 |---|---:|---:|---:|---:|
-| `lokad/langserv/url-dashboard` | 8.265 us | 6.082 us | 6.598 us | 1.36x |
-| `lokad/docs/inline-doc-prefix` | 1.873 us | 1.389 us | 2.091 us | 1.35x |
-| `structural/ordered-keyword-window` | 11.015 us | 8.216 us | 21.969 us | 1.34x |
-| `lokad/imports/module-imports` | 5.638 us | 4.269 us | 28.518 us | 1.32x |
-| `structural/keyword-family-to-capitalized-identifier` | 9.621 us | 7.468 us | 22.295 us | 1.29x |
-| `fallback/lookahead` | 5.039 us | 4.065 us | 17.597 us | 1.24x |
-| `structural/ordered-modifier-pair` | 10.036 us | 8.241 us | 21.771 us | 1.22x |
-| `lokad/lexer/operator-run` | 1.057 us | 0.923 us | 1.366 us | 1.15x |
-| `lokad/style/range-ref` | 0.747 us | 0.700 us | 0.831 us | 1.07x |
-| `structural/method-family-call` | 5.154 us | 4.842 us | 18.271 us | 1.06x |
-| `lokad/lexer/string` | 30.618 us | 29.401 us | 32.360 us | 1.04x |
-| `lokad/lexer/identifier` | 8.029 us | 7.750 us | 10.601 us | 1.04x |
-| `lokad/langserv/identifier-validator` | 4.252 us | 4.132 us | 5.667 us | 1.03x |
-| `structural/modifier-family-to-type-window` | 55.546 us | 54.491 us | 70.288 us | 1.02x |
-| `lokad/lexer/doc-line` | 1.039 us | 1.020 us | 1.811 us | 1.02x |
-| `lokad/langserv/color-short-hex` | 0.464 us | 0.467 us | 0.661 us | 0.99x |
-| `lokad/style/cell-ref` | 0.798 us | 0.807 us | 1.002 us | 0.99x |
-| `structural/method-family-generic-call` | 4.369 us | 4.451 us | 18.018 us | 0.98x |
-| `lokad/style/hex-color` | 0.196 us | 0.223 us | 0.303 us | 0.88x |
-| `lokad/langserv/helper-identifier` | 2.238 us | 2.562 us | 3.520 us | 0.87x |
-| `lokad/langserv/url-download` | 10.167 us | 11.930 us | 12.499 us | 0.85x |
-| `literal-family/type-token-family` | 8.919 us | 11.031 us | 24.938 us | 0.81x |
-| `lokad/lexer/number` | 2.954 us | 3.700 us | 4.689 us | 0.80x |
-| `structural/ordered-identifier-window` | 7.948 us | 10.340 us | 24.588 us | 0.77x |
-| `literal/identifier-token-casei` | 3.766 us | 5.180 us | 19.667 us | 0.73x |
-| `lokad/langserv/color-rgb-hex` | 0.582 us | 0.811 us | 1.065 us | 0.72x |
-| `structural/keyword-to-generic-type` | 2.196 us | 3.361 us | 17.432 us | 0.65x |
-| `structural/ordered-keyword-pair` | 2.428 us | 3.957 us | 17.806 us | 0.61x |
-| `literal-family/method-token-family` | 2.551 us | 5.050 us | 18.753 us | 0.51x |
-| `literal/identifier-token` | 2.182 us | 4.480 us | 17.331 us | 0.49x |
-| `literal/call-token` | 1.765 us | 3.785 us | 16.940 us | 0.47x |
-| `structural/modifier-family-to-type-pair` | 2.860 us | 10.353 us | 24.707 us | 0.28x |
-| `lokad/folding/region-marker` | 5.234 us | 34.123 us | 60.638 us | 0.15x |
-| `balancing/begin-end-blocks` | 44.498 us | 445.541 us | 477.739 us | 0.10x |
+| `lokad/docs/inline-doc-prefix` | 1.917 us | 1.428 us | 2.168 us | 1.34x |
+| `structural/ordered-keyword-window` | 11.350 us | 8.518 us | 22.576 us | 1.33x |
+| `lokad/imports/module-imports` | 5.865 us | 4.404 us | 29.841 us | 1.33x |
+| `lokad/langserv/url-dashboard` | 8.230 us | 6.285 us | 6.878 us | 1.31x |
+| `structural/ordered-modifier-pair` | 10.846 us | 8.551 us | 22.499 us | 1.27x |
+| `fallback/lookahead` | 5.154 us | 4.148 us | 17.885 us | 1.24x |
+| `lokad/lexer/operator-run` | 1.092 us | 0.932 us | 1.400 us | 1.17x |
+| `structural/keyword-family-to-capitalized-identifier` | 8.762 us | 7.777 us | 22.613 us | 1.13x |
+| `lokad/langserv/identifier-validator` | 4.743 us | 4.273 us | 5.825 us | 1.11x |
+| `lokad/lexer/identifier` | 8.458 us | 8.045 us | 10.685 us | 1.05x |
+| `lokad/style/range-ref` | 0.761 us | 0.727 us | 0.870 us | 1.05x |
+| `lokad/lexer/string` | 31.505 us | 30.135 us | 33.299 us | 1.05x |
+| `lokad/langserv/color-short-hex` | 0.478 us | 0.469 us | 0.669 us | 1.02x |
+| `structural/modifier-family-to-type-window` | 56.038 us | 55.196 us | 71.851 us | 1.02x |
+| `lokad/style/cell-ref` | 0.831 us | 0.829 us | 1.049 us | 1.00x |
+| `lokad/lexer/doc-line` | 1.059 us | 1.057 us | 1.853 us | 1.00x |
+| `structural/method-family-call` | 4.963 us | 5.031 us | 18.948 us | 0.99x |
+| `structural/method-family-generic-call` | 4.130 us | 4.552 us | 18.401 us | 0.91x |
+| `lokad/style/hex-color` | 0.201 us | 0.228 us | 0.311 us | 0.88x |
+| `lokad/langserv/url-download` | 10.518 us | 12.160 us | 12.758 us | 0.86x |
+| `lokad/langserv/helper-identifier` | 2.332 us | 2.714 us | 3.659 us | 0.86x |
+| `literal-family/type-token-family` | 9.228 us | 11.533 us | 26.244 us | 0.80x |
+| `lokad/lexer/number` | 3.013 us | 3.818 us | 4.930 us | 0.79x |
+| `structural/ordered-identifier-window` | 8.139 us | 10.523 us | 25.370 us | 0.77x |
+| `lokad/langserv/color-rgb-hex` | 0.604 us | 0.829 us | 1.097 us | 0.73x |
+| `literal/identifier-token-casei` | 3.910 us | 5.533 us | 20.057 us | 0.71x |
+| `structural/keyword-to-generic-type` | 2.274 us | 3.450 us | 18.272 us | 0.66x |
+| `structural/ordered-keyword-pair` | 2.516 us | 4.115 us | 18.198 us | 0.61x |
+| `literal-family/method-token-family` | 2.623 us | 5.260 us | 19.109 us | 0.50x |
+| `literal/identifier-token` | 2.306 us | 4.713 us | 18.037 us | 0.49x |
+| `literal/call-token` | 1.829 us | 3.905 us | 17.347 us | 0.47x |
+| `structural/modifier-family-to-type-pair` | 2.884 us | 10.598 us | 25.185 us | 0.27x |
+| `lokad/folding/region-marker` | 5.452 us | 35.739 us | 62.914 us | 0.15x |
+| `balancing/begin-end-blocks` | 46.481 us | 466.191 us | 496.144 us | 0.10x |
 <!-- END GENERATED LOKAD_COMPILED BENCHMARKS -->
 
 <details>
