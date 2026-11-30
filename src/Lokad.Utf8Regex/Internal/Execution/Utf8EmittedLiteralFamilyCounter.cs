@@ -44,9 +44,9 @@ internal sealed class Utf8EmittedLiteralFamilyCounter
         typeof(ReadOnlySpan<byte>).GetProperty("Item")?.GetMethod
         ?? throw new MissingMethodException(typeof(ReadOnlySpan<byte>).FullName, "get_Item");
 
-    private readonly Utf8EmittedDelegate<CountDelegate> _count;
-    private readonly Utf8EmittedDelegate<IsMatchDelegate> _isMatch;
-    private readonly Utf8EmittedDelegate<TryMatchDelegate> _tryMatch;
+    private readonly CountDelegate _count;
+    private readonly IsMatchDelegate? _isMatch;
+    private readonly TryMatchDelegate? _tryMatch;
     private readonly Utf8SearchPlan _plan;
     private readonly Utf8ConfirmationPlan _confirmation;
     private readonly Utf8BoundaryRequirement _leadingBoundary;
@@ -55,7 +55,7 @@ internal sealed class Utf8EmittedLiteralFamilyCounter
     private readonly record struct ConstructionState(Utf8SearchPlan Plan,
         Utf8ConfirmationPlan Confirmation,
         Utf8BoundaryRequirement LeadingBoundary, Utf8BoundaryRequirement TrailingBoundary,
-        Utf8EmittedDelegate<CountDelegate> Count, Utf8EmittedDelegate<IsMatchDelegate> IsMatch, Utf8EmittedDelegate<TryMatchDelegate> TryMatch);
+        CountDelegate Count, IsMatchDelegate? IsMatch, TryMatchDelegate? TryMatch);
 
     private Utf8EmittedLiteralFamilyCounter(ConstructionState state)
     {
@@ -90,21 +90,29 @@ internal sealed class Utf8EmittedLiteralFamilyCounter
         try
         {
             var canUseFastConfirmation = CanUseScalarBoundaryOnlyConfirmation(plan, search.Confirmation);
-            Utf8EmittedDelegate<CountDelegate> count;
-            Utf8EmittedDelegate<IsMatchDelegate> isMatch;
-            Utf8EmittedDelegate<TryMatchDelegate> tryMatch;
+            // Boundary families use the prepared cursor for existence and ranges.
+            var emitMatchOperations = !plan.HasBoundaryRequirements;
+            CountDelegate count;
+            IsMatchDelegate? isMatch = null;
+            TryMatchDelegate? tryMatch = null;
             if (TryGetSmallSingleLiteralBuckets(plan, out var loweredLiterals))
             {
                 singleLiteralBuckets = loweredLiterals;
-                count = CompileSingleLiteralBucketCount(canUseFastConfirmation, loweredLiterals);
-                isMatch = CompileSingleLiteralBucketIsMatch(canUseFastConfirmation, loweredLiterals);
-                tryMatch = CompileSingleLiteralBucketTryMatch(canUseFastConfirmation, loweredLiterals);
+                count = CompileSingleLiteralBucketCount(canUseFastConfirmation, loweredLiterals).Callback;
+                if (emitMatchOperations)
+                {
+                    isMatch = CompileSingleLiteralBucketIsMatch(canUseFastConfirmation, loweredLiterals).Callback;
+                    tryMatch = CompileSingleLiteralBucketTryMatch(canUseFastConfirmation, loweredLiterals).Callback;
+                }
             }
             else if (TryGetSmallSingleBucketPrefixFamily(plan, out var commonPrefix, out var prefixLiterals))
             {
-                count = CompileSingleBucketPrefixCount(canUseFastConfirmation, commonPrefix, prefixLiterals);
-                isMatch = CompileSingleBucketPrefixIsMatch(canUseFastConfirmation, commonPrefix, prefixLiterals);
-                tryMatch = CompileSingleBucketPrefixTryMatch(canUseFastConfirmation, commonPrefix, prefixLiterals);
+                count = CompileSingleBucketPrefixCount(canUseFastConfirmation, commonPrefix, prefixLiterals).Callback;
+                if (emitMatchOperations)
+                {
+                    isMatch = CompileSingleBucketPrefixIsMatch(canUseFastConfirmation, commonPrefix, prefixLiterals).Callback;
+                    tryMatch = CompileSingleBucketPrefixTryMatch(canUseFastConfirmation, commonPrefix, prefixLiterals).Callback;
+                }
             }
             else return false;
 
@@ -124,11 +132,19 @@ internal sealed class Utf8EmittedLiteralFamilyCounter
         }
     }
 
-    internal int Count(ReadOnlySpan<byte> input) => _count.Callback(this, input);
+    internal int Count(ReadOnlySpan<byte> input) => _count(this, input);
 
-    internal bool IsMatch(ReadOnlySpan<byte> input) => _isMatch.Callback(this, input);
+    internal bool IsMatch(ReadOnlySpan<byte> input)
+    {
+        var match = _isMatch ?? throw new InvalidOperationException("The prepared boundary cursor handles existence.");
+        return match(this, input);
+    }
 
-    internal bool TryMatch(ReadOnlySpan<byte> input, out int index, out int matchedLength) => _tryMatch.Callback(this, input, out index, out matchedLength);
+    internal bool TryMatch(ReadOnlySpan<byte> input, out int index, out int matchedLength)
+    {
+        var match = _tryMatch ?? throw new InvalidOperationException("The prepared boundary cursor handles ranges.");
+        return match(this, input, out index, out matchedLength);
+    }
 
     private static bool Confirm(Utf8EmittedLiteralFamilyCounter counter, ReadOnlySpan<byte> input, int index, int matchedLength)
     {

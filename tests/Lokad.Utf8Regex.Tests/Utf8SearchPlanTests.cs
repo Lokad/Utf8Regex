@@ -240,9 +240,9 @@ public sealed class Utf8SearchPlanTests
     [Fact]
     public void EmittedLiteralFamilyCounterMatchesInstructionExecutorForIsMatch()
     {
-        var regex = new Utf8Regex(@"\b(?:Task|ValueTask|IAsyncEnumerable)\b", options: RegexOptions.CultureInvariant);
-        var hit = Encoding.UTF8.GetBytes("Task task ValueTask IAsyncEnumerableX IAsyncEnumerable");
-        var miss = Encoding.UTF8.GetBytes("task IAsyncEnumerableX stream");
+        using var regex = new Utf8Regex("redder|redbird", options: RegexOptions.CultureInvariant);
+        var hit = "é red redbirdX redder"u8;
+        var miss = "é reddish redbi"u8;
 
         Assert.True(Utf8EmittedLiteralFamilyCounter.TryCreate(regex.Inspection.SearchPlan, regex.Inspection.SearchPlan.SearchOperation, out var counter));
         Assert.NotNull(counter);
@@ -257,9 +257,9 @@ public sealed class Utf8SearchPlanTests
     [Fact]
     public void EmittedLiteralFamilyCounterMatchesInstructionExecutorForFirstMatch()
     {
-        var regex = new Utf8Regex(@"\b(?:Task|ValueTask|IAsyncEnumerable)\b", options: RegexOptions.CultureInvariant);
-        var hit = Encoding.UTF8.GetBytes("Task task ValueTask IAsyncEnumerableX IAsyncEnumerable");
-        var miss = Encoding.UTF8.GetBytes("task IAsyncEnumerableX stream");
+        using var regex = new Utf8Regex("redder|redbird", options: RegexOptions.CultureInvariant);
+        var hit = "é red redbirdX redder"u8;
+        var miss = "é reddish redbi"u8;
 
         Assert.True(Utf8EmittedLiteralFamilyCounter.TryCreate(regex.Inspection.SearchPlan, regex.Inspection.SearchPlan.SearchOperation, out var counter));
         Assert.NotNull(counter);
