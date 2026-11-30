@@ -173,16 +173,12 @@ internal static class Utf8OwnedTreeParser
             child = default;
             ref var state = ref context.State;
             var depth = frame.Depth;
-            Utf8TreeNode? node = null;
-            if (frame.Nodes is null)
+            if (frame.Stage == 0)
             {
-                frame.Nodes = state.Storage.Buffer<Utf8TreeNode>();
                 frame.Run = new OwnedLiteralRun(state.Storage, state.Pattern.IsUtf8);
                 frame.EntryOptions = state.Options;
             }
-            var children = frame.Nodes;
             var run = frame.Run;
-            var concatenationEntryOptions = frame.EntryOptions;
             while (frame.Stage == 1 || !state.AtEnd)
             {
                 Utf8TreeNode atom;
@@ -224,7 +220,8 @@ internal static class Utf8OwnedTreeParser
 
                     if (depth == 0)
                     {
-                        state.Depth0Atom = children.Count + (run.Length > 0 ? 1 : 0);
+                        var childCount = frame.Nodes?.Count ?? (frame.FirstNode is null ? 0 : 1);
+                        state.Depth0Atom = childCount + (run.Length > 0 ? 1 : 0);
                     }
 
                     state.UsesIgnoreCase |= (state.Options & RegexOptions.IgnoreCase) != 0;
@@ -233,7 +230,7 @@ internal static class Utf8OwnedTreeParser
                     {
                         if (TryAnchorEscape(ref state, out var anchor) && anchor is not null)
                         {
-                            FlushRun(state, children, run);
+                            FlushRun(state, ref frame, run);
                             var anchorAtom = anchor;
                             if (!ParseQuantifier(ref state, ref anchorAtom, out var decayedAnchor))
                             {
@@ -246,13 +243,13 @@ internal static class Utf8OwnedTreeParser
                                 run.Append('{');
                             }
 
-                            children.Add(anchorAtom);
+                            AddConcatenationChild(state.Storage, ref frame, anchorAtom);
                             continue;
                         }
 
                         if (TryTakeShorthandAtom(ref state, out var shorthand) && shorthand is not null)
                         {
-                            FlushRun(state, children, run);
+                            FlushRun(state, ref frame, run);
                             var shorthandAtom = shorthand;
                             if (!ParseQuantifier(ref state, ref shorthandAtom, out var decayedShorthand))
                             {
@@ -265,7 +262,7 @@ internal static class Utf8OwnedTreeParser
                                 run.Append('{');
                             }
 
-                            children.Add(shorthandAtom);
+                            AddConcatenationChild(state.Storage, ref frame, shorthandAtom);
                             continue;
                         }
 
@@ -273,7 +270,7 @@ internal static class Utf8OwnedTreeParser
                         var backrefDigits = TryScanBackrefDigits(ref state);
                         if (backrefDigits is not null)
                         {
-                            FlushRun(state, children, run);
+                            FlushRun(state, ref frame, run);
                             var tentative = Utf8TreeNode.Create(Utf8TreeNodeKind.Backreference, state.Options);
                             tentative.N = -1;
                             var backrefAtom = tentative;
@@ -303,7 +300,7 @@ internal static class Utf8OwnedTreeParser
                                 state.AddBackrefFixup(new OwnedBackrefFixup(tentative, backrefDigits, state.Position, null, false, false, backrefAtom));
                             }
 
-                            children.Add(backrefAtom);
+                            AddConcatenationChild(state.Storage, ref frame, backrefAtom);
                             continue;
                         }
 
@@ -311,7 +308,7 @@ internal static class Utf8OwnedTreeParser
                         if (backrefName is not null)
                         {
                             var referenceEnd = state.Position;
-                            FlushRun(state, children, run);
+                            FlushRun(state, ref frame, run);
                             var namedBackref = Utf8TreeNode.Create(Utf8TreeNodeKind.Backreference, state.Options);
                             namedBackref.Str = backrefName;
                             namedBackref.N = 0;
@@ -330,12 +327,12 @@ internal static class Utf8OwnedTreeParser
                             if (namedAtom.Kind == Utf8TreeNodeKind.Empty)
                             {
                                 state.AddBackrefFixup(new OwnedBackrefFixup(namedAtom, null, referenceEnd, backrefName, false, false, null));
-                                children.Add(namedAtom);
+                                AddConcatenationChild(state.Storage, ref frame, namedAtom);
                                 continue;
                             }
 
                             state.AddBackrefFixup(new OwnedBackrefFixup(namedBackref, null, referenceEnd, backrefName, false, false, null));
-                            children.Add(namedAtom);
+                            AddConcatenationChild(state.Storage, ref frame, namedAtom);
                             continue;
                         }
 
@@ -353,20 +350,20 @@ internal static class Utf8OwnedTreeParser
                                 run.AppendScalar(char.ConvertToUtf32((char)escaped, low));
                                 continue;
                             }
-                            FlushRun(state, children, run);
+                            FlushRun(state, ref frame, run);
                             var impossible = Utf8TreeNode.Create(Utf8TreeNodeKind.Nothing, state.Options);
                             if (!ParseQuantifier(ref state, ref impossible, out _))
                             {
                                 context.Fail();
                                 return false;
                             }
-                            children.Add(impossible);
+                            AddConcatenationChild(state.Storage, ref frame, impossible);
                             continue;
                         }
 
                         if (FoldedSet(state.Options, (char)escaped, state.CaseBehavior) is { } escapedAtom)
                         {
-                            FlushRun(state, children, run);
+                            FlushRun(state, ref frame, run);
                             if (!ParseQuantifier(ref state, ref escapedAtom, out var decayedEscaped))
                             {
                                 context.Fail();
@@ -378,7 +375,7 @@ internal static class Utf8OwnedTreeParser
                                 run.Append('{');
                             }
 
-                            children.Add(escapedAtom);
+                            AddConcatenationChild(state.Storage, ref frame, escapedAtom);
                             continue;
                         }
 
@@ -405,20 +402,20 @@ internal static class Utf8OwnedTreeParser
                                 run.AppendScalar(char.ConvertToUtf32(character, low));
                                 continue;
                             }
-                            FlushRun(state, children, run);
+                            FlushRun(state, ref frame, run);
                             var impossible = Utf8TreeNode.Create(Utf8TreeNodeKind.Nothing, state.Options);
                             if (!ParseQuantifier(ref state, ref impossible, out _))
                             {
                                 context.Fail();
                                 return false;
                             }
-                            children.Add(impossible);
+                            AddConcatenationChild(state.Storage, ref frame, impossible);
                             continue;
                         }
 
                         if (FoldedSet(state.Options, character, state.CaseBehavior) is { } foldedAtom)
                         {
-                            FlushRun(state, children, run);
+                            FlushRun(state, ref frame, run);
                             state.Position = nextPosition;
                             if (!ParseQuantifier(ref state, ref foldedAtom, out var decayedFolded))
                             {
@@ -431,7 +428,7 @@ internal static class Utf8OwnedTreeParser
                                 run.Append('{');
                             }
 
-                            children.Add(foldedAtom);
+                            AddConcatenationChild(state.Storage, ref frame, foldedAtom);
                             continue;
                         }
 
@@ -464,7 +461,7 @@ internal static class Utf8OwnedTreeParser
                             run.Truncate(run.Length - lastWidth);
                             unit = supplementaryLiteral is not null ? Multi(state, supplementaryLiteral) : One(state, last);
                         }
-                        FlushRun(state, children, run);
+                        FlushRun(state, ref frame, run);
                         if (!ParseQuantifier(ref state, ref unit, out var decayedUnit))
                         {
                             context.Fail();
@@ -476,7 +473,7 @@ internal static class Utf8OwnedTreeParser
                             run.Append('{');
                         }
 
-                        children.Add(unit);
+                        AddConcatenationChild(state.Storage, ref frame, unit);
                         continue;
                     }
 
@@ -502,7 +499,7 @@ internal static class Utf8OwnedTreeParser
                             return false;
                         }
                         var toggleStart = state.Position;
-                        FlushRun(state, children, run);
+                        FlushRun(state, ref frame, run);
                         if (TryTakeToggle(ref state, depth))
                         {
                             continue;
@@ -511,7 +508,7 @@ internal static class Utf8OwnedTreeParser
                         state.Position = toggleStart;
                     }
 
-                    FlushRun(state, children, run);
+                    FlushRun(state, ref frame, run);
                     if (character == '^')
                     {
                         var anchorKind = (state.Options & RegexOptions.Multiline) == 0 ?
@@ -582,23 +579,39 @@ internal static class Utf8OwnedTreeParser
                     run.Append('{');
                 }
 
-                children.Add(atom);
+                AddConcatenationChild(state.Storage, ref frame, atom);
             }
 
-            FlushRun(state, children, run);
-            if (children.Count == 0)
-            {
-                node = Utf8TreeNode.Create(Utf8TreeNodeKind.Concatenate, concatenationEntryOptions);
-                context.Complete(node);
-                return false;
-            }
-
-            node = children.Count == 1 ? children[0] : Concatenate(concatenationEntryOptions, children);
+            FlushRun(state, ref frame, run);
+            var node = frame.Nodes is { } children
+                ? Concatenate(frame.EntryOptions, children)
+                : frame.FirstNode ?? Utf8TreeNode.Create(Utf8TreeNodeKind.Concatenate, frame.EntryOptions);
             context.Complete(node);
             return false;
         }
 
-        static void FlushRun(ParserState state, Utf8ConstructionBuffer<Utf8TreeNode> children, OwnedLiteralRun run)
+        static void AddConcatenationChild(Utf8ConstructionSession storage, ref OwnedParseFrame frame, Utf8TreeNode child)
+        {
+            if (frame.Nodes is { } children)
+            {
+                children.Add(child);
+                return;
+            }
+            if (frame.FirstNode is not { } first)
+            {
+                frame.FirstNode = child;
+                return;
+            }
+
+            children = storage.Buffer<Utf8TreeNode>();
+            children.EnsureCapacity(2);
+            children.Add(first);
+            children.Add(child);
+            frame.FirstNode = null;
+            frame.Nodes = children;
+        }
+
+        static void FlushRun(in ParserState state, ref OwnedParseFrame frame, OwnedLiteralRun run)
         {
             if (run.Length == 0)
             {
@@ -606,7 +619,8 @@ internal static class Utf8OwnedTreeParser
             }
 
             Utf8ConstructionScope.Checkpoint();
-            children.Add(run.IsUtf8 ? Utf8TreeNode.CreateUtf8Literal(state.Options, run.ToUtf8(state.Storage))
+            AddConcatenationChild(state.Storage, ref frame,
+                run.IsUtf8 ? Utf8TreeNode.CreateUtf8Literal(state.Options, run.ToUtf8(state.Storage))
                 : run.Length == 1 ? One(state, run[0]) : Multi(state, run.ToText()));
             run.Clear();
         }
@@ -2940,7 +2954,7 @@ internal static class Utf8OwnedTreeParser
                     expression = assertion;
                 }
                 if (frame.Stage == 1) state.IgnoreNextUnnamedGroup = true;
-                frame.Expression = expression;
+                frame.FirstNode = expression;
                 state.Options = frame.EntryOptions;
                 state.ExpressionBranchDepth = depth + 1;
                 frame.Stage = 3;
@@ -3015,8 +3029,9 @@ internal static class Utf8OwnedTreeParser
             state.Options = frame.EntryOptions;
             state.ExpressionBranchDepth = frame.SavedExpressionDepth;
             var branches = frame.Nodes ?? throw new InvalidOperationException("Missing conditional branches.");
-            if (frame.Expression is not null) branches.Insert(0, frame.Expression);
-            var conditional = Utf8TreeNode.Create(frame.Expression is null
+            var condition = frame.FirstNode;
+            if (condition is not null) branches.Insert(0, condition);
+            var conditional = Utf8TreeNode.Create(condition is null
                 ? Utf8TreeNodeKind.BackreferenceConditional : Utf8TreeNodeKind.ExpressionConditional, frame.EntryOptions);
             if (frame.Name is not null) { conditional.Str = frame.Name; conditional.N = 0; }
             else conditional.N = -1;
@@ -3027,7 +3042,7 @@ internal static class Utf8OwnedTreeParser
                 Utf8ConstructionScope.Checkpoint();
                 branch.Parent = conditional;
             }
-            if (frame.Expression is null)
+            if (condition is null)
                 state.AddBackrefFixup(new OwnedBackrefFixup(conditional, frame.Digits, 0, frame.Name, false, true, null));
             context.Complete(conditional);
             return false;
@@ -3475,7 +3490,9 @@ internal static class Utf8OwnedTreeParser
         internal Utf8TreeNodeKind Kind;
         internal bool IsLookbehind, IsPop, IsLeadingScope, EnteredExplicit, YesIsEmpty;
         internal string? Name, PopName, Digits;
-        internal Utf8TreeNode? Expression, YesBranch;
+        // A concatenation holds its first child here before spilling to Nodes.
+        // A conditional uses the same slot for its leading expression.
+        internal Utf8TreeNode? FirstNode, YesBranch;
         internal Utf8ConstructionBuffer<Utf8TreeNode>? Nodes;
         internal OwnedLiteralRun Run;
     }
