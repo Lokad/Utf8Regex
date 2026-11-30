@@ -1,4 +1,5 @@
 using Lokad.Utf8Regex.Internal.Execution;
+using Lokad.Utf8Regex.Internal.Search;
 
 namespace Lokad.Utf8Regex.Internal.FrontEnd;
 
@@ -22,16 +23,19 @@ internal static partial class Utf8FiniteLiteralLowerer
 
         private static bool MayFitClassRepeat(int choices, int minimum, int maximum)
         {
-            if (choices < 2) return true;
+            // Mixed lengths at automaton size require the ordered scalar route.
+            var limit = minimum == maximum ? MaxExpandedBranches
+                : Math.Min(MaxExpandedBranches, PreparedMultiLiteralSearch.AutomatonThreshold - 1);
+            if (choices < 2) return maximum - minimum < limit;
             var total = 0;
             var atLength = 1;
             for (var count = 0; count <= maximum; count++, atLength *= choices)
             {
                 // With two or more choices, the cap bounds both the loop and the product.
-                if (atLength > MaxExpandedBranches) return false;
+                if (atLength > limit) return false;
                 if (count < minimum) continue;
                 total += atLength;
-                if (total > MaxExpandedBranches) return false;
+                if (total > limit) return false;
             }
             return true;
         }

@@ -104,10 +104,10 @@ public sealed class Utf8FiniteLiteralAdmissionTests
     [Theory]
     [InlineData("[ab]", RegexOptions.CultureInvariant)]
     [InlineData("[AaBb]", RegexOptions.CultureInvariant | RegexOptions.IgnoreCase)]
-    public void OversizedClassRepeatDeclinesBeforeBuildingVariants(string characterClass, RegexOptions options)
+    public void IneligibleClassRepeatDeclinesBeforeBuildingVariants(string characterClass, RegexOptions options)
     {
         using var checkpoints = global::Lokad.Utf8Regex.Internal.Diagnostics.Utf8SearchDiagnosticsSession.Start();
-        Assert.Equal(Measure(6), Measure(12));
+        Assert.Equal(Measure(5), Measure(12));
 
         (ulong Peak, ulong Checkpoints) Measure(int maximum)
         {
@@ -123,7 +123,8 @@ public sealed class Utf8FiniteLiteralAdmissionTests
 
     [Theory]
     [InlineData("[ab]{6}", RegexOptions.CultureInvariant, 64)]
-    [InlineData("[ab]{3,5}", RegexOptions.CultureInvariant, 56)]
+    [InlineData("[ab]{0,1}z", RegexOptions.CultureInvariant, 3)]
+    [InlineData("[Aa]{1,4}z", RegexOptions.CultureInvariant | RegexOptions.IgnoreCase, 4)]
     [InlineData("[AaBb]{6}", RegexOptions.CultureInvariant | RegexOptions.IgnoreCase, 64)]
     [InlineData("[Aa]{7}", RegexOptions.CultureInvariant | RegexOptions.IgnoreCase, 1)]
     [InlineData("(?:[ab]{3,8}){0}x[yz]", RegexOptions.CultureInvariant, 2)]
@@ -133,5 +134,16 @@ public sealed class Utf8FiniteLiteralAdmissionTests
         using var owner = Utf8ConstructionScope.Enter();
         Assert.True(Utf8FiniteLiteralLowerer.TryCreateLiteralBranches(semantic, options, out var literals));
         Assert.Equal(expected, literals.Length);
+    }
+
+    [Fact]
+    public void FoldedSingleChoiceRepeatDeclinesAtTheMixedLengthLimit()
+    {
+        const RegexOptions options = RegexOptions.CultureInvariant | RegexOptions.IgnoreCase;
+        var semantic = Utf8FrontEnd.Analyze("[Aa]{1,5}z", options).SemanticRegex;
+        using var owner = Utf8ConstructionScope.Enter();
+        Assert.False(Utf8FiniteLiteralLowerer.TryCreateLiteralBranches(semantic, options, out var literals));
+        Assert.Empty(literals);
+        Assert.Equal(0ul, owner.Budget.ReservedBytes);
     }
 }
