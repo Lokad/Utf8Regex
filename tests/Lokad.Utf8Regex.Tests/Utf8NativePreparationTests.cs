@@ -43,10 +43,12 @@ public sealed class Utf8NativePreparationTests
         static Utf8OwnedRegexTree Tree(string pattern, bool bytes) => bytes ? Parse(pattern)
             : Utf8OwnedTreeParser.TryParse(pattern, RegexOptions.CultureInvariant)!;
         var alternatives = Tree("[ab](😀|\ue000)|[cd](😀|\ue000)", native);
-        var family = Utf8OwnedRequiredLiterals.FindBestRequiredLiteralFamily(alternatives.Root);
-        Assert.Equal(new[] { "\ue000"u8.ToArray(), "😀"u8.ToArray() }, family);
-        var scored = Utf8OwnedRequiredLiterals.FindBestRequiredLiteralFamily(Tree("abc[0]😀", native).Root);
-        Assert.Equal(new[] { "😀"u8.ToArray() }, scored);
+        var family = Utf8OwnedRequiredLiterals.FindBestRequiredLiterals(alternatives.Root);
+        Assert.Null(family.Literal);
+        Assert.Equal(new[] { "\ue000"u8.ToArray(), "😀"u8.ToArray() }, family.Alternatives);
+        var scored = Utf8OwnedRequiredLiterals.FindBestRequiredLiterals(Tree("abc[0]😀", native).Root);
+        Assert.Equal("😀"u8.ToArray(), scored.Literal);
+        Assert.Null(scored.Alternatives);
 
         var expression = new Utf8Regex("[ab](😀|\ue000)|[cd](😀|\ue000)", options: RegexOptions.CultureInvariant);
         var input = "a😀 b\ue000 c😀 d\ue000"u8.ToArray();

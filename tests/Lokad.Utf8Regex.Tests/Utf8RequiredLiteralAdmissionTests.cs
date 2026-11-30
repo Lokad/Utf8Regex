@@ -35,8 +35,19 @@ public sealed class Utf8RequiredLiteralAdmissionTests
         };
     }
 
-    private static byte[][] Expected(int route) => route == 1
-        ? ["other"u8.ToArray(), "shared"u8.ToArray()] : ["shared"u8.ToArray()];
+    private static void AssertSelection(int route, (byte[]? Literal, byte[][]? Alternatives) selection)
+    {
+        if (route == 1)
+        {
+            Assert.Null(selection.Literal);
+            Assert.Equal(new[] { "other"u8.ToArray(), "shared"u8.ToArray() }, selection.Alternatives);
+        }
+        else
+        {
+            Assert.Equal("shared"u8.ToArray(), selection.Literal);
+            Assert.Null(selection.Alternatives);
+        }
+    }
 
     [Theory]
     [InlineData(0, 0)] [InlineData(0, 1)]     [InlineData(1, 0)] [InlineData(1, 1)]     [InlineData(2, 0)] [InlineData(2, 1)]
@@ -47,7 +58,7 @@ public sealed class Utf8RequiredLiteralAdmissionTests
             denial == 1 ? 0ul : ulong.MaxValue);
         var parent = owner.Budget.AllocateObject(17, static value => new ParentValue(value));
         var checkpoint = owner.Budget.ReservedBytes;
-        var failure = Assert.Throws<Utf8ResourceLimitExceededException>(() => Utf8OwnedRequiredLiterals.FindBestRequiredLiteralFamily(input));
+        var failure = Assert.Throws<Utf8ResourceLimitExceededException>(() => Utf8OwnedRequiredLiterals.FindBestRequiredLiterals(input));
         Assert.Equal(denial switch
         {
             0 => Utf8ResourceLimitKind.ConstructionBytes,
@@ -70,7 +81,7 @@ public sealed class Utf8RequiredLiteralAdmissionTests
         using var owner = new Utf8ConstructionScope(0, ulong.MaxValue, 8);
         var parent = owner.Budget.AllocateObject(17, static value => new ParentValue(value));
         var checkpoint = owner.Budget.ReservedBytes;
-        var failure = Assert.Throws<Utf8ResourceLimitExceededException>(() => Utf8OwnedRequiredLiterals.FindBestRequiredLiteralFamily(input));
+        var failure = Assert.Throws<Utf8ResourceLimitExceededException>(() => Utf8OwnedRequiredLiterals.FindBestRequiredLiterals(input));
         Assert.Equal(Utf8ResourceLimitKind.ConstructionDepth, failure.ResourceKind);
         Assert.Equal(9ul, failure.Requested);
         Assert.Equal(8ul, owner.Budget.PeakDepth);
@@ -79,7 +90,7 @@ public sealed class Utf8RequiredLiteralAdmissionTests
         Assert.Equal(checkpoint, owner.Budget.ReservedBytes);
         var work = owner.Budget.DiagnosticCheckpoints;
         using (var child = Utf8ConstructionScope.Enter())
-            Assert.Equal(Expected(route), Utf8OwnedRequiredLiterals.FindBestRequiredLiteralFamily(Make(route, 0)));
+            AssertSelection(route, Utf8OwnedRequiredLiterals.FindBestRequiredLiterals(Make(route, 0)));
         Assert.True(owner.Budget.DiagnosticCheckpoints > work);
         Assert.Equal(128ul, owner.Budget.ReservedBytes);
         Assert.Equal(checkpoint, owner.Budget.ReservedBytes);
@@ -93,14 +104,14 @@ public sealed class Utf8RequiredLiteralAdmissionTests
         using (var denied = new Utf8ConstructionScope(0, ulong.MaxValue, 7))
         {
             var failure = Assert.Throws<Utf8ResourceLimitExceededException>(() =>
-                Utf8OwnedRequiredLiterals.FindBestRequiredLiteralFamily(tree));
+                Utf8OwnedRequiredLiterals.FindBestRequiredLiterals(tree));
             Assert.Equal(Utf8ResourceLimitKind.ConstructionDepth, failure.ResourceKind);
             Assert.Equal(8ul, failure.Requested);
             Assert.Equal(0ul, denied.Budget.Depth);
             Assert.Equal(0ul, denied.Budget.ReservedBytes);
         }
         using var admitted = new Utf8ConstructionScope(0, ulong.MaxValue, 8);
-        Assert.Equal(Expected(2), Utf8OwnedRequiredLiterals.FindBestRequiredLiteralFamily(tree));
+        AssertSelection(2, Utf8OwnedRequiredLiterals.FindBestRequiredLiterals(tree));
         Assert.Equal(8ul, admitted.Budget.PeakDepth);
         Assert.Equal(0ul, admitted.Budget.Depth);
     }
@@ -117,7 +128,7 @@ public sealed class Utf8RequiredLiteralAdmissionTests
         using var owner = new Utf8ConstructionScope(0, 2048, ulong.MaxValue);
         var parent = owner.Budget.AllocateObject(17, static value => new ParentValue(value));
         var checkpoint = owner.Budget.ReservedBytes;
-        var failure = Assert.Throws<Utf8ResourceLimitExceededException>(() => Utf8OwnedRequiredLiterals.FindBestRequiredLiteralFamily(input));
+        var failure = Assert.Throws<Utf8ResourceLimitExceededException>(() => Utf8OwnedRequiredLiterals.FindBestRequiredLiterals(input));
         Assert.Equal(Utf8ResourceLimitKind.ConstructionBytes, failure.ResourceKind);
         Assert.True(failure.Requested > 2048);
         Assert.InRange(owner.Budget.PeakBytes, 113ul, 2048ul);
@@ -136,7 +147,7 @@ public sealed class Utf8RequiredLiteralAdmissionTests
         using (var measure = new Utf8ConstructionScope(0, ulong.MaxValue, ulong.MaxValue))
         {
             measure.Budget.CheckpointHook = () => checkpoints++;
-            Assert.Equal(Expected(route), Utf8OwnedRequiredLiterals.FindBestRequiredLiteralFamily(input));
+            AssertSelection(route, Utf8OwnedRequiredLiterals.FindBestRequiredLiterals(input));
         }
 
         Assert.True(checkpoints > 0);
@@ -154,7 +165,7 @@ public sealed class Utf8RequiredLiteralAdmissionTests
             };
 
             var failure = Assert.Throws<OperationCanceledException>(() =>
-                Utf8OwnedRequiredLiterals.FindBestRequiredLiteralFamily(input));
+                Utf8OwnedRequiredLiterals.FindBestRequiredLiterals(input));
             Assert.Equal(cancellation.Token, failure.CancellationToken);
             Assert.Equal(retained, owner.Budget.ReservedBytes);
             Assert.Equal(0ul, owner.Budget.Depth);
@@ -170,7 +181,7 @@ public sealed class Utf8RequiredLiteralAdmissionTests
         ulong peak;
         using (var measure = new Utf8ConstructionScope(0, ulong.MaxValue, ulong.MaxValue))
         {
-            Assert.Equal(Expected(route), Utf8OwnedRequiredLiterals.FindBestRequiredLiteralFamily(input));
+            AssertSelection(route, Utf8OwnedRequiredLiterals.FindBestRequiredLiterals(input));
             peak = measure.Budget.PeakBytes;
         }
         Assert.InRange(peak, 1ul, 20000ul);
@@ -181,7 +192,7 @@ public sealed class Utf8RequiredLiteralAdmissionTests
             var checkpoint = owner.Budget.ReservedBytes;
             Exception? failure;
             using (var child = Utf8ConstructionScope.Enter())
-                failure = Record.Exception(() => Assert.Equal(Expected(route), Utf8OwnedRequiredLiterals.FindBestRequiredLiteralFamily(input)));
+                failure = Record.Exception(() => AssertSelection(route, Utf8OwnedRequiredLiterals.FindBestRequiredLiterals(input)));
             if (allowance == peak) Assert.Null(failure);
             if (failure is not null) Assert.Equal(Utf8ResourceLimitKind.ConstructionBytes, Assert.IsType<Utf8ResourceLimitExceededException>(failure).ResourceKind);
             Assert.True(owner.Budget.PeakBytes <= 128 + allowance);
@@ -201,12 +212,12 @@ public sealed class Utf8RequiredLiteralAdmissionTests
         var input = kind == 0 ? Utf8TreeNode.Create(Utf8TreeNodeKind.One, RegexOptions.None, 'x')
             : kind == 1 ? Node(Utf8TreeNodeKind.Multi, text) : Utf8TreeNode.CreateUtf8Literal(RegexOptions.None, native);
         using var owner = new Utf8ConstructionScope(0, ulong.MaxValue, ulong.MaxValue);
-        var result = Utf8OwnedRequiredLiterals.FindBestRequiredLiteralFamily(input);
-        Assert.NotNull(result);
-        Assert.Equal(kind == 0 ? "x"u8.ToArray() : native, Assert.Single(result));
-        if (kind == 2) Assert.Same(native, result[0]);
-        Assert.True(owner.Budget.ReservedBytes >= Utf8ConstructionBudget.ArrayBytes<byte[]>(1) +
-            (kind == 2 ? 0ul : Utf8ConstructionBudget.ArrayBytes<byte>(result[0].Length)));
+        var (literal, alternatives) = Utf8OwnedRequiredLiterals.FindBestRequiredLiterals(input);
+        Assert.NotNull(literal);
+        Assert.Null(alternatives);
+        Assert.Equal(kind == 0 ? "x"u8.ToArray() : native, literal);
+        if (kind == 2) Assert.Same(native, literal);
+        else Assert.True(owner.Budget.ReservedBytes >= Utf8ConstructionBudget.ArrayBytes<byte>(literal.Length));
         Assert.Equal(0ul, owner.Budget.Reserved);
         Assert.Equal(0ul, owner.Budget.Depth);
     }
@@ -217,7 +228,7 @@ public sealed class Utf8RequiredLiteralAdmissionTests
         using var checkpointObservation = global::Lokad.Utf8Regex.Internal.Diagnostics.Utf8SearchDiagnosticsSession.Start();
         var input = Node(Utf8TreeNodeKind.Alternate, "", Node(Utf8TreeNodeKind.One, ""), Node(Utf8TreeNodeKind.Set, "opaque"));
         using var owner = new Utf8ConstructionScope(0, ulong.MaxValue, ulong.MaxValue);
-        Assert.Null(Utf8OwnedRequiredLiterals.FindBestRequiredLiteralFamily(input));
+        Assert.Equal(default, Utf8OwnedRequiredLiterals.FindBestRequiredLiterals(input));
         Assert.Equal(0ul, owner.Budget.ReservedBytes);
         Assert.Equal(0ul, owner.Budget.Depth);
 

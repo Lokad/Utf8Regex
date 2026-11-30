@@ -119,8 +119,8 @@ public sealed class Utf8SearchPlanTests
     {
         const string pattern = "(?:foo((?:ASIA|AKIA|AROA|AIDA)[A-Z0-7]{16}).*?[a-zA-Z0-9+/]{40}|[a-zA-Z0-9+/]{40}.*?bar((?:ASIA|AKIA|AROA|AIDA)[A-Z0-7]{16}))";
         var analysis = Utf8FrontEnd.Analyze(pattern, RegexOptions.CultureInvariant);
-        var family = Utf8OwnedRequiredLiterals.FindBestRequiredLiteralFamily(analysis.SemanticRegex.RuntimeTree!.Root);
-        Assert.True(family is { Length: > 0 }, DumpNode(analysis.SemanticRegex.RuntimeTree.Root));
+        var family = Utf8OwnedRequiredLiterals.FindBestRequiredLiterals(analysis.SemanticRegex.RuntimeTree!.Root);
+        Assert.True(family.Alternatives is { Length: > 1 }, DumpNode(analysis.SemanticRegex.RuntimeTree.Root));
 
         var regex = new Utf8Regex(pattern, options: RegexOptions.CultureInvariant);
 

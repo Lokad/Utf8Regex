@@ -18,7 +18,7 @@ internal static class Utf8OwnedRequiredLiterals
         internal int NextChild;
     }
 
-    public static byte[][]? FindBestRequiredLiteralFamily(Utf8TreeNode node)
+    public static (byte[]? Literal, byte[][]? Alternatives) FindBestRequiredLiterals(Utf8TreeNode node)
     {
         using var scope = Utf8ConstructionScope.Enter();
         var budget = scope.Budget;
@@ -28,15 +28,15 @@ internal static class Utf8OwnedRequiredLiterals
         (byte[]? literal, byte[][]? family) = top.Kind == Utf8TreeNodeKind.Alternate
             ? (null, UnionCleanBranches(top, budget, arena) ?? BestCommonFamily(top, budget, arena))
             : Collect(node, budget, arena);
-        if (literal is null && family is null) return null;
+        if (literal is null && family is null) return default;
+        if (family is [var member]) literal = member;
         // Candidate arrays remain scratch. Copy only the selected family into a
         // transferred payload, admitting overlap with the still-live candidates.
-        var result = budget.AllocateArray<byte[]>(family?.Length ?? 1, false);
+        var alternatives = family is { Length: > 1 } ? budget.AllocateArray<byte[]>(family.Length, false) : null;
         budget.Checkpoint();
-        if (literal is not null) result[0] = literal;
-        else family.AsSpan().CopyTo(result);
+        if (alternatives is not null) family.AsSpan().CopyTo(alternatives);
         scope.Complete();
-        return result;
+        return (literal, alternatives);
 
         static bool PreferFamily(ReadOnlySpan<byte[]> candidate, Utf8ConstructionBudget budget,
             ref long bestScore, ref byte? bestAscii)

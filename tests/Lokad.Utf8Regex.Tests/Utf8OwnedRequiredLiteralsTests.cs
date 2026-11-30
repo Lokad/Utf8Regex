@@ -26,17 +26,17 @@ public sealed class Utf8OwnedRequiredLiteralsTests
         {
             var tree = Utf8OwnedTreeParser.TryParse(row.Pattern, options);
             Assert.NotNull(tree);
-            Assert.Equal(row.Family?.Select(Encoding.UTF8.GetBytes).ToArray(), Utf8OwnedRequiredLiterals.FindBestRequiredLiteralFamily(tree.Root));
+            AssertSelection(row.Family, Utf8OwnedRequiredLiterals.FindBestRequiredLiterals(tree.Root));
         }
         foreach (var text in new[] { "\ud800", "a\udfff", "ab", "K", "😀" })
         {
             var node = Utf8TreeNode.Create(Utf8TreeNodeKind.Multi, RegexOptions.IgnoreCase, text);
-            Assert.Null(Utf8OwnedRequiredLiterals.FindBestRequiredLiteralFamily(node));
+            Assert.Equal(default, Utf8OwnedRequiredLiterals.FindBestRequiredLiterals(node));
         }
         var invalid = Utf8TreeNode.Create(Utf8TreeNodeKind.One, RegexOptions.None, '\ud800');
-        Assert.Null(Utf8OwnedRequiredLiterals.FindBestRequiredLiteralFamily(invalid));
+        Assert.Equal(default, Utf8OwnedRequiredLiterals.FindBestRequiredLiterals(invalid));
         var identity = Utf8TreeNode.Create(Utf8TreeNodeKind.Multi, RegexOptions.IgnoreCase, "123!");
-        Assert.Equal(new[] { "123!"u8.ToArray() }, Utf8OwnedRequiredLiterals.FindBestRequiredLiteralFamily(identity));
+        AssertSelection(["123!"], Utf8OwnedRequiredLiterals.FindBestRequiredLiterals(identity));
     }
 
     [Fact]
@@ -67,9 +67,10 @@ public sealed class Utf8OwnedRequiredLiteralsTests
             var tree = native ? Utf8OwnedTreeParser.TryParse(Encoding.UTF8.GetBytes(row.Pattern), options, out _)
                 : Utf8OwnedTreeParser.TryParse(row.Pattern, options);
             Assert.NotNull(tree);
-            var family = Utf8OwnedRequiredLiterals.FindBestRequiredLiteralFamily(tree.Root);
-            if (family is null) continue;
-            Assert.NotEmpty(family);
+            var (literal, alternatives) = Utf8OwnedRequiredLiterals.FindBestRequiredLiterals(tree.Root);
+            if (literal is null && alternatives is null) continue;
+            if (literal is not null) Assert.NotEmpty(literal);
+            else Assert.True(alternatives is { Length: > 1 });
             var program = Utf8OwnedTreeSliceLowerer.TryLower(tree, options);
             Assert.NotNull(program);
             var starts = new int[program.GroupCount];
@@ -87,8 +88,9 @@ public sealed class Utf8OwnedRequiredLiteralsTests
                 // An assertion can read context outside the consumed range.
                 var value = program.SawLookaround ? input.AsSpan() :
                     input.AsSpan(Math.Min(boundary, match.EndIndex), Math.Abs(boundary - match.EndIndex));
-                var covered = false;
-                foreach (var member in family) if (value.IndexOf(member) >= 0) { covered = true; break; }
+                var covered = literal is not null && value.IndexOf(literal) >= 0;
+                if (alternatives is not null)
+                    foreach (var member in alternatives) if (value.IndexOf(member) >= 0) { covered = true; break; }
                 Assert.True(covered, $"Uncovered required family: {row.Pattern} / {options}: {Encoding.UTF8.GetString(value)}");
             }
         }
@@ -272,6 +274,13 @@ public sealed class Utf8OwnedRequiredLiteralsTests
     {
         var parsed = Utf8OwnedTreeParser.TryParse(pattern, options);
         Assert.NotNull(parsed);
-        Assert.Equal(expected?.Select(Encoding.UTF8.GetBytes).ToArray(), Utf8OwnedRequiredLiterals.FindBestRequiredLiteralFamily(parsed.Root));
+        AssertSelection(expected, Utf8OwnedRequiredLiterals.FindBestRequiredLiterals(parsed.Root));
+    }
+
+    private static void AssertSelection(string[]? expected, (byte[]? Literal, byte[][]? Alternatives) selection)
+    {
+        Assert.Equal(expected is [var literal] ? Encoding.UTF8.GetBytes(literal) : null, selection.Literal);
+        Assert.Equal(expected is { Length: > 1 } ? expected.Select(Encoding.UTF8.GetBytes).ToArray() : null,
+            selection.Alternatives);
     }
 }

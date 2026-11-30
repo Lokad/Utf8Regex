@@ -19,7 +19,7 @@ internal static class Utf8FrontEndSearchAnalyzer
         var root = tree.Root;
         var invariantIgnoreCase = UsesInvariantIgnoreCase(options);
         var (width, fixedLiteral) = Utf8OwnedFindOptimizations.MeasureByteFacts(root, !invariantIgnoreCase);
-        TrySelectRequiredLiteralPrefilter(root, out var requiredLiteral, out var requiredAlternatives);
+        var (requiredLiteral, requiredAlternatives) = Utf8OwnedRequiredLiterals.FindBestRequiredLiterals(root);
         TrySelectBoundaryRequirements(root, out var leadingBoundary, out var trailingBoundary);
         var facts = new Utf8SearchFacts
         {
@@ -228,32 +228,6 @@ internal static class Utf8FrontEndSearchAnalyzer
             _ => Utf8SearchKind.None,
         };
         return kind != Utf8SearchKind.None;
-    }
-
-    private static bool TrySelectRequiredLiteralPrefilter(
-        Utf8TreeNode root,
-        out byte[]? literalUtf8,
-        out byte[][]? alternateLiteralsUtf8)
-    {
-        literalUtf8 = null;
-        alternateLiteralsUtf8 = null;
-
-        var requiredFamily = Utf8OwnedRequiredLiterals.FindBestRequiredLiteralFamily(root);
-        if (requiredFamily is not { Length: > 0 })
-        {
-            return false;
-        }
-
-        // The producer proves whole-family coverage and complete exact scalars.
-        // Its admitted UTF-8 payloads retain that proof without re-encoding.
-        if (requiredFamily.Length == 1)
-        {
-            literalUtf8 = requiredFamily[0];
-            return literalUtf8.Length > 0;
-        }
-
-        alternateLiteralsUtf8 = requiredFamily;
-        return true;
     }
 
     private static Utf8TreeNode UnwrapStructuralNode(Utf8TreeNode node)

@@ -30,8 +30,6 @@ public sealed class Utf8OwnedSearchContinuationTests
         // Existing independent shallow fact pins define selection semantics.
         // Extra wrappers exercise the complete analyzer and required families.
         Assert.Equal(Snapshot(Utf8FrontEndSearchAnalyzer.Analyze(shallow)), Snapshot(Utf8FrontEndSearchAnalyzer.Analyze(deep)));
-        Assert.Equal(Utf8OwnedRequiredLiterals.FindBestRequiredLiteralFamily(shallow.RuntimeTree!.Root),
-            Utf8OwnedRequiredLiterals.FindBestRequiredLiteralFamily(deep.RuntimeTree!.Root));
     }
 
     private static Utf8SemanticRegex Semantic(string pattern, RegexOptions options, Utf8TreeNodeKind kind, int depth)
