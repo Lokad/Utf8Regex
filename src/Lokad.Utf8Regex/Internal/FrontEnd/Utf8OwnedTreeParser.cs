@@ -46,7 +46,18 @@ internal static class Utf8OwnedTreeParser
                     budget.Checkpoint();
                     // Advance updates the current slot before the stack can grow or pop.
                     var suspended = Advance(ref context, ref frames.Peek(), out var child);
-                    if (suspended) frames.Push(child);
+                    if (suspended)
+                    {
+                        // An ordinary root group suspends the current pair for
+                        // the group, its alternation and its first concatenation.
+                        // Skip straight to the usual eight-slot growth extent.
+                        var next = context.State.Position + 1;
+                        var capacity = child.Production == OwnedParseProduction.Group && frames.Count == 2 &&
+                            next < pattern.Length && pattern[next] != '?' &&
+                            !budget.HasMemoryAllowance && budget.MaximumBytes == Utf8ConstructionScope.DefaultBufferBytes &&
+                            budget.MaximumDepth - budget.Depth >= 3 ? 8 : 0;
+                        frames.Push(child, capacity);
+                    }
                     else frames.Pop();
                 }
             }

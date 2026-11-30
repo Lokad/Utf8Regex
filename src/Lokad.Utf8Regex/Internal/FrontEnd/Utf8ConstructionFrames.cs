@@ -33,10 +33,15 @@ internal readonly struct Utf8ConstructionFrames<T>(Utf8ConstructionBuffer<T> fra
     internal T this[int index] { get => frames[index]; set => frames[index] = value; }
     internal ref T Peek() => ref frames.Peek();
 
-    internal void Push(T child)
+    internal void Push(T child, int knownCapacity = 0)
     {
         budget.EnterDepth();
-        try { frames.Push(child); }
+        try
+        {
+            if (knownCapacity > frames.Capacity && budget.AvailableArrayCapacity<T>() >= knownCapacity)
+                frames.EnsureCapacity(knownCapacity);
+            frames.Push(child);
+        }
         catch { budget.LeaveDepth(); throw; }
     }
 
