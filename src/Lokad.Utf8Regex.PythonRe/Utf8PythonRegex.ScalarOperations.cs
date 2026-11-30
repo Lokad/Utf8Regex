@@ -7,15 +7,6 @@ namespace Lokad.Utf8Regex.PythonRe;
 /// <summary>Shared scalar discovery for Python global operations.</summary>
 public sealed partial class Utf8PythonRegex
 {
-    private PythonReScalarMatchCursor CreateScalarCursor(ReadOnlySpan<byte> input, int startOffsetInBytes,
-        CancellationToken cancellationToken, int kind = 0, IUtf8MemoryAllowance? workingMemoryAllowance = null)
-    {
-        ValidateScalarStartOffset(input, startOffsetInBytes);
-        var invocation = CreateInvocation(cancellationToken, workingMemoryAllowance);
-        return new PythonReScalarMatchCursor(input, ScalarProgram,
-            startOffsetInBytes, MatchTimeout, _utf8Regex, this, invocation, prepareSearch: kind == 0);
-    }
-
     private static void ValidateScalarStartOffset(ReadOnlySpan<byte> input, int startOffsetInBytes)
     {
         if (!Utf8BytePosition.IsScalarBoundary(input, startOffsetInBytes))
@@ -23,7 +14,7 @@ public sealed partial class Utf8PythonRegex
     }
 
     private bool IsMatchScalar(ReadOnlySpan<byte> input, int startOffsetInBytes,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken, out Utf8ExecutionDeadline deadline)
     {
         var program = ScalarProgram;
         var prepared = _utf8Regex;
@@ -35,6 +26,7 @@ public sealed partial class Utf8PythonRegex
         {
             ValidateScalarStartOffset(input, startOffsetInBytes);
             var invocation = CreateInvocation(cancellationToken);
+            deadline = invocation.Budget.Deadline;
             try
             {
                 Utf8InvocationOutput.Checkpoint(new Utf8InvocationBufferControl(ref invocation));
@@ -75,6 +67,7 @@ public sealed partial class Utf8PythonRegex
         // A one-shot search needs no cursor return or copy of its inline state.
         var state = default(PythonReScalarMatchState);
         InitializeInvocation(out state.WorkingInvocation, cancellationToken);
+        deadline = state.WorkingInvocation.Budget.Deadline;
         state.Initialize(input, program, startOffsetInBytes, MatchTimeout, this, prepared);
         try
         {
@@ -127,9 +120,13 @@ public sealed partial class Utf8PythonRegex
     private const int SmallSplitLimit = 8;
 
     private Utf8PythonCaptureRange[] SplitRangesScalar(ReadOnlySpan<byte> input, int maxSplit,
-        int startOffsetInBytes, CancellationToken cancellationToken)
+        int startOffsetInBytes, CancellationToken cancellationToken, out Utf8ExecutionDeadline deadline)
     {
-        var cursor = CreateScalarCursor(input, startOffsetInBytes, cancellationToken);
+        ValidateScalarStartOffset(input, startOffsetInBytes);
+        var initialInvocation = CreateInvocation(cancellationToken);
+        deadline = initialInvocation.Budget.Deadline;
+        var cursor = new PythonReScalarMatchCursor(input, ScalarProgram,
+            startOffsetInBytes, MatchTimeout, _utf8Regex, this, initialInvocation);
         ref var invocation = ref cursor.WorkingInvocation;
         var groups = CaptureGroupCount;
         Utf8InvocationResultBuffer<Utf8PythonCaptureRange> parts = default;

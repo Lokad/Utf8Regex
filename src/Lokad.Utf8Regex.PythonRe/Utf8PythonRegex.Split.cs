@@ -1,3 +1,5 @@
+using Lokad.Utf8Regex.Internal.Execution;
+
 namespace Lokad.Utf8Regex.PythonRe;
 
 // split entry points, split from the Python facade along the split ownership boundary.
@@ -11,8 +13,14 @@ public sealed partial class Utf8PythonRegex
         CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        using var programUse = EnterProgramUse();
-        return SplitRangesScalar(input, maxSplit, startOffsetInBytes, cancellationToken);
+        var programMemory = _programMemory;
+        programMemory?.AcquireUse();
+        Utf8PythonCaptureRange[] result;
+        Utf8ExecutionDeadline deadline;
+        try { result = SplitRangesScalar(input, maxSplit, startOffsetInBytes, cancellationToken, out deadline); }
+        finally { programMemory?.ReleaseUse(); }
+        if (programMemory is not null) CheckAfterRefunds(deadline, cancellationToken);
+        return result;
     }
 
 

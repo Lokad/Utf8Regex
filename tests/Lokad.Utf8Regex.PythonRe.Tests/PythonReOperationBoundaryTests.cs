@@ -10,6 +10,88 @@ public sealed class PythonReOperationBoundaryTests
     [InlineData(false, true)]
     [InlineData(true, false)]
     [InlineData(true, true)]
+    public void FundedOperationsObserveInterruptionAtTheirLastRefund(bool closeProgram, bool expire)
+    {
+        foreach (var operation in new[] { "IsMatch", "Count", "SplitRanges", "Subn", "SubnRetained" })
+        {
+            var lastRefund = Run(operation, interruptOnRefund: 0);
+            Assert.True(lastRefund > 0, operation);
+            Run(operation, interruptOnRefund: lastRefund);
+        }
+
+        int Run(string operation, int interruptOnRefund)
+        {
+            long ticks = 0;
+            using var clock = Utf8ExecutionDeadline.UseClockForDiagnostics(() => ticks);
+            using var token = new CancellationTokenSource();
+            var timeout = TimeSpan.FromMilliseconds(20);
+            var account = new PythonReSharedWorkingAllowanceTests.Allowance(1 << 20);
+            Assert.True(account.TryReserve(17));
+            using var regex = Utf8PythonRegex.Compile("(a*)"u8, policy: new()
+            {
+                MatchTimeout = timeout,
+                ProgramMemoryAllowance = account
+            });
+            using var earlier = regex.SubnRetained("a"u8, "x"u8);
+            var held = account.Used;
+            if (closeProgram) account.AfterGrant = regex.Dispose;
+            var refunds = 0;
+            account.AfterRelease = () =>
+            {
+                if (++refunds != interruptOnRefund) return;
+                if (expire) ticks = 50;
+                else token.Cancel();
+            };
+
+            Utf8PythonRetainedSubnResult? returned = null;
+            var result = 0;
+            var failure = Record.Exception(() => result = operation switch
+            {
+                "IsMatch" => regex.IsMatch("a"u8, cancellationToken: token.Token) ? 1 : 0,
+                "Count" => regex.Count("a"u8, cancellationToken: token.Token),
+                "SplitRanges" => regex.SplitRanges("a"u8, cancellationToken: token.Token).Length,
+                "Subn" => regex.Subn("a"u8, "x"u8, cancellationToken: token.Token).ReplacementCount,
+                _ => (returned = regex.SubnRetained("a"u8, "x"u8, cancellationToken: token.Token)).Result.ReplacementCount
+            });
+            account.AfterGrant = account.AfterRelease = null;
+            returned?.Dispose();
+
+            if (interruptOnRefund == 0)
+            {
+                Assert.Null(failure);
+                Assert.Equal(operation switch { "IsMatch" => 1, "SplitRanges" => 5, _ => 2 }, result);
+            }
+            else
+            {
+                Assert.True(refunds >= interruptOnRefund, operation);
+                Assert.Equal(0, result);
+                if (expire)
+                {
+                    var error = Assert.IsType<RegexMatchTimeoutException>(failure);
+                    Assert.Equal(timeout, error.MatchTimeout);
+                    Assert.Equal("(a*)", error.Pattern);
+                    Assert.Empty(error.Input);
+                }
+                else Assert.Equal(token.Token, Assert.IsType<OperationCanceledException>(failure).CancellationToken);
+            }
+
+            var remaining = 17 + earlier.ChargedBytes;
+            Assert.Equal(closeProgram ? remaining : held, account.Used);
+            regex.Dispose();
+            Assert.Equal(remaining, account.Used);
+            Assert.True(earlier.Result.ResultBytes.AsSpan().SequenceEqual("xx"u8));
+            earlier.Dispose();
+            Assert.Equal(17UL, account.Used);
+            account.Release(17);
+            return refunds;
+        }
+    }
+
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
     public void FinalPublicPollPreservesTimeoutDiagnosticsAndOriginalToken(bool expire, bool funded)
     {
         const string pattern = "([a-z]+)-([0-9]+)";

@@ -124,9 +124,9 @@ public sealed partial class Utf8PythonRegex
         return true;
     }
 
-    private int CountPreparedLiteral(Utf8Regex prepared, ReadOnlySpan<byte> input, int startOffsetInBytes, CancellationToken cancellationToken)
+    private int CountPreparedLiteral(Utf8Regex prepared, ReadOnlySpan<byte> input, int startOffsetInBytes,
+        ref Utf8SliceInvocation invocation)
     {
-        var invocation = CreateInvocation(cancellationToken);
         try
         {
             var count = prepared.CountForResult(input, startOffsetInBytes, ref invocation);

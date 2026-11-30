@@ -1,4 +1,3 @@
-using System.Text.RegularExpressions;
 using Lokad.Utf8Regex.Internal.Execution;
 using Lokad.Utf8Regex.Internal.Input;
 
@@ -17,16 +16,23 @@ public sealed partial class Utf8PythonRegex
     public bool IsMatch(ReadOnlySpan<byte> input, int startOffsetInBytes = 0, CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        return IsMatchCore(input, startOffsetInBytes, cancellationToken);
-    }
-
-    private bool IsMatchCore(ReadOnlySpan<byte> input, int startOffsetInBytes, CancellationToken cancellationToken)
-    {
-        using var programUse = EnterProgramUse();
-        if (_canUseZeroOffsetUtf8SearchValueFastPath && startOffsetInBytes == 0 &&
-            !HasFiniteExecutionLimits && !cancellationToken.CanBeCanceled && MatchTimeout == Timeout.InfiniteTimeSpan && _utf8Regex is not null)
-            return _utf8Regex.IsMatch(input, cancellationToken);
-        return IsMatchScalar(input, startOffsetInBytes, cancellationToken);
+        var programMemory = _programMemory;
+        programMemory?.AcquireUse();
+        bool result;
+        Utf8ExecutionDeadline deadline;
+        try
+        {
+            if (_canUseZeroOffsetUtf8SearchValueFastPath && startOffsetInBytes == 0 &&
+                !HasFiniteExecutionLimits && !cancellationToken.CanBeCanceled && MatchTimeout == Timeout.InfiniteTimeSpan && _utf8Regex is not null)
+            {
+                deadline = Utf8ExecutionDeadline.Infinite;
+                result = _utf8Regex.IsMatch(input, cancellationToken);
+            }
+            else result = IsMatchScalar(input, startOffsetInBytes, cancellationToken, out deadline);
+        }
+        finally { programMemory?.ReleaseUse(); }
+        if (programMemory is not null) CheckAfterRefunds(deadline, cancellationToken);
+        return result;
     }
 
     private Utf8PythonValueMatch SearchCore(ReadOnlySpan<byte> input, int startOffsetInBytes,
@@ -90,22 +96,9 @@ public sealed partial class Utf8PythonRegex
             }
             finally { programMemory?.ReleaseUse(); }
 
-            // A host refund can interrupt even after matching and slot projection finish.
             if (programMemory is not null || workingMemoryAllowance is not null)
-            {
-                cancellationToken.ThrowIfCancellationRequested();
-                if (!deadline.IsInfinite)
-                {
-                    deadline.CheckNow();
-                    cancellationToken.ThrowIfCancellationRequested();
-                }
-            }
+                CheckAfterRefunds(deadline, cancellationToken);
             return result;
-        }
-        catch (Utf8ExecutionDeadlineExpiredException)
-        {
-            output.Clear();
-            throw new RegexMatchTimeoutException(string.Empty, Pattern, MatchTimeout);
         }
         catch { output.Clear(); throw; }
     }
@@ -134,24 +127,29 @@ public sealed partial class Utf8PythonRegex
         return MaterializeNativeMatchValue(input, startOffsetInBytes, kind, ref invocation);
     }
 
-    private int CountCore(ReadOnlySpan<byte> input, int startOffsetInBytes, CancellationToken cancellationToken)
+    private int CountCore(ReadOnlySpan<byte> input, int startOffsetInBytes,
+        CancellationToken cancellationToken, out Utf8ExecutionDeadline deadline)
     {
-        using var programUse = EnterProgramUse();
         Utf8BytePosition.CreateScalarChecked(input, startOffsetInBytes, nameof(startOffsetInBytes));
         // The native rendering intentionally has exact references. Other shapes
         // keep lexical profile comparison, apart from the proven exact literal.
         if (_canUseZeroOffsetUtf8SearchValueFastPath && startOffsetInBytes == 0 &&
             !HasFiniteExecutionLimits && !cancellationToken.CanBeCanceled && MatchTimeout == Timeout.InfiniteTimeSpan && _utf8Regex is not null)
+        {
+            deadline = Utf8ExecutionDeadline.Infinite;
             return _utf8Regex.Count(input, cancellationToken);
+        }
+        var invocation = CreateInvocation(cancellationToken);
+        deadline = invocation.Budget.Deadline;
         // Count discards captures. Complete native eligibility proves the whole
         // match even when the returned-capture iteration classifier declines it.
         if (_utf8Regex is { } prepared && prepared.CanCountNativeLiteralForResult)
-            return CountPreparedLiteral(prepared, input, startOffsetInBytes, cancellationToken);
-        return CountOwnedSlicePythonStyle(input, startOffsetInBytes, ScalarProgram, cancellationToken);
+            return CountPreparedLiteral(prepared, input, startOffsetInBytes, ref invocation);
+        return CountOwnedSlicePythonStyle(input, startOffsetInBytes, ScalarProgram, ref invocation);
     }
 
     private int CountOwnedSlicePythonStyle(ReadOnlySpan<byte> input, int startOffsetInBytes,
-        Utf8SliceProgram program, CancellationToken cancellationToken)
+        Utf8SliceProgram program, ref Utf8SliceInvocation invocation)
     {
         // Count observes no captures. Reuse the retained Core's dependency proof
         // for iteration-compatible roots, but execute this profile's program:
@@ -159,10 +157,10 @@ public sealed partial class Utf8PythonRegex
         // and nullable progression retain their capture cursor.
         if (!program.CanMatchEmpty && (program.GroupCount == 0 || Utf8SliceRunner.CanCountTerminalScalar(program) ||
             _canUseUtf8IterationFastPath && _utf8Regex is { CanOmitValueCaptureSlots: true }))
-            return CountNonEmptyScalar(input, startOffsetInBytes, program, cancellationToken);
+            return CountNonEmptyScalar(input, startOffsetInBytes, program, ref invocation);
         var cursor = new PythonReScalarMatchCursor(input, program,
             startOffsetInBytes, MatchTimeout, _utf8Regex, this,
-            CreateInvocation(cancellationToken));
+            invocation);
         try
         {
             var count = 0;
@@ -178,9 +176,8 @@ public sealed partial class Utf8PythonRegex
     }
 
     private int CountNonEmptyScalar(ReadOnlySpan<byte> input, int startOffsetInBytes,
-        Utf8SliceProgram program, CancellationToken cancellationToken)
+        Utf8SliceProgram program, ref Utf8SliceInvocation invocation)
     {
-        var invocation = CreateInvocation(cancellationToken);
         try
         {
             Utf8InvocationOutput.Checkpoint(new Utf8InvocationBufferControl(ref invocation));
@@ -216,7 +213,14 @@ public sealed partial class Utf8PythonRegex
     public int Count(ReadOnlySpan<byte> input, int startOffsetInBytes = 0, CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        return CountCore(input, startOffsetInBytes, cancellationToken);
+        var programMemory = _programMemory;
+        programMemory?.AcquireUse();
+        int result;
+        Utf8ExecutionDeadline deadline;
+        try { result = CountCore(input, startOffsetInBytes, cancellationToken, out deadline); }
+        finally { programMemory?.ReleaseUse(); }
+        if (programMemory is not null) CheckAfterRefunds(deadline, cancellationToken);
+        return result;
     }
 
 }

@@ -167,6 +167,7 @@ public sealed class PythonReSharedWorkingAllowanceTests
         private int _reservations;
         private int _refusals;
         internal Action? AfterGrant { get; set; }
+        internal Action? AfterRelease { get; set; }
         internal ulong Maximum { get { lock (_gate) return _maximum; } set { lock (_gate) _maximum = value; } }
         internal ulong Used { get { lock (_gate) return _used; } }
         internal ulong Peak { get { lock (_gate) return _peak; } }
@@ -188,6 +189,7 @@ public sealed class PythonReSharedWorkingAllowanceTests
                 if (bytes > _used) throw new InvalidOperationException("Refund exceeds the caller's funded storage.");
                 _used -= bytes;
             }
+            AfterRelease?.Invoke();
         }
     }
 }

@@ -207,17 +207,36 @@ public sealed partial class Utf8PythonRegex
         out Utf8PythonRetainedSubnResult? retained, bool retain = false)
     {
         retained = null;
-        using var programUse = EnterProgramUse();
-        Utf8BytePosition.CreateScalarChecked(input, startOffsetInBytes, nameof(startOffsetInBytes));
-        var invocation = CreateInvocation(cancellationToken);
-        var scalarPlan = GetReplacementPlan(input, replacement, ref invocation, cancellationToken, out var memoryUse);
-        using var planUse = memoryUse;
-        if (TryReplaceViaUtf8Literal(input, scalarPlan, count, startOffsetInBytes, ref invocation,
-            out var literalBytes, out var literalCount, out retained, retain))
-            return new Utf8PythonSubnUtf8Result { ResultBytes = literalBytes, ReplacementCount = literalCount };
-        SubstituteScalar(input, scalarPlan, count, startOffsetInBytes, invocation,
-            out var scalarResult, out retained, retain);
-        return scalarResult;
+        var programMemory = _programMemory;
+        programMemory?.AcquireUse();
+        try
+        {
+            Utf8PythonSubnUtf8Result result;
+            Utf8ExecutionDeadline deadline;
+            try
+            {
+                Utf8BytePosition.CreateScalarChecked(input, startOffsetInBytes, nameof(startOffsetInBytes));
+                var invocation = CreateInvocation(cancellationToken);
+                deadline = invocation.Budget.Deadline;
+                var scalarPlan = GetReplacementPlan(input, replacement, ref invocation, cancellationToken, out var memoryUse);
+                using var planUse = memoryUse;
+                if (TryReplaceViaUtf8Literal(input, scalarPlan, count, startOffsetInBytes, ref invocation,
+                    out var literalBytes, out var literalCount, out retained, retain))
+                    result = new Utf8PythonSubnUtf8Result { ResultBytes = literalBytes, ReplacementCount = literalCount };
+                else
+                    SubstituteScalar(input, scalarPlan, count, startOffsetInBytes, invocation, out result, out retained, retain);
+            }
+            finally { programMemory?.ReleaseUse(); }
+            if (programMemory is not null) CheckAfterRefunds(deadline, cancellationToken);
+            return result;
+        }
+        catch
+        {
+            // A receipt prepared by the worker still belongs to this call until publication.
+            retained?.Dispose();
+            retained = null;
+            throw;
+        }
     }
 
 }
