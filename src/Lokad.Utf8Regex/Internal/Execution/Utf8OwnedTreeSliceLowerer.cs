@@ -49,6 +49,13 @@ internal static class Utf8OwnedTreeSliceLowerer
         Utf8ConstructionArena arena, Utf8ScalarCaseBehavior caseBehavior,
         ref bool hasBalancing, ref bool hasCaptureWritingLazyRange)
     {
+        if (root.ChildCount == 0)
+        {
+            Utf8ConstructionScope.Checkpoint();
+            return ConvertNode(root, catalog, 0, [], false, arena, caseBehavior,
+                ref hasBalancing, ref hasCaptureWritingLazyRange);
+        }
+
         using var frames = new Utf8ConstructionBuffer<(Utf8TreeNode Node, int Depth, int NextChild, int ChildStart, bool ChildWritesCaptures)>(arena.Budget);
         using var children = new Utf8ConstructionBuffer<Utf8SliceNode?>(arena.Budget);
         Utf8SliceNode? singleChild = null;
@@ -59,19 +66,34 @@ internal static class Utf8OwnedTreeSliceLowerer
             ref var frame = ref frames.Peek();
             var node = frame.Node;
             var childCount = node.ChildCount;
+            Utf8SliceNode? lowered;
+            bool captures;
             if (frame.NextChild < childCount)
             {
-                frames.Push((node.Child(frame.NextChild++), frame.Depth + 1, 0, children.Count, false));
-                continue;
+                var child = node.Child(frame.NextChild++);
+                var depth = frame.Depth + 1;
+                if (child.ChildCount != 0)
+                {
+                    frames.Push((child, depth, 0, children.Count, false));
+                    continue;
+                }
+
+                Utf8ConstructionScope.Checkpoint();
+                lowered = ConvertNode(child, catalog, depth, [], false, arena, caseBehavior,
+                    ref hasBalancing, ref hasCaptureWritingLazyRange);
+                captures = WritesCapture(child);
             }
-            var childStart = frame.ChildStart;
-            var captures = frame.ChildWritesCaptures || node.Kind == Utf8TreeNodeKind.Capture && (node.M > 0 || node.N >= 0);
-            var loweredChildren = childCount == 1 ? new ReadOnlySpan<Utf8SliceNode?>(in singleChild) : children.Span[childStart..];
-            var lowered = ConvertNode(node, catalog, frame.Depth, loweredChildren, frame.ChildWritesCaptures, arena, caseBehavior,
-                ref hasBalancing, ref hasCaptureWritingLazyRange);
-            frames.Pop();
-            if (frames.Count == 0) return lowered;
-            if (children.Count != childStart) children.Truncate(childStart);
+            else
+            {
+                var childStart = frame.ChildStart;
+                captures = frame.ChildWritesCaptures || WritesCapture(node);
+                var loweredChildren = childCount == 1 ? new ReadOnlySpan<Utf8SliceNode?>(in singleChild) : children.Span[childStart..];
+                lowered = ConvertNode(node, catalog, frame.Depth, loweredChildren, frame.ChildWritesCaptures, arena, caseBehavior,
+                    ref hasBalancing, ref hasCaptureWritingLazyRange);
+                frames.Pop();
+                if (frames.Count == 0) return lowered;
+                if (children.Count != childStart) children.Truncate(childStart);
+            }
             ref var parent = ref frames.Peek();
             parent.ChildWritesCaptures |= captures;
             // A unary parent resumes immediately. Siblings wait in source order.
@@ -82,6 +104,8 @@ internal static class Utf8OwnedTreeSliceLowerer
                 children.Add(lowered);
             }
         }
+
+        static bool WritesCapture(Utf8TreeNode node) => node.Kind == Utf8TreeNodeKind.Capture && (node.M > 0 || node.N >= 0);
 
         static Utf8SliceNode? ConvertNode(Utf8TreeNode node, Utf8CaptureCatalog catalog, int depth,
             ReadOnlySpan<Utf8SliceNode?> loweredChildren, bool childWritesCaptures,
