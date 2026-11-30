@@ -288,6 +288,18 @@ internal static class Utf8OwnedTreeSliceLowerer
             var data = scalarClass.Data.AsSpan();
             if (data.SequenceEqual([0, 2, 0, 0, 0x110000])) return new Utf8SliceNode.DotNode(true);
             if (data.SequenceEqual([1, 2, 0, '\n', '\n' + 1])) return new Utf8SliceNode.DotNode(false);
+            if (data is [var negated, 0, 1, 100 or -100])
+            {
+                Utf8ConstructionScope.Checkpoint();
+                var member = data[3] > 0 ? Utf8SliceShorthand.Space : Utf8SliceShorthand.NonSpace;
+                var members = arena.Allocate<Utf8SliceShorthand>(1, false);
+                members[0] = member;
+                var mask = arena.Allocate<byte>(16, true);
+                var (low, high) = WhitespaceBits(member);
+                BinaryPrimitives.WriteUInt64LittleEndian(mask, low);
+                BinaryPrimitives.WriteUInt64LittleEndian(mask.AsSpan(8), high);
+                return new Utf8SliceNode.SetNode(mask, negated != 0, members, foldCase);
+            }
             // A complete ASCII definition needs only the published mask.
             // The final endpoint cheaply screens the usual wider definitions.
             if (data.Length > 3 && data[^1] <= 128 && Utf8ScalarAsciiProjector.TryProjectPositiveAsciiDefinition(scalarClass, out var ascii))
@@ -314,6 +326,10 @@ internal static class Utf8OwnedTreeSliceLowerer
             }
             while (position < data.Length);
             return Utf8SliceClassProgram.Subtract(segments, arena);
+
+            static (ulong Low, ulong High) WhitespaceBits(Utf8SliceShorthand member) => member == Utf8SliceShorthand.Space
+                ? (Utf8AsciiBytePredicates.WhitespaceMask, 0UL)
+                : (~Utf8AsciiBytePredicates.WhitespaceMask, ulong.MaxValue);
 
             static Utf8SliceNode? DecodeSegment(ReadOnlySpan<int> data, ref int position, bool foldCase,
                 Utf8ScalarCaseBehavior caseBehavior, Utf8ConstructionArena arena)
@@ -384,12 +400,9 @@ internal static class Utf8OwnedTreeSliceLowerer
                     foreach (var member in members)
                     {
                         Utf8ConstructionScope.Checkpoint();
-                        if (member == Utf8SliceShorthand.Space) low |= Utf8AsciiBytePredicates.WhitespaceMask;
-                        else
-                        {
-                            low |= ~Utf8AsciiBytePredicates.WhitespaceMask;
-                            high = ulong.MaxValue;
-                        }
+                        var (memberLow, memberHigh) = WhitespaceBits(member);
+                        low |= memberLow;
+                        high |= memberHigh;
                     }
                     BinaryPrimitives.WriteUInt64LittleEndian(mask, low);
                     BinaryPrimitives.WriteUInt64LittleEndian(mask.AsSpan(8), high);
