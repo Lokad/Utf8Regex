@@ -36,7 +36,7 @@ internal struct Utf8InvocationResultLedger
         catch { control.ReleaseWorking(bytes); throw; }
     }
 
-    internal T[] AllocateArray<T>(int count, ref Utf8SliceInvocation invocation)
+    internal T[] AllocateArray<T>(int count, ref Utf8SliceInvocation invocation, bool checkAfterAllocation = true)
     {
         var bytes = Utf8ConstructionBudget.ArrayBytes<T>(count);
         Reserve(bytes, ref invocation);
@@ -47,7 +47,7 @@ internal struct Utf8InvocationResultLedger
             if (breach != Utf8ExecutionLimitKind.None)
                 throw new InvalidOperationException($"Owned output exceeded {breach}.");
             var result = count == 0 ? [] : new T[count];
-            Utf8InvocationOutput.Checkpoint(control);
+            if (checkAfterAllocation) Utf8InvocationOutput.Checkpoint(control);
             _reservedBytes += bytes;
             return result;
         }

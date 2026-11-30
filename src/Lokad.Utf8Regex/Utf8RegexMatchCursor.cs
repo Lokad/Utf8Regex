@@ -161,7 +161,7 @@ public sealed class Utf8RegexMatchCursor : IDisposable
                 completed = collectHistory
                     ? _workspace.Stacks.SnapshotHistory(_input, _catalog!.GroupNumbers, outcome.StartByte, outcome.EndByte,
                         ref results, ref _invocation)
-                    : SnapshotSlots(outcome, ref results);
+                    : SnapshotSlots(outcome, ref results, retain);
                 program.ObserveCaptureProofWork(ref _invocation);
             }
             Utf8RetainedRangeMatch? receipt = null;
@@ -260,9 +260,19 @@ public sealed class Utf8RegexMatchCursor : IDisposable
         _boundary = _nonBacktracking!.ResolveByteOffset(_input.Span, _position);
     }
 
-    private Utf8RangeMatch SnapshotSlots(Utf8SliceSearchOutcome outcome, ref Utf8InvocationResultLedger results)
+    private Utf8RangeMatch SnapshotSlots(Utf8SliceSearchOutcome outcome, ref Utf8InvocationResultLedger results, bool retain)
     {
         var numbers = _catalog!.GroupNumbers;
+        if (numbers.Length == 1)
+        {
+            // The one-element result is ready for the publication checkpoint
+            // after a single write. Hosted and retained output keeps its
+            // allocation checkpoint and refund ordering.
+            var range = results.AllocateArray<Utf8CaptureRange>(1, ref _invocation,
+                checkAfterAllocation: retain || _invocation.Ledger.HasMemoryAllowance || _invocation.CheckpointHook is not null);
+            range[0] = new(outcome.StartByte, outcome.EndByte);
+            return new(_input, range, null, numbers);
+        }
         var starts = _slots.Starts;
         var ends = _slots.Ends;
         var count = 1;
