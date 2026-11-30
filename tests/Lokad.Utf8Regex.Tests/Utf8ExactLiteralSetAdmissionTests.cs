@@ -67,9 +67,9 @@ public sealed class Utf8ExactLiteralSetAdmissionTests
         { var anchor = Assert.IsType<PreparedLiteralSetUniqueAnchor>(Property(search, "UniqueAnchor")); return SearchLoan(anchor.AnchorSearch) + Utf8ConstructionBudget.ArrayBytes<ushort>(256); }
         if (search.Strategy != PreparedLiteralSetStrategy.MultiLiteralTrie) return 0;
         var trie = Assert.IsType<PreparedMultiLiteralTrieSearch>(Property(search, "MultiLiteral"));
-        var nodes = Assert.IsType<PreparedMultiLiteralTrieNode[]>(typeof(PreparedMultiLiteralTrieSearch).GetField("_nodes", BindingFlags.Instance | BindingFlags.NonPublic)?.GetValue(trie));
-        return 256 + SearchLoan(trie.RootSearch) + Utf8ConstructionBudget.ArrayBytes<int>(256) + Utf8ConstructionBudget.ArrayBytes<PreparedMultiLiteralTrieNode>(nodes.Length)
-            + nodes.Aggregate(0ul, (sum, n) => sum + Utf8ConstructionBudget.ArrayBytes<byte>(n.Keys.Length) + Utf8ConstructionBudget.ArrayBytes<int>(n.Children.Length));
+        return 384 + SearchLoan(trie.RootSearch) + Utf8ConstructionBudget.ArrayBytes<int>(trie.RootMap.Length)
+            + Utf8ConstructionBudget.ArrayBytes<PreparedMultiLiteralTrieNode>(trie.StateCount)
+            + Utf8ConstructionBudget.ArrayBytes<byte>(trie.Keys.Length) + Utf8ConstructionBudget.ArrayBytes<int>(trie.Children.Length);
     }
 
     [Theory]

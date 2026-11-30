@@ -23,7 +23,7 @@ internal readonly partial struct PreparedMultiLiteralAutomatonSearch
             emptyRow.Clear();
             var (shortestLength, longestLength) = trie.StateCount == 0
                 ? InsertLiteralRows(literals, columns, emptyRow, states, transitions, budget)
-                : (trie.ShortestLength, CopyTrieRows(trie.Nodes, columns, emptyRow, states, transitions, budget));
+                : (trie.ShortestLength, CopyTrieRows(trie, columns, emptyRow, states, transitions, budget));
 
             // Each non-root state is queued once. The exact queue is temporary,
             // admitted before acquisition and released before final projection.
@@ -131,13 +131,16 @@ internal readonly partial struct PreparedMultiLiteralAutomatonSearch
         return (shortestLength, longestLength);
     }
 
-    private static int CopyTrieRows(ReadOnlySpan<PreparedMultiLiteralTrieNode> nodes, byte[] columns,
+    private static int CopyTrieRows(in PreparedMultiLiteralTrieSearch trie, byte[] columns,
         ReadOnlySpan<int> emptyRow, Utf8ConstructionBuffer<ConstructionState> states,
         Utf8ConstructionBuffer<int> transitions, Utf8ConstructionBudget budget)
     {
+        var nodes = trie.Nodes;
         states.EnsureCapacity(nodes.Length);
         transitions.EnsureCapacity(checked(nodes.Length * emptyRow.Length));
         var longestLength = 0;
+        var keys = trie.Keys;
+        var children = trie.Children;
         foreach (ref readonly var node in nodes)
         {
             budget.Checkpoint();
@@ -146,8 +149,9 @@ internal readonly partial struct PreparedMultiLiteralAutomatonSearch
             states.Add(new(0, node.TerminalOrder, node.TerminalLength, shortestOutput));
             var row = transitions.Count;
             transitions.AddRange(emptyRow);
-            for (var edge = 0; edge < node.Keys.Length; edge++)
-                transitions[row + columns[node.Keys[edge]]] = node.Children[edge];
+            var edgeEnd = node.EdgeStart + node.EdgeCount;
+            for (var edge = node.EdgeStart; edge < edgeEnd; edge++)
+                transitions[row + columns[keys[edge]]] = children[edge];
         }
         return longestLength;
     }

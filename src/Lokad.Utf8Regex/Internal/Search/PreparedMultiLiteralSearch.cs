@@ -1651,17 +1651,26 @@ internal readonly record struct PreparedMultiLiteralScanState(int NextStart, int
 
 internal readonly partial struct PreparedMultiLiteralTrieSearch
 {
-    private readonly PreparedMultiLiteralTrieNode[] _nodes;
+    // Keep the shared arrays behind one reference so other portfolios do not
+    // pay for additional fields when they carry an empty trie.
+    private sealed class Storage(PreparedMultiLiteralTrieNode[] nodes, byte[] keys, int[] children)
+    {
+        internal readonly PreparedMultiLiteralTrieNode[] Nodes = nodes;
+        internal readonly byte[] Keys = keys;
+        internal readonly int[] Children = children;
+    }
+
+    private readonly Storage? _storage;
 
     private PreparedMultiLiteralTrieSearch(
         PreparedByteSearch rootSearch,
         int[] rootMap,
-        PreparedMultiLiteralTrieNode[] nodes,
+        Storage? storage,
         int shortestLength)
     {
         RootSearch = rootSearch;
         RootMap = rootMap;
-        _nodes = nodes;
+        _storage = storage;
         ShortestLength = shortestLength;
     }
 
@@ -1671,8 +1680,10 @@ internal readonly partial struct PreparedMultiLiteralTrieSearch
 
     public int ShortestLength { get; }
 
-    internal int StateCount => _nodes?.Length ?? 0;
-    internal ReadOnlySpan<PreparedMultiLiteralTrieNode> Nodes => _nodes;
+    internal int StateCount => _storage?.Nodes.Length ?? 0;
+    internal ReadOnlySpan<PreparedMultiLiteralTrieNode> Nodes => _storage?.Nodes;
+    internal ReadOnlySpan<byte> Keys => _storage?.Keys;
+    internal ReadOnlySpan<int> Children => _storage?.Children;
 
     public int IndexOf(ReadOnlySpan<byte> input)
     {
@@ -1762,9 +1773,13 @@ internal readonly partial struct PreparedMultiLiteralTrieSearch
         var bestOrder = -1;
         var bestLength = 0;
         var offset = 1;
+        var storage = _storage!;
+        var nodes = storage.Nodes;
+        var keys = storage.Keys;
+        var children = storage.Children;
         while (true)
         {
-            var node = _nodes[nodeIndex];
+            var node = nodes[nodeIndex];
             if (node.TerminalOrder >= 0 && (bestOrder < 0 || node.TerminalOrder < bestOrder))
             {
                 bestOrder = node.TerminalOrder;
@@ -1776,13 +1791,13 @@ internal readonly partial struct PreparedMultiLiteralTrieSearch
                 break;
             }
 
-            var next = node.FindChild(input[index + offset]);
-            if (next < 0)
+            var edge = keys.AsSpan(node.EdgeStart, node.EdgeCount).BinarySearch(input[index + offset]);
+            if (edge < 0)
             {
                 break;
             }
 
-            nodeIndex = next;
+            nodeIndex = children[node.EdgeStart + edge];
             offset++;
         }
 
@@ -1798,27 +1813,4 @@ internal readonly partial struct PreparedMultiLiteralTrieSearch
 
 }
 
-internal readonly struct PreparedMultiLiteralTrieNode
-{
-    public PreparedMultiLiteralTrieNode(byte[] keys, int[] children, int terminalOrder, int terminalLength)
-    {
-        Keys = keys;
-        Children = children;
-        TerminalOrder = terminalOrder;
-        TerminalLength = terminalLength;
-    }
-
-    public byte[] Keys { get; }
-
-    public int[] Children { get; }
-
-    public int TerminalOrder { get; }
-
-    public int TerminalLength { get; }
-
-    public int FindChild(byte key)
-    {
-        var index = Array.BinarySearch(Keys, key);
-        return index >= 0 ? Children[index] : -1;
-    }
-}
+internal readonly record struct PreparedMultiLiteralTrieNode(int EdgeStart, int EdgeCount, int TerminalOrder, int TerminalLength);
