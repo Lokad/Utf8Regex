@@ -1249,7 +1249,7 @@ internal static class Utf8SliceLowerer
         var initialCapacity = directRootNullability.HasValue && hasDirectRepeat && !nonBacktracking &&
             !budget.HasMemoryAllowance && budget.MaximumDepth - budget.Depth >= 3 ? 4 : 1;
         using var frames = Utf8ConstructionFrames<EmissionFrame>.Create(
-            budget, new(root, true, rightToLeft, null, 0), initialCapacity);
+            budget, new(root, true, rightToLeft, null, null), initialCapacity);
         try
         {
             while (frames.Count != 0)
@@ -1263,7 +1263,7 @@ internal static class Utf8SliceLowerer
                 if (owner.Advance(ref frame, out var request))
                 {
                     frames.Push(new(request.Node, request.Program, request.RightToLeft,
-                        request.Program ? null : owner, request.LookaheadPolarity));
+                        request.Program ? null : owner, request.LookaheadPositive));
                     continue;
                 }
                 var node = frame.Root;
@@ -1536,20 +1536,21 @@ internal static class Utf8SliceLowerer
         }
     }
 
-    private readonly record struct EmissionRequest(Utf8SliceNode Node, bool Program, bool RightToLeft, int LookaheadPolarity);
+    private readonly record struct EmissionRequest(Utf8SliceNode Node, bool Program, bool RightToLeft, bool? LookaheadPositive = null);
 
-    private struct EmissionFrame(Utf8SliceNode root, bool program, bool rightToLeft, Lowering? owner, int lookaheadPolarity)
+    private struct EmissionFrame(Utf8SliceNode root, bool program, bool rightToLeft, Lowering? owner, bool? lookaheadPositive)
     {
         internal Utf8SliceNode Root = root;
-        internal bool Program = program;
-        internal bool RightToLeft = rightToLeft;
         internal Lowering? Owner = owner;
-        internal int LookaheadPolarity = lookaheadPolarity;
-        internal int Stage, Index, Mark, Jump, RepeatId, Opening;
-        internal long Minimum, Maximum;
-        internal bool NullableLoop;
         internal Utf8NonBacktrackingLoopScope? ParentScope;
         internal Utf8ConstructionBuffer<int>? Scratch;
+        internal long Minimum, Maximum;
+        internal int Index, Mark, Jump;
+        internal bool? LookaheadPositive = lookaheadPositive;
+        internal bool Program = program;
+        internal bool RightToLeft = rightToLeft;
+        internal byte Stage;
+        internal bool NullableLoop;
     }
 
     private static Utf8SliceProgram FinishLowering(Lowering lowerer, Utf8SliceNode root, bool isRoot,
@@ -1785,8 +1786,8 @@ internal static class Utf8SliceLowerer
         {
             request = default;
             var node = frame.Root;
-            if (frame.LookaheadPolarity != 0)
-                return EmitLookahead(node, frame.LookaheadPolarity == 1, ref frame, out request);
+            if (frame.LookaheadPositive is bool positive)
+                return EmitLookahead(node, positive, ref frame, out request);
             switch (node)
             {
                 case Utf8SliceNode.EmptyNode:
@@ -1847,7 +1848,7 @@ internal static class Utf8SliceLowerer
                             EmitLiteral(concatenatedLiteral.Value, concatenatedLiteral.FoldCase);
                             continue;
                         }
-                        request = new(child, false, MirrorExecute, 0);
+                        request = new(child, false, MirrorExecute);
                         return true;
                     }
                     break;
@@ -1880,7 +1881,7 @@ internal static class Utf8SliceLowerer
                             if (frame.Index + 1 < alternate.Branches.Length)
                                 Emit(new(Utf8SliceInstructionKind.Fork, 0, 0, 0, 0));
                             frame.Stage = 2;
-                            request = new(alternate.Branches[frame.Index], false, MirrorExecute, 0);
+                            request = new(alternate.Branches[frame.Index], false, MirrorExecute);
                             return true;
                         }
                         if (frame.Index + 1 < alternate.Branches.Length)
@@ -1948,7 +1949,7 @@ internal static class Utf8SliceLowerer
                                     NonBacktrackingScope = new(frame.ParentScope);
                                     frame.Stage = 5;
                                 }
-                                request = new(repeat.Body, false, false, 0);
+                                request = new(repeat.Body, false, false);
                                 return true;
                             }
                             frame.Stage = 2;
@@ -1987,7 +1988,7 @@ internal static class Utf8SliceLowerer
                             }
                             frame.Index++;
                             frame.Stage = 3;
-                            request = new(repeat.Body, false, false, 0);
+                            request = new(repeat.Body, false, false);
                             return true;
                         }
                         if (frame.Scratch is { } remainingExits)
@@ -2015,7 +2016,7 @@ internal static class Utf8SliceLowerer
                     {
                         if (frame.Index == repeat.Minimum) break;
                         frame.Index++;
-                        request = new(repeat.Body, false, false, 0);
+                        request = new(repeat.Body, false, false);
                         return true;
                     }
                     if (frame.Stage == 0 && !MirrorExecute && repeat is { Minimum: 0 or 1, Maximum: long.MaxValue, Lazy: false })
@@ -2038,7 +2039,7 @@ internal static class Utf8SliceLowerer
                             }
                             frame.Mark = Instructions.Count;
                             frame.Stage = 3;
-                            request = new(repeat.Body, false, false, 0);
+                            request = new(repeat.Body, false, false);
                             return true;
                         }
                     }
@@ -2074,7 +2075,7 @@ internal static class Utf8SliceLowerer
                                 Patch(frame.Mark, Instructions.Count);
                             }
                             frame.Stage = 1;
-                            request = new(repeat.Body, false, MirrorExecute, 0);
+                            request = new(repeat.Body, false, MirrorExecute);
                             return true;
                         }
                         Patch(repeat.Lazy ? frame.Jump : frame.Mark, Instructions.Count);
@@ -2082,11 +2083,11 @@ internal static class Utf8SliceLowerer
                     }
                     if (frame.Stage == 0)
                     {
-                        frame.RepeatId = RepeatCount++;
+                        frame.Index = RepeatCount++;
                         frame.Mark = Instructions.Count;
                         Emit(new(Utf8SliceInstructionKind.RepeatGreedy, 0, 0, 0, 0));
                         frame.Stage = 1;
-                        request = new(repeat.Body, false, MirrorExecute, 0);
+                        request = new(repeat.Body, false, MirrorExecute);
                         return true;
                     }
                     var stopBytes = FindGuardedRepeatStopBytes(repeat, frame.Mark);
@@ -2095,13 +2096,13 @@ internal static class Utf8SliceLowerer
                         GetFacts(repeat.Body).Minimum > 0;
                     Emit(new(Utf8SliceInstructionKind.RepeatEnd, frame.Mark, stopBytes, orderedBodyConsumes ? 1 : 0, 0));
                     var repeatExit = Instructions.Count;
-                    Emit(new(Utf8SliceInstructionKind.RepeatExit, frame.RepeatId, 0, 0, 0));
+                    Emit(new(Utf8SliceInstructionKind.RepeatExit, frame.Index, 0, 0, 0));
                     var repeatKind = repeat.Lazy ? Utf8SliceInstructionKind.RepeatLazy : Utf8SliceInstructionKind.RepeatGreedy;
                     if (repeat.GuardEmptyAfterMinimum && repeat.Minimum > 0 && repeat.Minimum < repeat.Maximum &&
                         GetFacts(repeat.Body).CanMatchEmpty)
                         repeatKind = repeat.Lazy ? Utf8SliceInstructionKind.RepeatLazyAfterMinimum : Utf8SliceInstructionKind.RepeatGreedyAfterMinimum;
                     Instructions[frame.Mark] = new(repeatKind,
-                        repeatExit, frame.RepeatId, unchecked((int)repeat.Minimum),
+                        repeatExit, frame.Index, unchecked((int)repeat.Minimum),
                         repeat.Maximum == long.MaxValue ? -1 : unchecked((int)repeat.Maximum));
                     break;
                 case Utf8SliceNode.DotNode dot:
@@ -2220,7 +2221,7 @@ internal static class Utf8SliceLowerer
                         GroupCount = Math.Max(GroupCount, Math.Max(balance.PopSlot + 1, balance.CaptureSlot + 1));
                         if (balance.CaptureSlot >= 0) Emit(new(Utf8SliceInstructionKind.BalanceStart, balance.PopSlot, balance.CaptureSlot, 0, 0));
                         frame.Stage = 1;
-                        request = new(balance.Body, false, MirrorExecute, 0);
+                        request = new(balance.Body, false, MirrorExecute);
                         return true;
                     }
                     Emit(new(Utf8SliceInstructionKind.BalancePop, balance.PopSlot, balance.CaptureSlot, 0, 0));
@@ -2231,7 +2232,7 @@ internal static class Utf8SliceLowerer
                         frame.Mark = Instructions.Count;
                         Emit(new(Utf8SliceInstructionKind.Fork, 0, 2, 0, 0));
                         frame.Stage = 1;
-                        request = new(atomic.Body, false, MirrorExecute, 0);
+                        request = new(atomic.Body, false, MirrorExecute);
                         return true;
                     }
                     Emit(new(Utf8SliceInstructionKind.AtomicCommit, 0, 0, 0, 0));
@@ -2255,19 +2256,19 @@ internal static class Utf8SliceLowerer
                                 frame.Mark = Instructions.Count;
                                 Emit(new(Utf8SliceInstructionKind.Fork, 0, 0, 0, 0));
                                 frame.Stage = 1;
-                                request = new(testBody, false, MirrorExecute, 1); return true;
+                                request = new(testBody, false, MirrorExecute, true); return true;
                             case 1:
                                 frame.Stage = 2;
-                                request = new(conditional.YesBody, false, MirrorExecute, 0); return true;
+                                request = new(conditional.YesBody, false, MirrorExecute); return true;
                             case 2:
                                 frame.Jump = Instructions.Count;
                                 Emit(new(Utf8SliceInstructionKind.Jump, 0, 0, 0, 0));
                                 Patch(frame.Mark, Instructions.Count);
                                 frame.Stage = 3;
-                                request = new(testBody, false, MirrorExecute, 2); return true;
+                                request = new(testBody, false, MirrorExecute, false); return true;
                             case 3:
                                 frame.Stage = 4;
-                                request = new(conditional.NoBody, false, MirrorExecute, 0); return true;
+                                request = new(conditional.NoBody, false, MirrorExecute); return true;
                             default:
                                 Patch(frame.Jump, Instructions.Count); break;
                         }
@@ -2278,7 +2279,7 @@ internal static class Utf8SliceLowerer
                         frame.Mark = Instructions.Count;
                         Emit(new(Utf8SliceInstructionKind.TestGroup, conditional.TestSlot, 0, 0, 0));
                         frame.Stage = 1;
-                        request = new(conditional.YesBody, false, MirrorExecute, 0); return true;
+                        request = new(conditional.YesBody, false, MirrorExecute); return true;
                     }
                     if (frame.Stage == 1)
                     {
@@ -2286,7 +2287,7 @@ internal static class Utf8SliceLowerer
                         Emit(new(Utf8SliceInstructionKind.Jump, 0, 0, 0, 0));
                         Instructions[frame.Mark] = new(Utf8SliceInstructionKind.TestGroup, conditional.TestSlot, Instructions.Count, 0, 0);
                         frame.Stage = 2;
-                        request = new(conditional.NoBody, false, MirrorExecute, 0); return true;
+                        request = new(conditional.NoBody, false, MirrorExecute); return true;
                     }
                     Patch(frame.Jump, Instructions.Count);
                     break;
@@ -2297,7 +2298,7 @@ internal static class Utf8SliceLowerer
                     if (frame.Stage == 0)
                     {
                         frame.Stage = 1;
-                        request = new(behind.Body, true, !behind.ForwardScalarCount.HasValue, 0); return true;
+                        request = new(behind.Body, true, !behind.ForwardScalarCount.HasValue); return true;
                     }
                     var body = LastSubprogram;
                     if (body is null) { Failed = true; return false; }
@@ -2314,16 +2315,16 @@ internal static class Utf8SliceLowerer
                     if (frame.Stage == 0)
                     {
                         GroupCount = Math.Max(GroupCount, capture.Slot + 1);
-                        if (CaptureOpenings is { } openings && !openings.TryGetValue(capture, out frame.Opening))
+                        if (CaptureOpenings is { } openings && !openings.TryGetValue(capture, out frame.Index))
                         {
-                            frame.Opening = CaptureOpeningCount++;
-                            openings.Add(capture, frame.Opening);
+                            frame.Index = CaptureOpeningCount++;
+                            openings.Add(capture, frame.Index);
                         }
-                        Emit(new(Utf8SliceInstructionKind.CaptureStart, capture.Slot, frame.Opening, 0, 0));
+                        Emit(new(Utf8SliceInstructionKind.CaptureStart, capture.Slot, frame.Index, 0, 0));
                         frame.Stage = 1;
-                        request = new(capture.Body, false, MirrorExecute, 0); return true;
+                        request = new(capture.Body, false, MirrorExecute); return true;
                     }
-                    Emit(new(Utf8SliceInstructionKind.CaptureEnd, capture.Slot, frame.Opening, 0, 0));
+                    Emit(new(Utf8SliceInstructionKind.CaptureEnd, capture.Slot, frame.Index, 0, 0));
                     break;
                 default:
                     throw new ArgumentException($"Unsupported slice node {node.GetType().Name}.", nameof(node));
@@ -2424,7 +2425,7 @@ internal static class Utf8SliceLowerer
                     frame.Mark = Instructions.Count;
                     Emit(new(Utf8SliceInstructionKind.Fork, 0, 1, 0, 0));
                 }
-                request = new(body, MirrorExecute, false, 0);
+                request = new(body, MirrorExecute, false);
                 return true;
             }
             if (MirrorExecute)
