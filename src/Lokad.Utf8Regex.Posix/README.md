@@ -107,7 +107,7 @@ SKU is an unambiguous consumer control, not a POSIX selection claim. One timed b
 | `capture/ignorecase-disjoint` | 0.15 µs | 0.17 µs | 0.21 µs | 1.31 |
 | `cursor/ambiguous` | 1.55 µs | 1.78 µs | 1.81 µs | 1.25 |
 
-Only the empty-capture, longest-cursor and SKU control rows time all policy lanes; SKU costs here remain per 4,096-call batch. Finite lanes enforce depth and working-byte limits and a positive result limit under an original live token. Funded lanes add a thread-safe 16 MiB host allowance; the deadline lane adds a 30-second invocation timeout. Values/caller-owned capture destinations create no producer result payload. These are absolute public-operation costs, including useful metering; the unlimited native comparator has no corresponding host policy.
+Each row was measured under all three listed policies. SKU times are per 4,096-call batch. Finite lanes enforce depth, working-byte and result-byte limits with a live token. The funded lane adds a 16 MiB host allowance. The deadline lane adds a 30-second invocation timeout. Value matches and caller-owned capture destinations create no producer result payload. These are managed policy costs. The native PCRE2 comparator has no corresponding host policy.
 
 [Compact summary](../../bench/Snapshots/Posix.json). Snapshot SHA-256: `1B9FC42B4745F945E11A413DAEB71A37A31D4E61731828E7DC496DEEFE2B246D`.
 <!-- END GENERATED POSIX BENCHMARKS -->
