@@ -1246,7 +1246,9 @@ internal static class Utf8OwnedTreeParser
         {
             node = null;
             if (state.Position + 1 >= state.Pattern.Length) return false;
-            var shorthand = UnicodeShorthandClass(state.Pattern[state.Position + 1]);
+            var head = state.Pattern[state.Position + 1];
+            var shorthand = UnicodeShorthandClass(head);
+            if (shorthand.IsEmpty && head is not ('p' or 'P')) return false;
             var ecmaShorthand = !shorthand.IsEmpty && (state.Options & RegexOptions.ECMAScript) != 0;
             Utf8ScalarClass definition;
             if (!shorthand.IsEmpty && !ecmaShorthand)
