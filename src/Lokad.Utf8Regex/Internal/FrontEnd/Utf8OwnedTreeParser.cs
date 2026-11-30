@@ -1244,9 +1244,9 @@ internal static class Utf8OwnedTreeParser
 
         static Utf8TreeNode CreateDotNode(RegexOptions options)
         {
-            using var data = Utf8ConstructionBuffer<int>.Create(Utf8ConstructionScope.CurrentBudget);
-            if ((options & RegexOptions.Singleline) != 0) data.AddRange([0, 2, 0, 0, 0x110000]);
-            else data.AddRange([1, 2, 0, '\n', '\n' + 1]);
+            ReadOnlySpan<int> data = (options & RegexOptions.Singleline) != 0
+                ? [0, 2, 0, 0, 0x110000]
+                : [1, 2, 0, '\n', '\n' + 1];
             return Utf8TreeNode.Create(Utf8TreeNodeKind.Set, options & ~RegexOptions.IgnoreCase, Utf8ScalarClass.Create(data));
         }
 

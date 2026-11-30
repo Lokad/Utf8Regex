@@ -97,6 +97,31 @@ public sealed class Utf8ScalarClassPreparationTests
         Assert.Equal(total, owner.Budget.PeakBytes);
     }
 
+    [Theory]
+    [InlineData(5)]
+    [InlineData(16)]
+    public void TransferredClassPayloadIsRefundedWhenObjectAdmissionFails(int capacity)
+    {
+        int[] definition = [0, 2, 0, 'a', 'b'];
+        var parentBytes = Utf8ConstructionBudget.ArrayBytes<byte>(1);
+        var payloadBytes = Utf8ConstructionBudget.ArrayBytes<int>(definition.Length);
+        var requested = parentBytes + payloadBytes + Math.Max(128ul, Utf8ScalarClass.ObjectBytes);
+        using var owner = new Utf8ConstructionScope(0, requested - 1);
+        var parent = owner.Budget.AllocateArray<byte>(1, false);
+        parent[0] = 37;
+        using var data = new Utf8ConstructionBuffer<int>(owner.Budget);
+        data.EnsureCapacity(capacity);
+        data.AddRange(definition);
+
+        var failure = Assert.Throws<Utf8ResourceLimitExceededException>(() => Utf8ScalarClass.Create(data));
+
+        Assert.Equal(Utf8ResourceLimitKind.ConstructionBytes, failure.ResourceKind);
+        Assert.Equal(requested, failure.Requested);
+        Assert.Equal(0, data.Count);
+        Assert.Equal(parentBytes, owner.Budget.ReservedBytes);
+        Assert.Equal(37, parent[0]);
+    }
+
     [Fact]
     public void CanonicalAsciiQueriesCoverPredicatesAndClassesBeyondTheFormerProjectionLimit()
     {

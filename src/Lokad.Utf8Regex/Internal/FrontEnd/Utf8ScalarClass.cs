@@ -20,27 +20,25 @@ internal sealed class Utf8ScalarClass
 
     internal static Utf8ScalarClass Create(ReadOnlySpan<int> data)
     {
-        using var scope = Utf8ConstructionScope.Enter();
-        var budget = scope.Budget;
+        var budget = Utf8ConstructionScope.CurrentBudget;
         var payload = budget.AllocateArray<int>(data.Length, false);
-        budget.Checkpoint();
-        data.CopyTo(payload);
-        var result = budget.AllocateObject(new ConstructionState(payload), static state => new Utf8ScalarClass(state));
-        scope.Complete();
-        return result;
+        try
+        {
+            budget.Checkpoint();
+            data.CopyTo(payload);
+            return budget.AllocateObject(new ConstructionState(payload), static state => new Utf8ScalarClass(state));
+        }
+        catch { budget.ReleaseArray(payload, false); throw; }
     }
 
     internal static Utf8ScalarClass Create(Utf8ConstructionBuffer<int> data)
     {
-        // Compaction transfers a borrowed buffer loan and may release its old
-        // capacity. Finish that transfer before taking the nested checkpoint;
-        // object-admission failure must not roll back to a larger released loan.
+        // Take transfers the array's loan from the buffer. Refund that exact
+        // extent if the class cannot be published.
+        var budget = Utf8ConstructionScope.CurrentBudget;
         var payload = data.Take();
-        using var scope = Utf8ConstructionScope.Enter();
-        var result = scope.Budget.AllocateObject(new ConstructionState(payload),
-            static state => new Utf8ScalarClass(state));
-        scope.Complete();
-        return result;
+        try { return budget.AllocateObject(new ConstructionState(payload), static state => new Utf8ScalarClass(state)); }
+        catch { budget.ReleaseArray(payload, false); throw; }
     }
 
 }
