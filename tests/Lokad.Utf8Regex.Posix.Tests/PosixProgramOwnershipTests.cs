@@ -42,6 +42,62 @@ public sealed class PosixProgramOwnershipTests
         Assert.Equal(0UL, account.Used);
     }
 
+    [Theory]
+    [InlineData("IsMatch")]
+    [InlineData("Match")]
+    [InlineData("Count")]
+    public void SynchronousRefundsUseTheOriginalInterruptionAuthority(string operation)
+    {
+        foreach (var closedProgram in new[] { false, true })
+        foreach (var deadline in new[] { false, true })
+        {
+            long now = 0;
+            using var clock = Utf8ExecutionDeadline.UseClockForDiagnostics(() => now);
+            using var source = new CancellationTokenSource();
+            var programs = closedProgram ? new Account() : null;
+            var working = new Account();
+            using var regex = new Utf8PosixRegex("(a|aa)*b", policy: new()
+            {
+                ProgramMemoryAllowance = programs,
+                MatchTimeout = deadline ? TimeSpan.FromMilliseconds(100) : Timeout.InfiniteTimeSpan
+            });
+            var interrupted = false;
+            var refunded = programs ?? working;
+            if (closedProgram) working.AfterGrant = regex.Dispose;
+            refunded.AfterRelease = () =>
+            {
+                if (refunded.Used != 0) return;
+                interrupted = true;
+                if (deadline) now = 101;
+                else source.Cancel();
+            };
+            var sentinel = new Utf8CaptureRange(99, 100);
+            var captures = new[] { sentinel, sentinel, sentinel };
+
+            var error = Record.Exception(() =>
+            {
+                switch (operation)
+                {
+                    case "IsMatch": regex.IsMatch("aab"u8, source.Token, working); break;
+                    case "Match": regex.Match("aab"u8, captures: captures, cancellationToken: source.Token, workingMemoryAllowance: working); break;
+                    case "Count": regex.Count("aab"u8, cancellationToken: source.Token, workingMemoryAllowance: working); break;
+                }
+            });
+
+            Assert.True(interrupted, $"The terminal refund did not run for {operation}.");
+            if (deadline) Assert.Empty(Assert.IsType<RegexMatchTimeoutException>(error).Input);
+            else Assert.Equal(source.Token, Assert.IsType<OperationCanceledException>(error).CancellationToken);
+            Assert.Equal(0UL, working.Used);
+            Assert.Equal(0UL, refunded.Used);
+            if (operation == "Match")
+            {
+                Assert.False(captures[0].Success);
+                Assert.False(captures[1].Success);
+                Assert.Equal(sentinel, captures[2]);
+            }
+        }
+    }
+
     [Fact]
     public void ClosingDuringAnAdmittedSynchronousCallDoesNotRefundItsProgramEarly()
     {

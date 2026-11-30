@@ -111,30 +111,36 @@ public sealed class Utf8PosixRegex : IDisposable
         IUtf8MemoryAllowance? workingMemoryAllowance = null)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        using var programUse = _programMemory?.Enter();
-        InitializeInvocation(out var invocation, cancellationToken, workingMemoryAllowance);
+        var programMemory = _programMemory;
+        programMemory?.AcquireUse();
+        Utf8SliceInvocation invocation = default;
         PosixWorkspace workspace = default;
         try
         {
-            CheckStart(input, 0);
-            var scalar = ScalarProgram;
-            // POSIX's small-input loop avoids the shared search setup.
-            if (input.Length > Utf8SliceRunner.ShortSingleOriginProofInputLimit &&
-                (scalar.ObservesProofWork || scalar.TieredProof is not null) &&
-                invocation.IsUnmetered && invocation.CheckpointHook is null)
+            bool found;
+            try
             {
-                var result = Utf8SliceRunner.TryFindFirst(scalar, input, 0, [], [], false, ref invocation, existenceOnly: true);
-                if (result.Breach != Utf8ExecutionLimitKind.None) throw invocation.Budget.CreateResourceFailure();
-                return result.Found;
+                InitializeInvocation(out invocation, cancellationToken, workingMemoryAllowance);
+                CheckStart(input, 0);
+                var scalar = ScalarProgram;
+                // POSIX's small-input loop avoids the shared search setup.
+                if (input.Length > Utf8SliceRunner.ShortSingleOriginProofInputLimit &&
+                    (scalar.ObservesProofWork || scalar.TieredProof is not null) &&
+                    invocation.IsUnmetered && invocation.CheckpointHook is null)
+                {
+                    var result = Utf8SliceRunner.TryFindFirst(scalar, input, 0, [], [], false, ref invocation, existenceOnly: true);
+                    if (result.Breach != Utf8ExecutionLimitKind.None) throw invocation.Budget.CreateResourceFailure();
+                    return result.Found;
+                }
+                InitializeWorkspace(out workspace, ref invocation, captureHistory: false);
+                Span<int> state = workspace.StateLength <= StackStateLimit ? stackalloc int[workspace.StateLength] : new int[workspace.StateLength];
+                found = workspace.Find(input, state, 0, true, ref invocation, out _, out _);
             }
-            InitializeWorkspace(out workspace, ref invocation, captureHistory: false);
-            Span<int> state = workspace.StateLength <= StackStateLimit ? stackalloc int[workspace.StateLength] : new int[workspace.StateLength];
-            var found = workspace.Find(input, state, 0, true, ref invocation, out _, out _);
+            finally { ReleaseSynchronous(ref workspace, ref invocation, programMemory); }
             PosixWorkspace.Finish(ref invocation);
             return found;
         }
         catch (Utf8ExecutionDeadlineExpiredException) { throw CreateTimeout(); }
-        finally { workspace.Release(ref invocation); }
     }
 
     /// <summary>Finds the selected match and writes available capture slots zero onward into caller-owned storage.</summary>
@@ -143,29 +149,32 @@ public sealed class Utf8PosixRegex : IDisposable
         CancellationToken cancellationToken = default, IUtf8MemoryAllowance? workingMemoryAllowance = null)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        using var programUse = _programMemory?.Enter();
-        InitializeInvocation(out var invocation, cancellationToken, workingMemoryAllowance);
-        var output = OutputWindow(captures);
+        var programMemory = _programMemory;
+        programMemory?.AcquireUse();
+        Utf8SliceInvocation invocation = default;
+        Span<Utf8CaptureRange> output = default;
         PosixWorkspace workspace = default;
         try
         {
-            CheckStart(input, startOffsetInBytes);
-            var captureHistory = output.Length > 1;
-            InitializeWorkspace(out workspace, ref invocation, captureHistory);
-            Span<int> state = workspace.StateLength <= StackStateLimit ? stackalloc int[workspace.StateLength] : new int[workspace.StateLength];
-            if (!workspace.Find(input, state, startOffsetInBytes, false, ref invocation, out var start, out var end, captureHistory))
+            Utf8CaptureRange match = default;
+            try
             {
-                ClearOutput(output, ref invocation);
-                PosixWorkspace.Finish(ref invocation);
-                return default;
+                InitializeInvocation(out invocation, cancellationToken, workingMemoryAllowance);
+                output = OutputWindow(captures);
+                CheckStart(input, startOffsetInBytes);
+                var captureHistory = output.Length > 1;
+                InitializeWorkspace(out workspace, ref invocation, captureHistory);
+                Span<int> state = workspace.StateLength <= StackStateLimit ? stackalloc int[workspace.StateLength] : new int[workspace.StateLength];
+                if (workspace.Find(input, state, startOffsetInBytes, false, ref invocation, out var start, out var end, captureHistory))
+                    match = WriteCaptures(start, end, in workspace, state, output, ref invocation);
+                else ClearOutput(output, ref invocation);
             }
-            var match = WriteCaptures(start, end, in workspace, state, output, ref invocation);
+            finally { ReleaseSynchronous(ref workspace, ref invocation, programMemory); }
             PosixWorkspace.Finish(ref invocation);
             return match;
         }
         catch (Utf8ExecutionDeadlineExpiredException) { output.Clear(); throw CreateTimeout(); }
         catch { output.Clear(); throw; }
-        finally { workspace.Release(ref invocation); }
     }
 
     /// <summary>Counts nonoverlapping selected matches, advancing one scalar after each empty match.</summary>
@@ -173,26 +182,40 @@ public sealed class Utf8PosixRegex : IDisposable
         CancellationToken cancellationToken = default, IUtf8MemoryAllowance? workingMemoryAllowance = null)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        using var programUse = _programMemory?.Enter();
-        InitializeInvocation(out var invocation, cancellationToken, workingMemoryAllowance);
+        var programMemory = _programMemory;
+        programMemory?.AcquireUse();
+        Utf8SliceInvocation invocation = default;
         PosixWorkspace workspace = default;
         try
         {
-            CheckStart(input, startOffsetInBytes);
-            InitializeWorkspace(out workspace, ref invocation, captureHistory: false);
-            Span<int> state = workspace.StateLength <= StackStateLimit ? stackalloc int[workspace.StateLength] : new int[workspace.StateLength];
-            var count = 0; var position = startOffsetInBytes;
-            while (workspace.Find(input, state, position, false, ref invocation, out var start, out var end, captureHistory: false))
+            var count = 0;
+            try
             {
-                count = checked(count + 1);
-                if (start == end && end == input.Length) break;
-                position = start == end ? Utf8SliceRunner.AdvancePastScalar(input, end, false) : end;
+                InitializeInvocation(out invocation, cancellationToken, workingMemoryAllowance);
+                CheckStart(input, startOffsetInBytes);
+                InitializeWorkspace(out workspace, ref invocation, captureHistory: false);
+                Span<int> state = workspace.StateLength <= StackStateLimit ? stackalloc int[workspace.StateLength] : new int[workspace.StateLength];
+                var position = startOffsetInBytes;
+                while (workspace.Find(input, state, position, false, ref invocation, out var start, out var end, captureHistory: false))
+                {
+                    count = checked(count + 1);
+                    if (start == end && end == input.Length) break;
+                    position = start == end ? Utf8SliceRunner.AdvancePastScalar(input, end, false) : end;
+                }
             }
+            finally { ReleaseSynchronous(ref workspace, ref invocation, programMemory); }
             PosixWorkspace.Finish(ref invocation);
             return count;
         }
         catch (Utf8ExecutionDeadlineExpiredException) { throw CreateTimeout(); }
-        finally { workspace.Release(ref invocation); }
+    }
+
+    // The final interruption check follows every synchronous host refund.
+    private static void ReleaseSynchronous(ref PosixWorkspace workspace, ref Utf8SliceInvocation invocation,
+        Utf8FundedStorage? programMemory)
+    {
+        try { workspace.Release(ref invocation); }
+        finally { programMemory?.ReleaseUse(); }
     }
 
     /// <summary>Creates an exclusive disposable cursor borrowing unchanged input memory.</summary>

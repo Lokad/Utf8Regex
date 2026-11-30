@@ -146,12 +146,13 @@ One original token and deadline cover each operation and all cursor advances
 and waits. Cooperative cancellation reports the original token. Expiry
 throws `RegexMatchTimeoutException` with empty `Input`. Refusal ends the
 operation without partial output. Discovery, matching, capture selection and
-publication check for interruption. Proved ASCII runs that need neither case
-folding nor line-end rewind check cancellation and the deadline before
-searching each block of at most 64 bytes. This includes brackets containing
-only ASCII digits or punctuation under `IgnoreCase`. Discovery can use the same bounded
-scan to skip rejected ASCII starts when the first required atom proves their
-exclusion.
+publication check for interruption. Synchronous calls check again after
+refunding workspace and any closed program storage. Proved ASCII runs that
+need neither case folding nor line-end rewind check cancellation and the
+deadline before each block of at most 64 bytes. This includes brackets
+containing only ASCII digits or punctuation under `IgnoreCase`. Discovery can
+use the same bounded scan to skip rejected ASCII starts when the first
+required atom proves their exclusion.
 Depth covers live alternatives and capture
 dependencies. General capture workspace can grow quadratically in subject
 boundaries. It requires working admission, including growth overlap.

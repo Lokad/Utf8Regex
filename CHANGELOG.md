@@ -11,6 +11,8 @@
 - POSIX reports recognized syntax outside its ERE subset through
   `PosixUnsupportedSyntaxException`, a subtype of `ArgumentException`.
 - Add opt-in GNU basic and extended backreferences to POSIX longest matching.
+- Observe cancellation and deadlines after POSIX `IsMatch`, `Match` and
+  `Count` refund caller-funded storage.
 - Align PCRE2 `\X` boundaries with native 10.47 for Indic conjuncts,
   regional indicators followed by marks or joiners, and `Prepend` before pictographs.
 - Preserve regional-indicator pairing when PCRE2 `\X` starts inside a run.
