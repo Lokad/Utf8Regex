@@ -23,10 +23,19 @@ internal static class Utf8OwnedPrefixFamilies
     internal static byte[][]? Find(Utf8TreeNode root, RegexOptions options)
     {
         using var scope = Utf8ConstructionScope.Enter();
-        if (root is { Kind: Utf8TreeNodeKind.Capture, ChildCount: 1 } &&
-            root.Child(0) is { Kind: Utf8TreeNodeKind.Concatenate, ChildCount: > 0 } concatenation)
+        var singleCapture = root is { Kind: Utf8TreeNodeKind.Capture, ChildCount: 1 };
+        var body = singleCapture ? root.Child(0) : root;
+        if (body.Kind == Utf8TreeNodeKind.Set)
         {
-            var first = concatenation.Child(0);
+            // Outside an alternation, a prefix needs two scalars. A single
+            // class cannot meet that minimum, even if its ranges enumerate.
+            scope.Budget.EnterDepth();
+            scope.Budget.Checkpoint();
+            return null;
+        }
+        if (singleCapture && body is { Kind: Utf8TreeNodeKind.Concatenate, ChildCount: > 0 })
+        {
+            var first = body.Child(0);
             if ((first.Kind == Utf8TreeNodeKind.Set ||
                  first.Kind is Utf8TreeNodeKind.Setloop or Utf8TreeNodeKind.Setlazy && (first.M != 0 || first.N != 0)) &&
                 GetPlainClassRanges(first).IsEmpty)
