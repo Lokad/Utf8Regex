@@ -100,4 +100,38 @@ public sealed class Utf8FiniteLiteralAdmissionTests
             return (owner.Budget.DiagnosticCheckpoints, owner.Budget.PeakBytes);
         }
     }
+
+    [Theory]
+    [InlineData("[ab]", RegexOptions.CultureInvariant)]
+    [InlineData("[AaBb]", RegexOptions.CultureInvariant | RegexOptions.IgnoreCase)]
+    public void OversizedClassRepeatDeclinesBeforeBuildingVariants(string characterClass, RegexOptions options)
+    {
+        using var checkpoints = global::Lokad.Utf8Regex.Internal.Diagnostics.Utf8SearchDiagnosticsSession.Start();
+        Assert.Equal(Measure(6), Measure(12));
+
+        (ulong Peak, ulong Checkpoints) Measure(int maximum)
+        {
+            var semantic = Utf8FrontEnd.Analyze($"{characterClass}{{3,{maximum}}}", options).SemanticRegex;
+            using var owner = Utf8ConstructionScope.Enter();
+            Assert.False(Utf8FiniteLiteralLowerer.TryCreateLiteralBranches(semantic, options, out var literals));
+            Assert.Empty(literals);
+            Assert.Equal(0ul, owner.Budget.ReservedBytes);
+            Assert.Equal(0ul, owner.Budget.Depth);
+            return (owner.Budget.PeakBytes, owner.Budget.DiagnosticCheckpoints);
+        }
+    }
+
+    [Theory]
+    [InlineData("[ab]{6}", RegexOptions.CultureInvariant, 64)]
+    [InlineData("[ab]{3,5}", RegexOptions.CultureInvariant, 56)]
+    [InlineData("[AaBb]{6}", RegexOptions.CultureInvariant | RegexOptions.IgnoreCase, 64)]
+    [InlineData("[Aa]{7}", RegexOptions.CultureInvariant | RegexOptions.IgnoreCase, 1)]
+    [InlineData("(?:[ab]{3,8}){0}x[yz]", RegexOptions.CultureInvariant, 2)]
+    public void RepeatProofPreservesAdmittedAndDiscardedFamilies(string pattern, RegexOptions options, int expected)
+    {
+        var semantic = Utf8FrontEnd.Analyze(pattern, options).SemanticRegex;
+        using var owner = Utf8ConstructionScope.Enter();
+        Assert.True(Utf8FiniteLiteralLowerer.TryCreateLiteralBranches(semantic, options, out var literals));
+        Assert.Equal(expected, literals.Length);
+    }
 }

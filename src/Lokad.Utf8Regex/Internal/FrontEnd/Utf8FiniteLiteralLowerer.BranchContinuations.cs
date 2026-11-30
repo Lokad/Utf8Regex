@@ -20,6 +20,22 @@ internal static partial class Utf8FiniteLiteralLowerer
         internal static BranchLowerer Create(Utf8PreparationBudget budget, Utf8ConstructionSession storage) =>
             storage.Budget.AllocateObject((budget, storage), static state => new BranchLowerer(state.budget, state.storage));
 
+        private static bool MayFitClassRepeat(int choices, int minimum, int maximum)
+        {
+            if (choices < 2) return true;
+            var total = 0;
+            var atLength = 1;
+            for (var count = 0; count <= maximum; count++, atLength *= choices)
+            {
+                // With two or more choices, the cap bounds both the loop and the product.
+                if (atLength > MaxExpandedBranches) return false;
+                if (count < minimum) continue;
+                total += atLength;
+                if (total > MaxExpandedBranches) return false;
+            }
+            return true;
+        }
+
         internal bool TryLower(Utf8TreeNode node, int depth, bool ignoreCase, out Utf8ConstructionBuffer<LoweredBranch> branches)
         {
             branches = storage.Buffer<LoweredBranch>();
@@ -65,11 +81,16 @@ internal static partial class Utf8FiniteLiteralLowerer
                             else
                             {
                                 if (!Utf8ScalarAsciiProjector.TryCreateToken(node.ScalarClass, out token)) return false;
-                                // A consuming variant must expand the class. Each folded
-                                // ASCII value represents at most two members.
                                 if (node.Kind == Utf8TreeNodeKind.Setloop && node.N > 0 &&
-                                    token.Kind == AsciiPatternTokenKind.CharClass &&
-                                    token.CharClass.Count > MaxLiteralCharClassExpansion * (ignoreCase ? 2 : 1)) return false;
+                                    token.Kind == AsciiPatternTokenKind.CharClass)
+                                {
+                                    var choices = token.CharClass.Count;
+                                    // Each folded ASCII value represents at most two members.
+                                    if (ignoreCase) choices = (choices + 1) / 2;
+                                    // The parser already replaced zero-count repeats with empty nodes.
+                                    if (choices > MaxLiteralCharClassExpansion || !MayFitClassRepeat(choices, node.M, node.N))
+                                        return false;
+                                }
                             }
                             var branch = EmptyBranch(storage);
                             branch.Tokens.Add(token);
