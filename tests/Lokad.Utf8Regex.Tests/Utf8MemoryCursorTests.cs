@@ -641,6 +641,42 @@ public sealed class Utf8MemoryCursorTests
         Assert.Throws<InvalidOperationException>(() => cursor.MoveNext(out _));
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void ExhaustionObservesCancellationDuringTheFinalClockRead(bool cancelOriginal)
+    {
+        var root = new Root();
+        var programs = new Account(root);
+        using var original = new CancellationTokenSource();
+        using var current = new CancellationTokenSource();
+        using var regex = Utf8Regex.Compile("x", policy: new()
+        {
+            ProgramMemoryAllowance = programs,
+            MatchTimeout = TimeSpan.FromMilliseconds(200)
+        });
+        var armed = false;
+        using var clock = Utf8ExecutionDeadline.UseClockForDiagnostics(() =>
+        {
+            if (armed)
+            {
+                current.Cancel();
+                if (cancelOriginal) original.Cancel();
+            }
+            return 0;
+        });
+        using var cursor = regex.CreateMatchCursor("x"u8.ToArray(), cancellationToken: original.Token);
+        regex.Dispose();
+        Assert.True(cursor.MoveNext(out var first));
+        programs.AfterRelease = () => armed = programs.Used == 0;
+
+        var error = Assert.Throws<OperationCanceledException>(() => cursor.MoveNext(out _, current.Token));
+        Assert.Equal(cancelOriginal ? original.Token : current.Token, error.CancellationToken);
+        Assert.Equal(0UL, root.Used);
+        Assert.Equal(new Utf8CaptureRange(0, 1), first.Value);
+        Assert.Throws<InvalidOperationException>(() => cursor.MoveNext(out _));
+    }
+
     [Fact]
     public async Task ConcurrentAccessAndDisposeAreRejectedWhileAnAdvanceOwnsTheCursor()
     {

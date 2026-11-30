@@ -7,7 +7,7 @@ using Lokad.Utf8Regex.Internal.Input;
 namespace Lokad.Utf8Regex;
 
 /// <summary>Discovers Core scalar matches and captures over one borrowed memory subject.</summary>
-/// <remarks>Keep subject bytes unchanged and their memory manager alive. Aliases share position/lifetime; concurrent or reentrant use is rejected. Dispose early abandonment; there is no finalizer. Work/result traffic and the original deadline remain cumulative across awaits. Exclusive scratch refunds on EOF, failure or disposal; previously published ranges stay valid.</remarks>
+/// <remarks>Keep subject bytes unchanged and their memory manager alive. Aliases share position/lifetime; concurrent or reentrant use is rejected. Dispose early abandonment; there is no finalizer. Result-byte traffic and the original deadline remain cumulative across awaits. Exclusive scratch refunds on EOF, failure or disposal; previously published ranges stay valid.</remarks>
 public sealed class Utf8RegexMatchCursor : IDisposable
 {
     private ReadOnlyMemory<byte> _input;
@@ -311,6 +311,7 @@ public sealed class Utf8RegexMatchCursor : IDisposable
             {
                 throw Utf8Regex.CreateMatchTimeoutException(default, regex.Pattern, _timeout, _invocation.Budget.Limits);
             }
+            _invocation.Budget.ThrowIfCancellationRequested();
         }
         _status = Status.Ended;
     }
