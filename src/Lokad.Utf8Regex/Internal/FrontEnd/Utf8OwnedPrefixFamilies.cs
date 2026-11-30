@@ -23,6 +23,23 @@ internal static class Utf8OwnedPrefixFamilies
     internal static byte[][]? Find(Utf8TreeNode root, RegexOptions options)
     {
         using var scope = Utf8ConstructionScope.Enter();
+        if (root is { Kind: Utf8TreeNodeKind.Capture, ChildCount: 1 } &&
+            root.Child(0) is { Kind: Utf8TreeNodeKind.Concatenate, ChildCount: > 0 } concatenation)
+        {
+            var first = concatenation.Child(0);
+            if ((first.Kind == Utf8TreeNodeKind.Set ||
+                 first.Kind is Utf8TreeNodeKind.Setloop or Utf8TreeNodeKind.Setlazy && (first.M != 0 || first.N != 0)) &&
+                GetPlainClassRanges(first).IsEmpty)
+            {
+                // This first class leaves an empty, incomplete prefix. The
+                // concatenation stops there. Admit the same two live depths.
+                scope.Budget.EnterDepth();
+                scope.Budget.Checkpoint();
+                scope.Budget.EnterDepth();
+                scope.Budget.Checkpoint();
+                return null;
+            }
+        }
         using var frames = Utf8ConstructionFrames<Frame>.Create(scope.Budget, new(root, -1, default, 0, null));
         using var parts = Utf8ConstructionBuffer<Part>.Create(scope.Budget);
         using var families = Utf8ConstructionBuffer<int>.Create(scope.Budget);
@@ -261,15 +278,13 @@ internal static class Utf8OwnedPrefixFamilies
 
         Family Class(Utf8TreeNode node, int maxClassMembers = MaxClassMembers)
         {
-            if (node.ScalarClass is not { } scalarClass) return empty with { Complete = false };
-            var data = scalarClass.Data;
-            if (data.Length < 3 || data[0] != 0 || data[2] != 0 || data[1] < 2 ||
-                (data[1] & 1) != 0 || 3L + data[1] != data.Length) return empty with { Complete = false };
+            var ranges = GetPlainClassRanges(node);
+            if (ranges.IsEmpty) return empty with { Complete = false };
             var count = 0;
-            for (var index = 3; index < data.Length; index += 2)
+            for (var index = 0; index < ranges.Length; index += 2)
             {
                 scope.Budget.Checkpoint();
-                var low = data[index]; var high = data[index + 1];
+                var low = ranges[index]; var high = ranges[index + 1];
                 if (low < 0 || high > 0x110000 || low >= high) return empty with { Complete = false };
                 var valid = high - low - Math.Max(0, Math.Min(high, 0xe000) - Math.Max(low, 0xd800));
                 // An unfolded interval has distinct members even if other intervals overlap it.
@@ -281,7 +296,7 @@ internal static class Utf8OwnedPrefixFamilies
                     for (var value = low; value < high; value++)
                         if (!AsciiFiber(value, node.Options)) return empty with { Complete = false };
             }
-            if (data[1] == 2 && !topFold && !node.MatchCaseInsensitive)
+            if (ranges.Length == 2 && !topFold && !node.MatchCaseInsensitive)
             {
                 // A single unfolded interval emits one entry per valid scalar.
                 parts.EnsureCapacity(checked(parts.Count + count));
@@ -289,11 +304,11 @@ internal static class Utf8OwnedPrefixFamilies
             }
             var start = families.Count;
             ulong seenLow = 0, seenHigh = 0;
-            for (var index = 3; index < data.Length; index += 2)
-            for (var value = data[index]; value < data[index + 1]; value++)
+            for (var index = 0; index < ranges.Length; index += 2)
+            for (var value = ranges[index]; value < ranges[index + 1]; value++)
             {
                 scope.Budget.Checkpoint();
-                if (value is >= 0xd800 and < 0xe000) { value = Math.Min(data[index + 1], 0xe000) - 1; continue; }
+                if (value is >= 0xd800 and < 0xe000) { value = Math.Min(ranges[index + 1], 0xe000) - 1; continue; }
                 var member = topFold ? AsciiSearch.FoldCase((byte)value) : value;
                 AddMember(member);
                 if (!topFold && node.MatchCaseInsensitive)
@@ -452,6 +467,15 @@ internal static class Utf8OwnedPrefixFamilies
             }
             return bytes;
         }
+    }
+
+    private static ReadOnlySpan<int> GetPlainClassRanges(Utf8TreeNode node)
+    {
+        if (node.ScalarClass is not { } scalarClass) return default;
+        var data = scalarClass.Data.AsSpan();
+        if (data.Length < 3 || data[0] != 0 || data[2] != 0 || data[1] < 2 ||
+            (data[1] & 1) != 0 || 3L + data[1] != data.Length) return default;
+        return data[3..];
     }
 
     private static bool Transparent(Utf8TreeNode node) => node.Kind is Utf8TreeNodeKind.Capture or Utf8TreeNodeKind.Group or Utf8TreeNodeKind.Atomic;
