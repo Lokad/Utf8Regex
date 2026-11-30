@@ -22,14 +22,11 @@ internal static class Utf8OwnedRequiredLiterals
     {
         using var scope = Utf8ConstructionScope.Enter();
         var budget = scope.Budget;
-        var top = UnwrapStructuralNode(node, budget);
 
         Utf8ConstructionArena? branchArena = null;
         try
         {
-            (byte[]? literal, byte[][]? family) = top.Kind == Utf8TreeNodeKind.Alternate
-                ? (null, UnionCleanBranches(top) ?? BestCommonFamily(top))
-                : Collect(node);
+            var (literal, family) = CollectRoot(node);
             if (literal is null && family is null) return default;
             if (family is [var member]) literal = member;
             // Candidate arrays remain scratch. Copy only the selected family into a
@@ -46,6 +43,25 @@ internal static class Utf8OwnedRequiredLiterals
         }
 
         Utf8ConstructionArena BranchArena() => branchArena ??= Utf8ConstructionArena.Create(budget);
+
+        (byte[]? Literal, byte[][]? Family) CollectRoot(Utf8TreeNode root)
+        {
+            var parentDepth = budget.Depth;
+            Utf8TreeNode body;
+            try
+            {
+                body = EnterStructuralWrappers(root, budget);
+                if (body.Kind != Utf8TreeNodeKind.Alternate) return Collect(body);
+                budget.EnterDepth();
+                budget.Checkpoint();
+            }
+            finally
+            {
+                while (budget.Depth > parentDepth) budget.LeaveDepth();
+            }
+            // Top-level alternatives compare branches at the caller's depth.
+            return (null, UnionCleanBranches(body) ?? BestCommonFamily(body));
+        }
 
         static bool PreferFamily(ReadOnlySpan<byte[]> candidate, Utf8ConstructionBudget budget,
             ref long bestScore, ref byte? bestAscii)
@@ -242,30 +258,32 @@ internal static class Utf8OwnedRequiredLiterals
             }
         }
 
-        static Utf8TreeNode UnwrapStructuralNode(Utf8TreeNode node, Utf8ConstructionBudget budget)
+        static Utf8TreeNode EnterStructuralWrappers(Utf8TreeNode node, Utf8ConstructionBudget budget)
         {
-            // This walk never returns to a parent. Keep depth admission without storing ancestors.
+            // The caller releases depth after using the body. The walk returns
+            // the same proof through every wrapper without storing ancestors.
+            while (node.Kind is Utf8TreeNodeKind.Capture or Utf8TreeNodeKind.Group or Utf8TreeNodeKind.Atomic && node.ChildCount == 1)
+            {
+                budget.EnterDepth();
+                budget.Checkpoint();
+                node = node.Child(0);
+            }
+            return node;
+        }
+
+        static byte[]? BranchBytes(Utf8TreeNode node, Utf8ConstructionBudget budget)
+        {
             var parentDepth = budget.Depth;
             try
             {
-                while (true)
-                {
-                    budget.EnterDepth();
-                    budget.Checkpoint();
-                    if (node.Kind is not (Utf8TreeNodeKind.Capture or Utf8TreeNodeKind.Group or Utf8TreeNodeKind.Atomic) || node.ChildCount != 1)
-                        return node;
-                    node = node.Child(0);
-                }
+                node = EnterStructuralWrappers(node, budget);
+                budget.EnterDepth();
+                budget.Checkpoint();
             }
             finally
             {
                 while (budget.Depth > parentDepth) budget.LeaveDepth();
             }
-        }
-
-        static byte[]? BranchBytes(Utf8TreeNode node, Utf8ConstructionBudget budget)
-        {
-            node = UnwrapStructuralNode(node, budget);
             return node.Kind switch
             {
                 Utf8TreeNodeKind.One when Utf8OwnedFindOptimizations.IsExactLiteral(node) => budget.EncodeUtf8([node.Ch]),

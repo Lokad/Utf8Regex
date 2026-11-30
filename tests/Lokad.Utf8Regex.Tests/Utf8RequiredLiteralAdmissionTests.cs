@@ -120,11 +120,16 @@ public sealed class Utf8RequiredLiteralAdmissionTests
     [InlineData(0)] [InlineData(1)] [InlineData(2)]
     public void ArrayGrowthDenialReleasesScratchAndPayloadAcquisitions(int route)
     {
-        // A clean branch only needs an ancestor count. Exercise real candidate storage.
-        var input = route == 1
-            ? Node(Utf8TreeNodeKind.Alternate, "",
-                Enumerable.Range(0, 128).Select(index => Node(Utf8TreeNodeKind.Multi, $"member{index}")).ToArray())
-            : Make(route, 128);
+        // A transparent root or a clean branch only needs an ancestor count.
+        // Use branching continuations or actual candidate storage.
+        var input = route switch
+        {
+            0 => Enumerable.Range(0, 128).Aggregate(Make(0, 0), (body, _) =>
+                Node(Utf8TreeNodeKind.Concatenate, "", body, Node(Utf8TreeNodeKind.Set, "opaque"))),
+            1 => Node(Utf8TreeNodeKind.Alternate, "",
+                Enumerable.Range(0, 128).Select(index => Node(Utf8TreeNodeKind.Multi, $"member{index}")).ToArray()),
+            _ => Make(route, 128)
+        };
         using var owner = new Utf8ConstructionScope(0, 2048, ulong.MaxValue);
         var parent = owner.Budget.AllocateObject(17, static value => new ParentValue(value));
         var checkpoint = owner.Budget.ReservedBytes;
