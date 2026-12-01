@@ -461,6 +461,14 @@ internal static class Utf8OwnedPrefixFamilies
         byte[] Render(int rootPart)
         {
             var root = parts[rootPart];
+            // A whole native leaf already owns the exact bytes the prefix needs.
+            if (root is { Left: 0, Right: 0, Source: byte[] native } &&
+                root.SourceLength == native.Length && root.ByteLength == native.Length)
+            {
+                scope.Budget.Checkpoint();
+                return native;
+            }
+
             var bytes = scope.Budget.AllocateArray<byte>(root.ByteLength, false);
             if (root.Left == 0 && root.Right == 0)
             {

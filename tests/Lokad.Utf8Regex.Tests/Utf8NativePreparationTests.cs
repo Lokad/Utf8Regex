@@ -96,6 +96,30 @@ public sealed class Utf8NativePreparationTests
     }
 
     [Fact]
+    public void WholeNativePrefixBorrowsTheParserOwnedLiteral()
+    {
+        var tree = Parse(@"Sherlock\s+Holmes");
+        var literal = tree.Root.Child(0).Child(0).LiteralUtf8;
+        Assert.Equal("Sherlock"u8.ToArray(), literal);
+
+        var prefixes = Utf8OwnedFindOptimizations.FindAlternatePrefixes(tree.Root, tree.Options);
+
+        Assert.Same(literal, Assert.Single(Assert.IsType<byte[][]>(prefixes)));
+    }
+
+    [Fact]
+    public void PreparedNativePrefixSurvivesPatternBufferReuse()
+    {
+        var pattern = "Sherlock\\s+Holmes"u8.ToArray();
+        using var regex = Utf8Regex.Compile(pattern, RegexOptions.CultureInvariant);
+
+        pattern.AsSpan().Fill((byte)'x');
+
+        Assert.Equal(new Utf8CaptureRange(0, 15), regex.Match("Sherlock Holmes"u8));
+        Assert.Equal(2, regex.Count("Sherlock Holmes and Sherlock  Holmes"u8));
+    }
+
+    [Fact]
     public void MixedSourceRopesEmitOneCompleteUtf8Prefix()
     {
         var root = Utf8TreeNode.Create(Utf8TreeNodeKind.Concatenate, RegexOptions.CultureInvariant);
