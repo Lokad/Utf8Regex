@@ -111,13 +111,15 @@ internal readonly struct PreparedSubstringSearch
              (needle.Length is not (>= 17 and <= 32) || needle[0] < 0xE0)))
             return;
 
-        using var construction = Utf8ConstructionScope.Enter();
-        var owner = construction.Budget; owner.EnterDepth();
-        try
+        if (!ignoreCase)
         {
-            if (!ignoreCase)
+            // Exact anchor selection retains only offsets. Borrow any active
+            // interruption and depth authority without a rollback scope.
+            var budget = Utf8ConstructionScope.IsActive ? Utf8ConstructionScope.CurrentBudget : null;
+            budget?.EnterDepth();
+            try
             {
-                owner.Checkpoint();
+                budget?.Checkpoint();
                 if (needle.Length <= 16 && AsciiSearch.TryGetDotNetLikeAsciiAnchorSelection(needle, false, out var anchors))
                     _exactAnchors = anchors;
                 else if (needle.Length > 16)
@@ -129,10 +131,15 @@ internal readonly struct PreparedSubstringSearch
                         if (needle[index] is >= 0xC2 and < 0xE0)
                         { _exactAnchors = new(index, 0); break; }
                 }
-                construction.Complete();
-                return;
             }
+            finally { budget?.LeaveDepth(); }
+            return;
+        }
 
+        using var construction = Utf8ConstructionScope.Enter();
+        var owner = construction.Budget; owner.EnterDepth();
+        try
+        {
             // The caller already owns the immutable needle. A canonical folded
             // needle can be borrowed; uppercase ASCII needs one final owned copy.
             owner.Checkpoint();

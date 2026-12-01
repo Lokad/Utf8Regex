@@ -20,7 +20,6 @@ internal static class Utf8AnchoredLiteralClassifier
     internal static Utf8AnchoredLiteralPlan Classify(Utf8OwnedRegexTree? tree)
     {
         if (tree is null || (tree.Options & (RegexOptions.RightToLeft | RegexOptions.ECMAScript)) != 0) return default;
-        using var scope = Utf8ConstructionScope.Enter();
         var body = Unwrap(tree.Root);
         if (body.Kind != Utf8TreeNodeKind.Concatenate || body.ChildCount < 2) return default;
         var first = Unwrap(body.Child(0)); var last = Unwrap(body.Child(body.ChildCount - 1));
@@ -28,6 +27,7 @@ internal static class Utf8AnchoredLiteralClassifier
         var suffix = last.Kind is Utf8TreeNodeKind.End or Utf8TreeNodeKind.EndZ || last.Kind == Utf8TreeNodeKind.Eol && (last.Options & RegexOptions.Multiline) == 0;
         if (!prefix && !suffix || prefix && suffix) return default;
         var start = suffix ? 0 : 1; var count = body.ChildCount - 1;
+        using var scope = Utf8ConstructionScope.Enter();
         // Only lookarounds can change traversal direction within an admitted
         // tree. The literal walk rejects assertions before visiting their children.
         if (!VisitLiteral(body, start, count, Span<byte>.Empty, false, out var length, out var folded)) return default;
