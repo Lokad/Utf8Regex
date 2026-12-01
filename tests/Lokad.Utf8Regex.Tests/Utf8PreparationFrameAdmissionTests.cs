@@ -32,9 +32,9 @@ public sealed class Utf8PreparationFrameAdmissionTests
 
     [Theory]
     [MemberData(nameof(RootDenials))]
-    public void RootDenialRestoresTheEnclosingOwner(int route, int denial)
+    public void PreparationDenialRestoresTheEnclosingOwner(int route, int denial)
     {
-        var find = FindTree(route == 0 && denial == 0 ? 1 : 0);
+        var find = FindTree(route == 0 && denial == 0 ? 3 : 0);
         using var owner = new Utf8ConstructionScope(ulong.MaxValue, denial == 0 ? 128ul : ulong.MaxValue,
             denial == 1 ? 0ul : ulong.MaxValue);
         var parent = owner.Budget.AllocateObject(17, static value => new ParentValue(value));
@@ -93,12 +93,26 @@ public sealed class Utf8PreparationFrameAdmissionTests
         root.Children = Enumerable.Range(0, 512).Select(_ =>
             Utf8TreeNode.Create(Utf8TreeNodeKind.One, RegexOptions.CultureInvariant, 'é')).ToArray();
 
-        using var owner = new Utf8ConstructionScope(0, 1024, 2);
+        using var owner = new Utf8ConstructionScope(0, 0, 2);
         Assert.Equal(new Utf8OwnedFindOptimizations.ByteWidth(1024, 1024),
             Utf8OwnedFindOptimizations.MeasureByteFacts(root, selectFixedLiteral: false).Width);
         Assert.Equal(2ul, owner.Budget.PeakDepth);
         Assert.Equal(0ul, owner.Budget.Depth);
         Assert.Equal(0ul, owner.Budget.ReservedBytes);
+    }
+
+    [Fact]
+    public void WidthOfFlatCapturedSequenceAdmitsThreeLevelsWithoutScratch()
+    {
+        var root = Utf8OwnedTreeParser.TryParse(@"Sherlock\s+Holmes", RegexOptions.None)!.Root;
+        using var owner = new Utf8ConstructionScope(0, 0, 3);
+
+        var (width, fixedLiteral) = Utf8OwnedFindOptimizations.MeasureByteFacts(root);
+        Assert.Equal(new Utf8OwnedFindOptimizations.ByteWidth(15, null), width);
+        Assert.Equal(("Sherlock", 0), Utf8OwnedFindOptimizationsTests.ReadFixedLiteral(fixedLiteral));
+        Assert.Equal(3ul, owner.Budget.PeakDepth);
+        Assert.Equal(0ul, owner.Budget.Depth);
+        Assert.Equal(0ul, owner.Budget.PeakBytes);
     }
 
     [Theory]

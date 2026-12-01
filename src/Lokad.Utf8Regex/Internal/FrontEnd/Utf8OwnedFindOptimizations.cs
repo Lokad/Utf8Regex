@@ -34,11 +34,12 @@ internal static class Utf8OwnedFindOptimizations
             finally { budget.LeaveDepth(); }
         }
 
-        // The sole compound child will suspend the root. Leave tight depth
-        // limits and caller-funded storage on progressive admission.
-        var initialCapacity = node.ChildCount == 1 && node.Child(0).ChildCount != 0 &&
-            !budget.HasMemoryAllowance && budget.MaximumDepth - budget.Depth >= 3 ? 2 : 1;
-        using var frames = Utf8ConstructionFrames<WidthFrame>.Create(budget, new(node), initialCapacity);
+        // A typical parsed root is group zero around a flat sequence. Keep
+        // those two frames local and admit storage when a third is needed.
+        var root = new WidthFrame(node);
+        WidthFrame firstChild = default;
+        Utf8ConstructionFrames<WidthFrame>? continuations = null;
+        var index = 0;
         (Utf8TreeNode Node, int Distance)? fixedLiteral = null;
         var bestLength = 0;
         var distance = 0;
@@ -46,51 +47,63 @@ internal static class Utf8OwnedFindOptimizations
         // as a sequence. Use one completed width for an alternative, assertion
         // or repeat, without treating its children as mandatory literals.
         var prefixAtom = selectFixedLiteral && IsPrefixAtom(node) ? 0 : -1;
-        while (true)
+        budget.EnterDepth();
+        try
         {
-            budget.Checkpoint();
-            var index = frames.Count - 1;
-            var frame = frames[index];
-            if (frame.NextChild < frame.Node.ChildCount)
+            while (true)
             {
-                var child = frame.Node.Child(frame.NextChild++);
-                var startsPrefixAtom = selectFixedLiteral && prefixAtom < 0 && IsPrefixAtom(child);
-                if (child.ChildCount == 0)
+                budget.Checkpoint();
+                ref var frame = ref CurrentFrame(index, ref root, ref firstChild, continuations);
+                if (frame.NextChild < frame.Node.ChildCount)
                 {
-                    // A leaf needs depth admission, but it cannot suspend the walk.
-                    ByteWidth childWidth;
-                    budget.EnterDepth();
-                    try
+                    var child = frame.Node.Child(frame.NextChild++);
+                    var startsPrefixAtom = selectFixedLiteral && prefixAtom < 0 && IsPrefixAtom(child);
+                    if (child.ChildCount == 0)
                     {
-                        budget.Checkpoint();
-                        childWidth = new WidthFrame(child).Complete();
-                        if (startsPrefixAtom) ObservePrefixAtom(child, childWidth);
+                        // A leaf can complete without suspending the walk.
+                        ByteWidth childWidth;
+                        budget.EnterDepth();
+                        try
+                        {
+                            budget.Checkpoint();
+                            childWidth = new WidthFrame(child).Complete();
+                            if (startsPrefixAtom) ObservePrefixAtom(child, childWidth);
+                        }
+                        finally { budget.LeaveDepth(); }
+                        frame.AddChild(childWidth, budget);
                     }
-                    finally { budget.LeaveDepth(); }
-                    frame.AddChild(childWidth, budget);
-                    frames[index] = frame;
+                    else
+                    {
+                        if (startsPrefixAtom) prefixAtom = index + 1;
+                        if (index == 0)
+                        {
+                            budget.EnterDepth();
+                            firstChild = new(child);
+                        }
+                        else if (continuations is { } frames) frames.Push(new(child));
+                        else continuations = Utf8ConstructionFrames<WidthFrame>.Create(budget, new(child));
+                        index++;
+                    }
+                    continue;
                 }
-                else
+
+                var width = frame.Complete();
+                if (index == prefixAtom)
                 {
-                    frames[index] = frame;
-                    if (startsPrefixAtom) prefixAtom = index + 1;
-                    frames.Push(new(child));
+                    prefixAtom = -1;
+                    ObservePrefixAtom(frame.Node, width);
                 }
-                continue;
+                if (index == 0) return (width, fixedLiteral);
+                if (index == 1) budget.LeaveDepth();
+                else continuations.GetValueOrDefault().Pop();
+                CurrentFrame(--index, ref root, ref firstChild, continuations).AddChild(width, budget);
             }
-
-            var width = frame.Complete();
-            if (index == prefixAtom)
-            {
-                prefixAtom = -1;
-                ObservePrefixAtom(frame.Node, width);
-            }
-            frames.Pop();
-            if (index == 0) return (width, fixedLiteral);
-
-            var parent = frames[index - 1];
-            parent.AddChild(width, budget);
-            frames[index - 1] = parent;
+        }
+        finally
+        {
+            continuations?.Dispose();
+            if (index != 0) budget.LeaveDepth();
+            budget.LeaveDepth();
         }
 
         void ObservePrefixAtom(Utf8TreeNode atom, ByteWidth width)
@@ -107,6 +120,14 @@ internal static class Utf8OwnedFindOptimizations
             }
             distance += width.Minimum;
         }
+    }
+
+    private static ref WidthFrame CurrentFrame(int index, ref WidthFrame root, ref WidthFrame firstChild,
+        Utf8ConstructionFrames<WidthFrame>? continuations)
+    {
+        if (index == 0) return ref root;
+        if (index == 1) return ref firstChild;
+        return ref continuations.GetValueOrDefault().Peek();
     }
 
     private static bool IsPrefixAtom(Utf8TreeNode node) =>
