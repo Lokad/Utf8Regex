@@ -1242,15 +1242,17 @@ internal static class Utf8SliceLowerer
         using var construction = budget is null ? Utf8ConstructionScope.Enter() : null;
         budget ??= construction!.Budget;
         using var facts = AnalyzeNodes(root, nonBacktracking, budget, out var directRootNullability, out var repeatDepth);
-        const int localFrameCount = 3;
+        const int localFrameCount = 5;
         // A deeper proved repeat can still start with its known extent. The
-        // first three frames already have local storage on every route.
+        // first five frames already have local storage on every route.
         var spillCapacity = directRootNullability.HasValue && repeatDepth > 4 && !nonBacktracking &&
             !budget.HasMemoryAllowance && budget.MaximumDepth - budget.Depth >= (ulong)repeatDepth
             ? 8 - localFrameCount : 1;
         var rootFrame = new EmissionFrame(root, true, rightToLeft, null, null);
         EmissionFrame secondFrame = default;
         EmissionFrame thirdFrame = default;
+        EmissionFrame fourthFrame = default;
+        EmissionFrame fifthFrame = default;
         Utf8ConstructionFrames<EmissionFrame>? overflow = null;
         budget.EnterDepth();
         var frameCount = 1;
@@ -1261,7 +1263,8 @@ internal static class Utf8SliceLowerer
                 budget.Checkpoint();
                 // Advance borrows this slot only until the next push or pop.
                 // Failure cleanup sees the scratch recorded during the advance.
-                ref var frame = ref Peek(frameCount, ref rootFrame, ref secondFrame, ref thirdFrame, overflow);
+                ref var frame = ref Peek(frameCount, ref rootFrame, ref secondFrame, ref thirdFrame,
+                    ref fourthFrame, ref fifthFrame, overflow);
                 var owner = frame.Owner ??= new Lowering(groupNames, maintainBalance, matchCaseInsensitive,
                     frame.RightToLeft, facts, caseBehavior, nonBacktracking, budget) { CaptureCatalog = captureCatalog };
                 if (owner.Advance(ref frame, out var request))
@@ -1271,14 +1274,21 @@ internal static class Utf8SliceLowerer
                     if (frameCount < localFrameCount)
                     {
                         budget.EnterDepth();
-                        Peek(frameCount + 1, ref rootFrame, ref secondFrame, ref thirdFrame, overflow) = child;
+                        Peek(frameCount + 1, ref rootFrame, ref secondFrame, ref thirdFrame,
+                            ref fourthFrame, ref fifthFrame, overflow) = child;
                     }
                     else if (overflow is { } frames)
                     {
-                        // Keep the doubling boundaries of the total extent.
-                        var capacity = frames.Count == frames.Capacity
-                            ? (int)Math.Min(2L * frames.Capacity + localFrameCount, budget.AvailableArrayCapacity<EmissionFrame>())
-                            : 0;
+                        // Keep total capacity on power-of-two boundaries even
+                        // when the first spill starts with only one slot.
+                        var capacity = 0;
+                        if (frames.Count == frames.Capacity)
+                        {
+                            var required = frames.Capacity + localFrameCount + 1;
+                            var extent = BitOperations.RoundUpToPowerOf2((uint)required);
+                            var available = (uint)budget.AvailableArrayCapacity<EmissionFrame>();
+                            capacity = (int)Math.Min(extent - localFrameCount, available);
+                        }
                         frames.Push(child, capacity);
                     }
                     else overflow = Utf8ConstructionFrames<EmissionFrame>.Create(budget, child, spillCapacity);
@@ -1303,7 +1313,8 @@ internal static class Utf8SliceLowerer
                         usesInterpretedLazyLoopSemantics, usesLiteralClassBracketSyntax, prepareUnbranchedSearch,
                         proofCompilation, isRoot ? directRootNullability : null);
                     if (isRoot) { construction?.Complete(); return program; }
-                    var parent = Peek(frameCount, ref rootFrame, ref secondFrame, ref thirdFrame, overflow).Owner
+                    var parent = Peek(frameCount, ref rootFrame, ref secondFrame, ref thirdFrame,
+                        ref fourthFrame, ref fifthFrame, overflow).Owner
                         ?? throw new InvalidOperationException("Missing assertion parent.");
                     parent.LastSubprogram = program;
                 }
@@ -1315,7 +1326,8 @@ internal static class Utf8SliceLowerer
         {
             while (frameCount != 0)
             {
-                ref var frame = ref Peek(frameCount, ref rootFrame, ref secondFrame, ref thirdFrame, overflow);
+                ref var frame = ref Peek(frameCount, ref rootFrame, ref secondFrame, ref thirdFrame,
+                    ref fourthFrame, ref fifthFrame, overflow);
                 frame.Scratch?.Dispose();
                 if (frame.Program) frame.Owner?.Dispose();
                 Pop(ref frameCount, ref frame, budget, overflow);
@@ -1324,11 +1336,14 @@ internal static class Utf8SliceLowerer
         }
 
         static ref EmissionFrame Peek(int count, ref EmissionFrame rootFrame, ref EmissionFrame secondFrame,
-            ref EmissionFrame thirdFrame, Utf8ConstructionFrames<EmissionFrame>? overflow)
+            ref EmissionFrame thirdFrame, ref EmissionFrame fourthFrame, ref EmissionFrame fifthFrame,
+            Utf8ConstructionFrames<EmissionFrame>? overflow)
         {
             if (count == 1) return ref rootFrame;
             if (count == 2) return ref secondFrame;
-            if (count == localFrameCount) return ref thirdFrame;
+            if (count == 3) return ref thirdFrame;
+            if (count == 4) return ref fourthFrame;
+            if (count == localFrameCount) return ref fifthFrame;
             return ref overflow.GetValueOrDefault().Peek();
         }
 
