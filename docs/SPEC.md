@@ -345,8 +345,9 @@ Admission precedes major buffers, instruction expansion and growth overlap.
 Parsing, lowering and emission check cancellation and deadlines.
 Covered byte charges can change with compiler algorithms and storage layouts.
 Built-in dot, Unicode shorthand and invariant ASCII case-class definitions
-use fixed process-wide storage. Their pattern nodes and lowered data are
-admitted per construction.
+use fixed process-wide storage. Invariant ASCII classes also share their
+lowered scalar nodes and masks. Each construction admits its pattern-owned
+nodes and storage.
 Dense catalogs containing only the whole match or one unnamed capture can
 also use fixed storage. Live depth admission still covers the catalog step,
 and result publication keeps its own controls.

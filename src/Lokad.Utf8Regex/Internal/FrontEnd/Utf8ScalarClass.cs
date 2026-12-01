@@ -47,7 +47,7 @@ internal sealed class Utf8ScalarClass
     {
         var index = (value | 0x20) - 'a';
         if (behavior == Utf8ScalarCaseBehavior.Invariant && (uint)index < 26)
-            return InvariantAsciiLiterals.Classes[index];
+            return InvariantAsciiLiterals.Entries[index].Definition;
 
         var equivalents = Utf8SliceCaseEquivalences.GetEquivalents(value, behavior);
         if (equivalents.Length < 2) return null;
@@ -56,23 +56,40 @@ internal sealed class Utf8ScalarClass
         return Create(ranges);
     }
 
-    // Definitions are fixed for the invariant table. Patterns still admit
-    // their own nodes and any data acquired for lowering.
+    internal Utf8SliceNode.SetNode? TryGetInvariantLiteralSet()
+    {
+        if (_data.Length < 7) return null;
+        // The first endpoint of a sorted ASCII-letter fiber is its uppercase letter.
+        var index = _data[3] - 'A';
+        if ((uint)index >= 26) return null;
+        ref readonly var entry = ref InvariantAsciiLiterals.Entries[index];
+        return ReferenceEquals(this, entry.Definition) ? entry.Set : null;
+    }
+
+    // The invariant table owns both shapes. The node's mask is read-only
+    // throughout emission and matching. Each pattern admits its references.
     private static class InvariantAsciiLiterals
     {
-        internal static readonly Utf8ScalarClass[] Classes = CreateClasses();
+        internal static readonly (Utf8ScalarClass Definition, Utf8SliceNode.SetNode Set)[] Entries = CreateEntries();
 
-        private static Utf8ScalarClass[] CreateClasses()
+        private static (Utf8ScalarClass, Utf8SliceNode.SetNode)[] CreateEntries()
         {
-            var classes = new Utf8ScalarClass[26];
-            for (var index = 0; index < classes.Length; index++)
+            var entries = new (Utf8ScalarClass, Utf8SliceNode.SetNode)[26];
+            for (var index = 0; index < entries.Length; index++)
             {
                 var equivalents = Utf8SliceCaseEquivalences.GetEquivalents((char)('a' + index), Utf8ScalarCaseBehavior.Invariant);
                 var ranges = new int[3 + equivalents.Length * 2];
                 WriteFoldedRanges(equivalents, ranges);
-                classes[index] = new Utf8ScalarClass(ranges);
+                var mask = new byte[16];
+                var hasNonAscii = false;
+                foreach (var value in equivalents)
+                {
+                    if (value < 128) mask[value >> 3] |= (byte)(1 << (value & 7));
+                    else hasNonAscii = true;
+                }
+                entries[index] = new(new Utf8ScalarClass(ranges), new Utf8SliceNode.SetNode(mask, false, [], hasNonAscii));
             }
-            return classes;
+            return entries;
         }
     }
 
