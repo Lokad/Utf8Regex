@@ -103,159 +103,159 @@ Public managed PCRE2 operations over UTF-8, compared with the native PCRE2 NFA t
 
 Times are elapsed microseconds per operation from paired measurements when available. Tables rank `Utf8Pcre2 / PCRE2 NFA` from highest to lowest; lower is better. Status retains paired 95% uncertainty, lane stability and result compatibility. A point ratio is not a winner. Excluded/unqualified rows appear last without a qualified ratio; independently measured discovery values remain observations only.
 
-Snapshot SHA-256: `13886E015EE9EC9AC8DF5F800AFEE18786493CBB46C63A882D79B8683161E803`.
+Snapshot SHA-256: `B42B1CB6869580F6E33CDFD4FFE0E3C0B6C51B2BF1FEA42AE72BD20F4EEBB5C6`.
 
-Comparator Status: `78` managed faster, `0` equivalent, `4` native faster, `3` inconclusive, `0` unqualified, `23` excluded.
+Comparator Status: `76` managed faster, `0` equivalent, `4` native faster, `5` inconclusive, `0` unqualified, `23` excluded.
 
-Measured source `d2a5eedf60c4`: .NET 11.0.0. Selective updates retain each row's identity.
+Measured source `44376dbb5b33`: .NET 11.0.0. Selective updates retain each row's identity.
 
 ### Compatible IsMatch
 
 | Case | Utf8Pcre2 elapsed | PCRE2 NFA elapsed | Status | Ratio (lower is better) |
 | --- | ---: | ---: | --- | ---: |
-| `common/ip-miss` | 1.367 us | 1.200 us | Native faster | 1.14x |
-| `common/ip-match` | 0.447 us | 0.437 us | Native faster | 1.03x |
-| `industry/boostdocs-postcode-match` | 0.248 us | 0.257 us | Managed faster | 0.97x |
-| `common/uri-match` | 0.287 us | 0.325 us | Inconclusive | 0.89x |
-| `common/date-miss` | 0.594 us | 0.695 us | Managed faster | 0.85x |
-| `common/email-match` | 0.359 us | 0.425 us | Managed faster | 0.85x |
-| `simple/httpclient-caseless` | 0.192 us | 0.241 us | Managed faster | 0.79x |
-| `backtracking/capture-backreference` | 0.172 us | 0.241 us | Managed faster | 0.71x |
-| `industry/boostdocs-credit-card-match` | 0.201 us | 0.293 us | Managed faster | 0.69x |
-| `industry/boostdocs-float-match` | 0.168 us | 0.254 us | Managed faster | 0.66x |
-| `common/date-match` | 0.177 us | 0.278 us | Managed faster | 0.64x |
-| `common/uri-miss` | 0.458 us | 0.739 us | Managed faster | 0.62x |
-| `industry/boostdocs-date-match` | 0.159 us | 0.256 us | Managed faster | 0.62x |
-| `industry/boostdocs-ftp-line-match` | 0.232 us | 0.387 us | Managed faster | 0.60x |
-| `simple/ab-plus` | 0.136 us | 0.231 us | Managed faster | 0.59x |
-| `simple/loglevel-multiline` | 0.172 us | 0.310 us | Managed faster | 0.55x |
-| `literal/missing` | 0.077 us | 0.226 us | Inconclusive | 0.34x |
-| `literal/late` | 0.082 us | 0.267 us | Managed faster | 0.31x |
-| `backtracking/assertion-capture` | 0.084 us | 0.307 us | Managed faster | 0.27x |
-| `common/one-node-backtracking` | 0.046 us | 0.193 us | Managed faster | 0.24x |
-| `simple/foo-dense` | 0.042 us | 0.223 us | Managed faster | 0.19x |
-| `literal/early` | 0.042 us | 0.233 us | Managed faster | 0.18x |
-| `literal/absolute-anchored` | 0.036 us | 0.230 us | Managed faster | 0.16x |
-| `common/backtracking` | 0.180 us | 1.333 us | Managed faster | 0.14x |
-| `common/email-miss` | 0.040 us | 0.482 us | Managed faster | 0.08x |
-| `simple/foo-optional-bar` | 0.015 us | 0.241 us | Managed faster | 0.06x |
+| `common/ip-miss` | 1.324 us | 1.199 us | Native faster | 1.11x |
+| `common/ip-match` | 0.437 us | 0.421 us | Native faster | 1.03x |
+| `industry/boostdocs-postcode-match` | 0.239 us | 0.249 us | Managed faster | 0.96x |
+| `common/date-miss` | 0.613 us | 0.694 us | Managed faster | 0.88x |
+| `common/uri-match` | 0.267 us | 0.311 us | Managed faster | 0.86x |
+| `common/email-match` | 0.357 us | 0.421 us | Managed faster | 0.85x |
+| `simple/httpclient-caseless` | 0.190 us | 0.240 us | Managed faster | 0.79x |
+| `backtracking/capture-backreference` | 0.168 us | 0.238 us | Managed faster | 0.71x |
+| `industry/boostdocs-credit-card-match` | 0.200 us | 0.288 us | Managed faster | 0.70x |
+| `industry/boostdocs-float-match` | 0.168 us | 0.248 us | Managed faster | 0.68x |
+| `common/date-match` | 0.180 us | 0.281 us | Managed faster | 0.64x |
+| `industry/boostdocs-date-match` | 0.160 us | 0.251 us | Managed faster | 0.64x |
+| `common/uri-miss` | 0.440 us | 0.728 us | Managed faster | 0.60x |
+| `simple/ab-plus` | 0.140 us | 0.236 us | Managed faster | 0.60x |
+| `industry/boostdocs-ftp-line-match` | 0.224 us | 0.376 us | Managed faster | 0.59x |
+| `simple/loglevel-multiline` | 0.171 us | 0.311 us | Managed faster | 0.55x |
+| `literal/missing` | 0.078 us | 0.223 us | Managed faster | 0.35x |
+| `literal/late` | 0.082 us | 0.268 us | Managed faster | 0.31x |
+| `backtracking/assertion-capture` | 0.081 us | 0.305 us | Managed faster | 0.26x |
+| `common/one-node-backtracking` | 0.045 us | 0.187 us | Managed faster | 0.24x |
+| `simple/foo-dense` | 0.043 us | 0.222 us | Managed faster | 0.19x |
+| `literal/early` | 0.042 us | 0.231 us | Managed faster | 0.18x |
+| `literal/absolute-anchored` | 0.036 us | 0.226 us | Managed faster | 0.16x |
+| `common/backtracking` | 0.179 us | 1.322 us | Managed faster | 0.13x |
+| `common/email-miss` | 0.040 us | 0.480 us | Managed faster | 0.08x |
+| `simple/foo-optional-bar` | 0.015 us | 0.242 us | Managed faster | 0.06x |
 
 ### Compatible Count
 
 | Case | Utf8Pcre2 elapsed | PCRE2 NFA elapsed | Status | Ratio (lower is better) |
 | --- | ---: | ---: | --- | ---: |
-| `backtracking/alternation-repeat` | 143.122 us | 156.346 us | Managed faster | 0.91x |
-| `industry/rust-sherlock-ing-count` | 9,448.025 us | 12,760.200 us | Managed faster | 0.74x |
-| `simple/loglevel-multiline` | 0.215 us | 0.377 us | Managed faster | 0.57x |
-| `industry/rust-sherlock-nonnewline-count` | 1,242.818 us | 2,426.641 us | Managed faster | 0.51x |
-| `simple/ab-plus` | 0.161 us | 0.356 us | Managed faster | 0.45x |
-| `simple/foo-optional-bar` | 0.134 us | 0.436 us | Managed faster | 0.31x |
-| `simple/foo-dense` | 0.071 us | 0.238 us | Managed faster | 0.30x |
-| `industry/leipzig-twain-count` | 636.463 us | 2,287.935 us | Managed faster | 0.28x |
-| `industry/mariomka-ip-count` | 3,240.408 us | 15,004.800 us | Managed faster | 0.22x |
-| `simple/httpclient-caseless` | 0.080 us | 0.391 us | Managed faster | 0.21x |
-| `industry/rust-sherlock-holmes-window-count` | 127.946 us | 648.762 us | Managed faster | 0.20x |
-| `common/matches-words` | 9.332 us | 77.125 us | Managed faster | 0.12x |
-| `common/matches-word` | 1.213 us | 18.966 us | Managed faster | 0.06x |
-| `industry/leipzig-name-family-count` | 1,054.157 us | 18,769.750 us | Managed faster | 0.06x |
-| `industry/rust-sherlock-letter-count` | 1,989.165 us | 36,642.100 us | Managed faster | 0.05x |
-| `industry/leipzig-river-window-count` | 1,850.405 us | 45,086.800 us | Managed faster | 0.04x |
-| `common/matches-set` | 7.414 us | 200.911 us | Managed faster | 0.04x |
-| `common/matches-boundary` | 7.438 us | 205.558 us | Managed faster | 0.04x |
-| `character/unicode-class-dense` | 9.433 us | 275.592 us | Managed faster | 0.03x |
-| `industry/rust-sherlock-word-holmes-count` | 280.075 us | 19,493.800 us | Managed faster | 0.01x |
-| `industry/mariomka-uri-count` | 1,736.074 us | 124,711.400 us | Managed faster | 0.01x |
-| `industry/mariomka-email-count` | 418.972 us | 136,621.300 us | Managed faster | 0.00x |
-| `industry/leipzig-symbol-count` | 1,047.870 us | 467,440.400 us | Inconclusive | 0.00x |
+| `backtracking/alternation-repeat` | 141.415 us | 154.748 us | Managed faster | 0.91x |
+| `industry/rust-sherlock-ing-count` | 8,682.240 us | 12,788.300 us | Managed faster | 0.68x |
+| `simple/loglevel-multiline` | 0.203 us | 0.371 us | Managed faster | 0.55x |
+| `industry/rust-sherlock-nonnewline-count` | 1,261.222 us | 2,437.306 us | Managed faster | 0.52x |
+| `simple/ab-plus` | 0.157 us | 0.355 us | Managed faster | 0.44x |
+| `simple/foo-dense` | 0.073 us | 0.232 us | Managed faster | 0.31x |
+| `simple/foo-optional-bar` | 0.136 us | 0.440 us | Managed faster | 0.31x |
+| `industry/leipzig-twain-count` | 634.243 us | 2,284.400 us | Managed faster | 0.28x |
+| `industry/mariomka-ip-count` | 3,162.125 us | 14,924.267 us | Managed faster | 0.21x |
+| `simple/httpclient-caseless` | 0.082 us | 0.387 us | Managed faster | 0.21x |
+| `industry/rust-sherlock-holmes-window-count` | 134.891 us | 651.944 us | Managed faster | 0.21x |
+| `common/matches-words` | 9.284 us | 76.249 us | Managed faster | 0.12x |
+| `common/matches-word` | 1.210 us | 18.184 us | Managed faster | 0.07x |
+| `industry/leipzig-name-family-count` | 1,011.266 us | 18,504.950 us | Managed faster | 0.05x |
+| `industry/rust-sherlock-letter-count` | 1,998.895 us | 36,374.800 us | Managed faster | 0.05x |
+| `industry/leipzig-river-window-count` | 1,848.905 us | 45,170.700 us | Managed faster | 0.04x |
+| `common/matches-boundary` | 7.221 us | 200.455 us | Managed faster | 0.04x |
+| `character/unicode-class-dense` | 9.817 us | 275.242 us | Managed faster | 0.04x |
+| `common/matches-set` | 7.221 us | 204.658 us | Managed faster | 0.04x |
+| `industry/rust-sherlock-word-holmes-count` | 270.420 us | 19,500.450 us | Managed faster | 0.01x |
+| `industry/mariomka-uri-count` | 1,666.765 us | 124,737.600 us | Managed faster | 0.01x |
+| `industry/mariomka-email-count` | 418.312 us | 136,444.400 us | Managed faster | 0.00x |
+| `industry/leipzig-symbol-count` | 1,058.428 us | 452,453.600 us | Inconclusive | 0.00x |
 
 ### Compatible EnumerateMatches
 
 | Case | Utf8Pcre2 elapsed | PCRE2 NFA elapsed | Status | Ratio (lower is better) |
 | --- | ---: | ---: | --- | ---: |
-| `simple/loglevel-multiline` | 0.707 us | 0.815 us | Managed faster | 0.87x |
-| `simple/ab-plus` | 0.826 us | 1.080 us | Managed faster | 0.76x |
-| `simple/foo-dense` | 0.584 us | 0.812 us | Managed faster | 0.72x |
-| `simple/httpclient-caseless` | 0.633 us | 1.098 us | Managed faster | 0.58x |
-| `simple/foo-optional-bar` | 0.584 us | 1.169 us | Managed faster | 0.50x |
+| `simple/loglevel-multiline` | 0.716 us | 0.801 us | Managed faster | 0.90x |
+| `simple/ab-plus` | 0.826 us | 1.080 us | Managed faster | 0.77x |
+| `simple/foo-dense` | 0.579 us | 0.811 us | Managed faster | 0.71x |
+| `simple/httpclient-caseless` | 0.612 us | 1.085 us | Managed faster | 0.56x |
+| `simple/foo-optional-bar` | 0.576 us | 1.168 us | Managed faster | 0.49x |
 
 ### Compatible Replace
 
 | Case | Utf8Pcre2 elapsed | PCRE2 NFA elapsed | Status | Ratio (lower is better) |
 | --- | ---: | ---: | --- | ---: |
-| `common/replace-words` | 34.841 us | — | Excluded | — |
-| `simple/ab-plus` | 1.573 us | — | Excluded | — |
-| `simple/foo-dense` | 0.842 us | — | Excluded | — |
-| `simple/foo-optional-bar` | 0.883 us | — | Excluded | — |
-| `simple/httpclient-caseless` | 0.925 us | — | Excluded | — |
-| `simple/loglevel-multiline` | 2.020 us | — | Excluded | — |
+| `common/replace-words` | 44.427 us | — | Excluded | — |
+| `simple/ab-plus` | 1.595 us | — | Excluded | — |
+| `simple/foo-dense` | 0.825 us | — | Excluded | — |
+| `simple/foo-optional-bar` | 0.872 us | — | Excluded | — |
+| `simple/httpclient-caseless` | 0.913 us | — | Excluded | — |
+| `simple/loglevel-multiline` | 2.068 us | — | Excluded | — |
 
 ### PCRE2-only IsMatch
 
 | Case | Utf8Pcre2 elapsed | PCRE2 NFA elapsed | Status | Ratio (lower is better) |
 | --- | ---: | ---: | --- | ---: |
-| `pcre2/recursive-palindrome` | 0.903 us | 0.672 us | Native faster | 1.34x |
-| `pcre2/recursive-optional` | 0.915 us | 0.806 us | Native faster | 1.13x |
-| `pcre2/subroutine-prefix-digits` | 0.224 us | 0.243 us | Managed faster | 0.92x |
-| `pcre2/conditional-accept-negative-lookahead` | 0.172 us | 0.252 us | Managed faster | 0.69x |
-| `pcre2/conditional-negative-lookahead` | 0.173 us | 0.253 us | Managed faster | 0.68x |
-| `pcre2/conditional-lookahead` | 0.176 us | 0.268 us | Managed faster | 0.66x |
-| `pcre2/grapheme-cluster` | 0.111 us | 0.225 us | Managed faster | 0.49x |
-| `pcre2/backslash-c-literal` | 0.101 us | 0.232 us | Managed faster | 0.44x |
-| `pcre2/branch-reset-backref` | 0.013 us | 0.251 us | Managed faster | 0.05x |
+| `pcre2/recursive-palindrome` | 0.907 us | 0.653 us | Native faster | 1.39x |
+| `pcre2/recursive-optional` | 0.918 us | 0.771 us | Native faster | 1.19x |
+| `pcre2/subroutine-prefix-digits` | 0.224 us | 0.246 us | Managed faster | 0.91x |
+| `pcre2/conditional-accept-negative-lookahead` | 0.175 us | 0.243 us | Managed faster | 0.72x |
+| `pcre2/conditional-negative-lookahead` | 0.176 us | 0.245 us | Managed faster | 0.72x |
+| `pcre2/conditional-lookahead` | 0.175 us | 0.261 us | Managed faster | 0.67x |
+| `pcre2/backslash-c-literal` | 0.139 us | 0.228 us | Managed faster | 0.61x |
+| `pcre2/grapheme-cluster` | 0.112 us | 0.219 us | Inconclusive | 0.51x |
+| `pcre2/branch-reset-backref` | 0.013 us | 0.250 us | Inconclusive | 0.05x |
 
 ### PCRE2-only Count
 
 | Case | Utf8Pcre2 elapsed | PCRE2 NFA elapsed | Status | Ratio (lower is better) |
 | --- | ---: | ---: | --- | ---: |
-| `literal/empty-unicode` | 8.689 us | 10.445 us | Managed faster | 0.83x |
-| `pcre2/same-start-global` | 0.403 us | 0.663 us | Managed faster | 0.61x |
-| `pcre2/grapheme-cluster` | 1.658 us | 2.909 us | Managed faster | 0.57x |
-| `pcre2/kreset-atomic-alt` | 0.120 us | 0.302 us | Managed faster | 0.40x |
-| `pcre2/kreset-global` | 0.103 us | 0.271 us | Managed faster | 0.38x |
-| `pcre2/kreset-bar-or-baz` | 0.136 us | 0.379 us | Managed faster | 0.36x |
-| `pcre2/duplicate-names` | 0.131 us | 0.368 us | Managed faster | 0.36x |
-| `pcre2/branch-reset-basic` | 0.148 us | 0.462 us | Managed faster | 0.32x |
-| `pcre2/branch-reset-followup` | 0.137 us | 0.448 us | Managed faster | 0.31x |
-| `pcre2/branch-reset-backref` | 0.131 us | 0.472 us | Managed faster | 0.28x |
-| `pcre2/branch-reset-nested` | 0.133 us | 0.568 us | Managed faster | 0.23x |
-| `pcre2/kreset-captured-repeat` | 2.355 us | — | Excluded | — |
-| `pcre2/kreset-repeat` | 2.292 us | — | Excluded | — |
+| `literal/empty-unicode` | 8.463 us | 10.200 us | Managed faster | 0.83x |
+| `pcre2/same-start-global` | 0.394 us | 0.653 us | Managed faster | 0.60x |
+| `pcre2/grapheme-cluster` | 1.628 us | 2.848 us | Managed faster | 0.57x |
+| `pcre2/kreset-atomic-alt` | 0.120 us | 0.299 us | Managed faster | 0.40x |
+| `pcre2/kreset-global` | 0.104 us | 0.267 us | Managed faster | 0.39x |
+| `pcre2/duplicate-names` | 0.131 us | 0.365 us | Inconclusive | 0.36x |
+| `pcre2/branch-reset-basic` | 0.149 us | 0.441 us | Managed faster | 0.34x |
+| `pcre2/kreset-bar-or-baz` | 0.126 us | 0.371 us | Managed faster | 0.34x |
+| `pcre2/branch-reset-followup` | 0.136 us | 0.445 us | Inconclusive | 0.30x |
+| `pcre2/branch-reset-backref` | 0.130 us | 0.460 us | Managed faster | 0.29x |
+| `pcre2/branch-reset-nested` | 0.132 us | 0.561 us | Managed faster | 0.24x |
+| `pcre2/kreset-captured-repeat` | 2.505 us | — | Excluded | — |
+| `pcre2/kreset-repeat` | 2.341 us | — | Excluded | — |
 
 ### PCRE2-only EnumerateMatches
 
 | Case | Utf8Pcre2 elapsed | PCRE2 NFA elapsed | Status | Ratio (lower is better) |
 | --- | ---: | ---: | --- | ---: |
-| `pcre2/kreset-atomic-alt` | 0.564 us | 0.878 us | Managed faster | 0.64x |
-| `pcre2/kreset-global` | 0.524 us | 0.844 us | Managed faster | 0.62x |
-| `pcre2/kreset-bar-or-baz` | 0.565 us | 0.941 us | Managed faster | 0.60x |
-| `pcre2/grapheme-cluster` | 4.804 us | 8.476 us | Managed faster | 0.57x |
-| `pcre2/duplicate-names` | 0.528 us | 0.938 us | Managed faster | 0.57x |
-| `pcre2/branch-reset-followup` | 0.535 us | 1.023 us | Managed faster | 0.53x |
-| `pcre2/branch-reset-nested` | 0.585 us | 1.158 us | Managed faster | 0.51x |
-| `pcre2/branch-reset-backref` | 0.544 us | 1.123 us | Managed faster | 0.49x |
-| `pcre2/branch-reset-basic` | 0.560 us | 1.170 us | Managed faster | 0.48x |
-| `pcre2/same-start-global` | 0.589 us | 1.245 us | Managed faster | 0.47x |
-| `literal/empty-unicode` | 8.258 us | 28.567 us | Managed faster | 0.29x |
-| `pcre2/kreset-captured-repeat` | 3.122 us | — | Excluded | — |
-| `pcre2/kreset-repeat` | 3.156 us | — | Excluded | — |
+| `pcre2/kreset-atomic-alt` | 0.560 us | 0.869 us | Managed faster | 0.64x |
+| `pcre2/kreset-global` | 0.521 us | 0.835 us | Managed faster | 0.63x |
+| `pcre2/kreset-bar-or-baz` | 0.563 us | 0.937 us | Managed faster | 0.60x |
+| `pcre2/duplicate-names` | 0.527 us | 0.935 us | Managed faster | 0.57x |
+| `pcre2/grapheme-cluster` | 4.508 us | 8.425 us | Managed faster | 0.53x |
+| `pcre2/branch-reset-backref` | 0.538 us | 1.034 us | Managed faster | 0.52x |
+| `pcre2/branch-reset-followup` | 0.527 us | 1.015 us | Managed faster | 0.52x |
+| `pcre2/branch-reset-nested` | 0.572 us | 1.131 us | Managed faster | 0.51x |
+| `pcre2/branch-reset-basic` | 0.552 us | 1.172 us | Managed faster | 0.47x |
+| `pcre2/same-start-global` | 0.569 us | 1.232 us | Managed faster | 0.46x |
+| `literal/empty-unicode` | 8.427 us | 28.235 us | Managed faster | 0.30x |
+| `pcre2/kreset-captured-repeat` | 3.068 us | — | Excluded | — |
+| `pcre2/kreset-repeat` | 3.051 us | — | Excluded | — |
 
 ### PCRE2-only Replace
 
 | Case | Utf8Pcre2 elapsed | PCRE2 NFA elapsed | Status | Ratio (lower is better) |
 | --- | ---: | ---: | --- | ---: |
-| `literal/empty-unicode` | 14.538 us | — | Excluded | — |
-| `pcre2/branch-reset-backref` | 0.794 us | — | Excluded | — |
-| `pcre2/branch-reset-basic` | 0.877 us | — | Excluded | — |
-| `pcre2/branch-reset-followup` | 0.778 us | — | Excluded | — |
-| `pcre2/branch-reset-nested` | 0.809 us | — | Excluded | — |
+| `literal/empty-unicode` | 14.333 us | — | Excluded | — |
+| `pcre2/branch-reset-backref` | 0.762 us | — | Excluded | — |
+| `pcre2/branch-reset-basic` | 0.825 us | — | Excluded | — |
+| `pcre2/branch-reset-followup` | 0.751 us | — | Excluded | — |
+| `pcre2/branch-reset-nested` | 0.788 us | — | Excluded | — |
 | `pcre2/duplicate-names` | 0.775 us | — | Excluded | — |
-| `pcre2/grapheme-cluster` | 5.978 us | — | Excluded | — |
-| `pcre2/kreset-atomic-alt` | 0.824 us | — | Excluded | — |
-| `pcre2/kreset-bar-or-baz` | 0.827 us | — | Excluded | — |
-| `pcre2/kreset-captured-repeat` | 13.085 us | — | Excluded | — |
-| `pcre2/kreset-global` | 0.782 us | — | Excluded | — |
-| `pcre2/kreset-repeat` | 9.768 us | — | Excluded | — |
-| `pcre2/same-start-global` | 2.066 us | — | Excluded | — |
+| `pcre2/grapheme-cluster` | 5.830 us | — | Excluded | — |
+| `pcre2/kreset-atomic-alt` | 0.822 us | — | Excluded | — |
+| `pcre2/kreset-bar-or-baz` | 0.817 us | — | Excluded | — |
+| `pcre2/kreset-captured-repeat` | 11.586 us | — | Excluded | — |
+| `pcre2/kreset-global` | 0.774 us | — | Excluded | — |
+| `pcre2/kreset-repeat` | 9.590 us | — | Excluded | — |
+| `pcre2/same-start-global` | 2.072 us | — | Excluded | — |
 
 <details>
 <summary>Qualification, allocations and scaling evidence</summary>

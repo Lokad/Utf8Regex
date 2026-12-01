@@ -8,8 +8,16 @@
   remain available.
 - Fix Core's inline option handling for free-spacing groups and for
   case-sensitive suffixes after `(?-i)`.
+- Check deadlines during Core's anchored span enumeration with the default
+  start offset, including before returning a hit or miss.
+- Speed up Core search and counting for terminal literal alternatives that
+  share a repeated ASCII class, including suffixes that extend beyond the run.
+- Reduce temporary storage in Core when compiling patterns with many literal
+  candidates.
 - POSIX reports recognized syntax outside its ERE subset through
   `PosixUnsupportedSyntaxException`, a subtype of `ArgumentException`.
+- Accept a literal hyphen as a bracket range endpoint in POSIX, as in
+  `[--@]` and `[%--]`.
 - Add opt-in GNU basic and extended backreferences to POSIX longest matching.
 - Observe cancellation and deadlines after POSIX `IsMatch`, `Match` and
   `Count` refund caller-funded storage.
