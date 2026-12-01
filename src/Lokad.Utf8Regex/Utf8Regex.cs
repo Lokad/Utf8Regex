@@ -125,8 +125,7 @@ public sealed partial class Utf8Regex : IDisposable
             // pattern nesting and resource failure do not select a BCL engine.
             // NonBacktracking regular graphs lower to ordered scalar NFA states,
             // including loops and shared captures. They do not use the backtracker.
-            var ownedSliceProgram = preparedRegex.ScalarProgram
-                ?? throw new InvalidOperationException("Owned preparation must produce a scalar program.");
+            var ownedSliceProgram = preparedRegex.ScalarProgram;
             _ownedSliceProgram = ownedSliceProgram;
             var usesLiteralEngine = preparedRegex.HasLiteralPlan;
             var hasScalarBoundaryLiterals = usesLiteralEngine && HasScalarBoundaryLiteralSearch(ownedSliceProgram);

@@ -72,15 +72,13 @@ internal static partial class Utf8CompiledOperationCursorFactory
         var breach = invocation.CheckInput();
         if (breach != Utf8ExecutionLimitKind.None) throw new InvalidOperationException($"Owned cursor preparation exceeded {breach}.");
 
-        var program = prepared.ScalarProgram ?? throw new InvalidOperationException("Owned cursor preparation requires its admitted scalar program.");
         invocation.ShareStorageForCursor();
-        return new Utf8OperationMatchCursor(program, input, invocation);
+        return new Utf8OperationMatchCursor(prepared.ScalarProgram, input, invocation);
     }
 
     private static Utf8ValueSplitEnumerator CreateOwnedSplitEnumerator(Utf8PreparedRegex prepared, ReadOnlySpan<byte> input, int count, Utf8ExecutionDeadline deadline)
     {
         var invocation = new Utf8SliceInvocation(Utf8ExecutionLimits.Unlimited, deadline, default);
-        var program = prepared.ScalarProgram ?? throw new InvalidOperationException("Split preparation requires its admitted scalar program.");
-        return Utf8OwnedSplitPreparation.Create(program, input, count, ref invocation);
+        return Utf8OwnedSplitPreparation.Create(prepared.ScalarProgram, input, count, ref invocation);
     }
 }

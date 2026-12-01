@@ -23,7 +23,7 @@ internal sealed class Utf8PreparedRegex
     private Utf8PreparedRegex(
         Utf8AnchoredLiteralPlan anchoredLiteral, in Utf8SearchPlan searchPlan,
         Utf8PreparedSemanticRegex semanticRegex, Utf8RegexFeatures features,
-        NativeExecutionKind executionKind, Utf8SliceProgram? scalarProgram, byte[]? literalUtf8,
+        NativeExecutionKind executionKind, Utf8SliceProgram scalarProgram, byte[]? literalUtf8,
         bool requiredLiteralProvesMatch, int requiredLiteralContinuation, byte[]? requiredLiteralTerminalSuffix,
         int requiredLiteralOptionalRun)
     {
@@ -42,7 +42,7 @@ internal sealed class Utf8PreparedRegex
 
     internal static Utf8PreparedRegex Create(
         Utf8PreparedSemanticRegex semanticRegex, Utf8RegexFeatures features,
-        NativeExecutionKind executionKind, Utf8SliceProgram? scalarProgram, in Utf8SearchPlan searchPlan,
+        NativeExecutionKind executionKind, Utf8SliceProgram scalarProgram, in Utf8SearchPlan searchPlan,
         byte[]? literalUtf8, Utf8AnchoredLiteralPlan anchoredLiteral, Utf8ConstructionBudget budget)
     {
         budget.CheckBytes(ObjectBytes);
@@ -88,7 +88,7 @@ internal sealed class Utf8PreparedRegex
     internal byte[]? RequiredLiteralTerminalSuffix { get; }
     internal int RequiredLiteralOptionalRun { get; }
 
-    public Utf8SliceProgram? ScalarProgram { get; }
+    public Utf8SliceProgram ScalarProgram { get; }
 
     public ref readonly Utf8SearchPlan SearchPlan => ref _searchPlan;
 

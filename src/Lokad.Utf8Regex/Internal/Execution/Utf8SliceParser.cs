@@ -4,8 +4,8 @@ namespace Lokad.Utf8Regex.Internal.Execution;
 
 /// <summary>Compiles the scalar UTF-8 VM from the authoritative owned tree.
 /// Raw-pattern callers use the same front end as production preparation;
-/// prepared callers reuse their tree and resolved capture catalog. Remaining
-/// unsupported grammar can decline to residual routing. Lowering instruction
+/// prepared callers reuse their tree and resolved capture catalog. Unsupported
+/// grammar declines before producing a scalar program. Lowering instruction
 /// and buffer-capacity exhaustion throws an owned resource failure before
 /// acquisition; pattern parsing and IR preparation still require separate admission.</summary>
 internal static class Utf8SliceParser
@@ -22,12 +22,12 @@ internal static class Utf8SliceParser
     }
 
     internal static Utf8SliceProgram? TryParse(RegexOptions options, Utf8OwnedRegexTree? tree,
-        Utf8BoundedProgramEmitter.Compilation proofCompilation = default)
+        Utf8BoundedProgramEmitter.Compilation proofCompilation = default, Utf8ConstructionBudget? budget = null)
     {
         if (tree is null) return null;
         if ((options & RegexOptions.NonBacktracking) != 0 &&
             Utf8NonBacktrackingGrammar.FindUnsupportedConstruct(tree.Root) is not null) return null;
-        return Utf8OwnedTreeSliceLowerer.TryLower(tree, options, proofCompilation);
+        return Utf8OwnedTreeSliceLowerer.TryLower(tree, options, proofCompilation, budget);
     }
 
     internal static bool IsNonBacktrackingFlatGraph(Utf8OwnedRegexTree? tree)

@@ -16,7 +16,8 @@ internal static class Utf8RegexPreparer
         try
         {
             var scalarProgram = Utf8SliceParser.TryParse(scalarOptions,
-                analyzedRegex.SemanticRegex.RuntimeTree, proofCompilation);
+                analyzedRegex.SemanticRegex.RuntimeTree, proofCompilation, budget)
+                ?? throw new InvalidOperationException("Owned preparation must produce a scalar program.");
             var anchoredLiteral = Utf8AnchoredLiteralClassifier.Classify(analyzedRegex.SemanticRegex.RuntimeTree);
             var searchPlan = Utf8SearchPlan.Prepare(analyzedRegex.SearchFacts, scalarProgram, budget);
             var result = Utf8PreparedRegex.Create(

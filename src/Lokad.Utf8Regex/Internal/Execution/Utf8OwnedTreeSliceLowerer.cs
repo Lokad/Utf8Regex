@@ -20,13 +20,16 @@ internal static class Utf8OwnedTreeSliceLowerer
     }
 
     internal static Utf8SliceProgram? TryLower(Utf8OwnedRegexTree tree, RegexOptions options,
-        Utf8BoundedProgramEmitter.Compilation proofCompilation = default)
+        Utf8BoundedProgramEmitter.Compilation proofCompilation = default, Utf8ConstructionBudget? budget = null)
     {
         if (tree.CaptureCatalog is not { } catalog)
             return null;
 
-        using var construction = Utf8ConstructionScope.Enter();
-        using var arena = new Utf8ConstructionArena(construction.Budget);
+        // Preparation fails as a whole if conversion declines. Standalone
+        // callers can recover and keep their enclosing construction alive.
+        using var construction = budget is null ? Utf8ConstructionScope.Enter() : null;
+        budget ??= construction!.Budget;
+        using var arena = new Utf8ConstructionArena(budget);
 
         var hasBalancing = false;
         // Both VM lanes retain interpreted rollback for the documented .NET
@@ -49,8 +52,8 @@ internal static class Utf8OwnedTreeSliceLowerer
             (options & RegexOptions.Compiled) != 0 && hasCaptureWritingLazyRange,
             tree.UsesLiteralClassBracketSyntax, caseBehavior,
             (options & RegexOptions.NonBacktracking) != 0, prepareUnbranchedSearch: true,
-            proofCompilation: proofCompilation, budget: construction.Budget);
-        if (program is not null) { arena.Complete(); construction.Complete(); }
+            proofCompilation: proofCompilation, budget: budget);
+        if (program is not null) { arena.Complete(); construction?.Complete(); }
         return program;
     }
 
