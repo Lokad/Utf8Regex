@@ -211,15 +211,19 @@ public sealed class Utf8LiteralAssertionTests
     }
 
     [Theory]
-    [InlineData(@"(?<=\w)[A-Z][a-z]+(?=\s)", "𐐀", true)]
-    [InlineData(@"(?<=\d)[A-Z][a-z]+(?=\s)", "𝟎", true)]
-    [InlineData(@"(?<=\s)[A-Z][a-z]+(?=\s)", "😀", false)]
-    [InlineData(@"(?<=\s)[A-Z][a-z]+(?=\s)", "\u2003", true)]
-    public void GuardedRepeatReadsOnePrecedingScalarAtTheCursorStart(string pattern, string before, bool expected)
+    [InlineData(@"(?<=\w)[A-Z][a-z]+(?=\s)", "𐐀", " ", true)]
+    [InlineData(@"(?<=\d)[A-Z][a-z]+(?=\s)", "𝟎", " ", true)]
+    [InlineData(@"(?<=\s)[A-Z][a-z]+(?=\s)", "😀", " ", false)]
+    [InlineData(@"(?<=\s)[A-Z][a-z]+(?=\s)", "\u2003", " ", true)]
+    [InlineData(@"(?<=\s)[A-Z][a-z]+(?=\w)", "\u2003", "𐐀", true)]
+    [InlineData(@"(?<=\s)[A-Z][a-z]+(?=\d)", "\u2003", "𝟎", true)]
+    [InlineData(@"(?<=\s)[A-Z][a-z]+(?=\s)", "\u2003", "😀", false)]
+    [InlineData(@"(?<=\s)[A-Z][a-z]+(?=\s)", "\u2003", "\u3000", true)]
+    public void GuardedRepeatChecksNeighboringScalarsWithoutConsumingThem(string pattern, string before, string after, bool expected)
     {
         using var regex = new Utf8Regex(pattern);
         using var token = new CancellationTokenSource();
-        var input = Encoding.UTF8.GetBytes(before + "Word ");
+        var input = Encoding.UTF8.GetBytes(before + "Word" + after);
         var start = Encoding.UTF8.GetByteCount(before);
         using var cursor = regex.CreateMatchCursor(input, start, token.Token);
 

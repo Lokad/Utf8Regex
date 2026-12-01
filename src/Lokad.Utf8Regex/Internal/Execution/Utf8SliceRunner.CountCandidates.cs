@@ -1011,8 +1011,9 @@ internal static partial class Utf8SliceRunner
         ref readonly var guard = ref code[repeat.A + 2];
         var remaining = BranchedPrefixInstructionLimit - 5;
         int end;
-        if (GetUnfoldedAsciiRange(code[3], out var last) is >= 0 and var first &&
-            !code[repeat.A].RepeatExitSharesTerminalRun)
+        var first = GetUnfoldedAsciiRange(code[3], out var last);
+        var asciiRepeat = first >= 0 && !code[repeat.A].RepeatExitSharesTerminalRun;
+        if (asciiRepeat)
         {
             // The lookahead proof excludes shorter endings. Keep the same scan
             // window and leave a run that fills it to scalar execution.
@@ -1032,9 +1033,19 @@ internal static partial class Utf8SliceRunner
             end = TryMatchLongPrefixRepeat(program, input, position, 3, repeat, ref remaining);
             if (end < 0) return end != BranchedPrefixRejected;
         }
-        if (end < input.Length && input[end] >= 128) return true;
-
-        var matched = end < input.Length && MatchesAsciiHybridClass(program.SetMasks[guard.A], guard.B != 0, input[end]);
+        var matched = false;
+        if (end < input.Length)
+        {
+            var next = input[end];
+            if (next < 128) matched = MatchesAsciiHybridClass(program.SetMasks[guard.A], guard.B != 0, next);
+            else
+            {
+                // A proved ASCII repeat stops before this complete scalar.
+                // The unfolded guard's mask has no non-ASCII members.
+                if (!asciiRepeat || !TryReadScalar(input, end, rightToLeft: false, out var scalar, out _)) return true;
+                matched = Utf8SliceScalarClasses.MatchesMembers(scalar, guard.C) != (guard.B != 0);
+            }
+        }
         if (matched != (lookahead.D != 0)) return false;
         acceptedEnd = end;
         return true;
