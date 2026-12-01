@@ -460,7 +460,15 @@ internal static class Utf8OwnedPrefixFamilies
 
         byte[] Render(int rootPart)
         {
-            var bytes = scope.Budget.AllocateArray<byte>(parts[rootPart].ByteLength, false);
+            var root = parts[rootPart];
+            var bytes = scope.Budget.AllocateArray<byte>(root.ByteLength, false);
+            if (root.Left == 0 && root.Right == 0)
+            {
+                scope.Budget.Checkpoint();
+                WriteLeaf(root, bytes);
+                return bytes;
+            }
+
             using var pending = Utf8ConstructionFrames<int>.Create(scope.Budget, rootPart);
             var offset = 0;
             while (pending.Count != 0)
@@ -473,12 +481,17 @@ internal static class Utf8OwnedPrefixFamilies
                     pending.Push(part.Right); pending.Push(part.Left); continue;
                 }
                 scope.Budget.Checkpoint();
-                if (part.Source is byte[] native) native.AsSpan(0, part.SourceLength).CopyTo(bytes.AsSpan(offset));
-                else if (part.Source is string text) _ = Encoding.UTF8.GetBytes(text.AsSpan(0, part.SourceLength), bytes.AsSpan(offset));
-                else if (part.ScalarLength != 0) _ = new Rune(part.Scalar).EncodeToUtf8(bytes.AsSpan(offset));
+                WriteLeaf(part, bytes.AsSpan(offset));
                 offset += part.ByteLength;
             }
             return bytes;
+        }
+
+        static void WriteLeaf(Part part, Span<byte> destination)
+        {
+            if (part.Source is byte[] native) native.AsSpan(0, part.SourceLength).CopyTo(destination);
+            else if (part.Source is string text) _ = Encoding.UTF8.GetBytes(text.AsSpan(0, part.SourceLength), destination);
+            else if (part.ScalarLength != 0) _ = new Rune(part.Scalar).EncodeToUtf8(destination);
         }
     }
 
