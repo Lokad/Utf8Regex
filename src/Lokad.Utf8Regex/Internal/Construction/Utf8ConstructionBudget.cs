@@ -14,6 +14,7 @@ namespace Lokad.Utf8Regex.Internal;
 /// This is covered capacity, not RSS or arbitrary GC allocation traffic.</summary>
 internal sealed class Utf8ConstructionBudget
 {
+    private static readonly UTF8Encoding s_strictUtf8 = new(false, true);
     private readonly IUtf8MemoryAllowance? _memoryAllowance;
     private readonly bool _observeCheckpoints;
 
@@ -129,16 +130,12 @@ internal sealed class Utf8ConstructionBudget
         var byteCount = 0;
         for (var offset = 0; offset < input.Length;)
         {
-            var end = offset + Math.Min(2048, input.Length - offset);
             if (offset != 0) Checkpoint();
-            // A pair may cross the chunk end: finish its scalar before polling.
-            do
-            {
-                if (Rune.DecodeFromUtf16(input[offset..], out var scalar, out var width) != System.Buffers.OperationStatus.Done)
-                    throw new ArgumentException("A native literal must contain complete Unicode scalars.", nameof(input));
-                byteCount = checked(byteCount + scalar.Utf8SequenceLength);
-                offset += width;
-            } while (offset < end);
+            var length = Utf16BlockLength(input[offset..]);
+            try { byteCount = checked(byteCount + s_strictUtf8.GetByteCount(input.Slice(offset, length))); }
+            catch (EncoderFallbackException)
+            { throw new ArgumentException("A native literal must contain complete Unicode scalars.", nameof(input)); }
+            offset += length;
         }
         return byteCount;
     }
@@ -153,19 +150,23 @@ internal sealed class Utf8ConstructionBudget
             var position = 0;
             for (var offset = 0; offset < input.Length;)
             {
-                var end = offset + Math.Min(2048, input.Length - offset);
                 if (offset != 0) Checkpoint();
-                do
-                {
-                    _ = Rune.DecodeFromUtf16(input[offset..], out var scalar, out var width);
-                    position += scalar.EncodeToUtf8(result.AsSpan(position));
-                    offset += width;
-                } while (offset < end);
+                var length = Utf16BlockLength(input[offset..]);
+                position += s_strictUtf8.GetBytes(input.Slice(offset, length), result.AsSpan(position));
+                offset += length;
             }
             if (position != byteCount) throw new InvalidOperationException("The literal byte count changed before encoding.");
             return result;
         }
         catch { ReleaseArray(result, false); throw; }
+    }
+
+    private static int Utf16BlockLength(ReadOnlySpan<char> remaining)
+    {
+        var length = Math.Min(2048, remaining.Length);
+        // A surrogate pair crossing the block edge belongs to one codec call.
+        return length < remaining.Length && char.IsSurrogatePair(remaining[length - 1], remaining[length])
+            ? length + 1 : length;
     }
 
     internal string DecodeUtf8(ReadOnlySpan<byte> input, Encoding encoding)
