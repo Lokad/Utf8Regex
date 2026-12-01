@@ -930,6 +930,9 @@ public sealed partial class Utf8Regex : IDisposable
             catch (Utf8ExecutionDeadlineExpiredException) { throw CreateMatchTimeoutException(input); }
         }
 
+        if (HasNativeAnchoredOffsetLiteral() && CanUseNativeOffsetPlan())
+            return CreateOwnedByteOffsetEnumerator(input, 0, cancellationToken);
+
         if (GetOwnedSliceProgram(input, cancellationToken) is { } ownedProgram)
         {
             return OwnedSliceEnumerateMatches(input, ownedProgram, cancellationToken)

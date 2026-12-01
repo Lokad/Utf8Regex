@@ -43,21 +43,22 @@ public sealed partial class Utf8Regex
 
     private bool CanUseNativeOffsetCursor(ref Utf8SliceInvocation invocation, out bool anchored)
     {
-        var program = _ownedSliceProgram;
-        // The public offset selector applies its lifetime-policy guard before
-        // considering native eligibility.
-        var eligible = !UsesRightToLeft() &&
-            (Options & RegexOptions.NonBacktracking) == 0 && !_requiresKelvinSignFallback &&
-            !program.HasBalancing && !program.HasSharedCaptureDeclarations && !program.HasExplicitCaptureNumbers &&
-            !program.HasContiguousAnchor;
         anchored = false;
-        if (!eligible) return false;
-        // A folded anchor has a complete ASCII case fiber. Only the candidate
-        // bytes need comparing, even when other parts of the subject are Unicode.
-        anchored = _anchoredLiteral.HasValue && _anchoredLiteral.LiteralUtf8.Length > 0 &&
-            (_anchoredLiteral.IsExact || (Options & RegexOptions.CultureInvariant) != 0);
-        var native = !program.IgnoreCase &&
+        if (!CanUseNativeOffsetPlan()) return false;
+        anchored = HasNativeAnchoredOffsetLiteral();
+        var native = !_ownedSliceProgram.IgnoreCase &&
             Utf8CompiledOperationCursorFactory.CanCreateInvocationMatchCursor(_preparedRegex, ref invocation);
         return anchored || native;
     }
+
+    private bool CanUseNativeOffsetPlan() => !UsesRightToLeft() &&
+        (Options & RegexOptions.NonBacktracking) == 0 && !_requiresKelvinSignFallback &&
+        !_ownedSliceProgram.HasBalancing && !_ownedSliceProgram.HasSharedCaptureDeclarations &&
+        !_ownedSliceProgram.HasExplicitCaptureNumbers && !_ownedSliceProgram.HasContiguousAnchor;
+
+    // The folded anchor proves a complete ASCII case fiber. Other parts of
+    // the subject may contain Unicode.
+    private bool HasNativeAnchoredOffsetLiteral() =>
+        _anchoredLiteral.HasValue && _anchoredLiteral.LiteralUtf8.Length > 0 &&
+        (_anchoredLiteral.IsExact || (Options & RegexOptions.CultureInvariant) != 0);
 }
