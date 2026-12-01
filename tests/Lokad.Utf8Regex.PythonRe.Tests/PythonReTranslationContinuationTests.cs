@@ -16,8 +16,8 @@ public sealed class PythonReTranslationContinuationTests
     [InlineData(16385, "(?s:")]
     public void PublicDeepConstructorsAndFullMatchesRemainOwnedAndScalar(int depth, string opener)
     {
-        // Atomic syntax uses additional owned parser frames. Exercise the
-        // explicit shared owner here and keep the default denial separately.
+        // Use an expanded owner for successful deep construction and exercise
+        // the default backstop in its own fixture.
         using var construction = new Utf8ConstructionScope(Utf8ConstructionScope.DefaultInstructionCapacity,
             Utf8ConstructionScope.DefaultBufferBytes, 131072);
         var pattern = string.Concat(Enumerable.Repeat(opener, depth)) + "." + new string(')', depth);
@@ -39,16 +39,16 @@ public sealed class PythonReTranslationContinuationTests
     }
 
     [Fact]
-    public void DefaultDepthStillRejectsAtomicExpansionAndRestoresTheEnclosingOwner()
+    public void DefaultDepthRejectsExcessiveAtomicNestingAndRestoresTheEnclosingOwner()
     {
-        const int depth = 16385;
+        const int depth = (int)(Utf8ConstructionScope.DefaultDepth / 2) + 1;
         var pattern = string.Concat(Enumerable.Repeat("(?>", depth)) + "." + new string(')', depth);
         using var construction = Utf8ConstructionScope.Enter();
         var parent = construction.Budget.AllocateArray<byte>(1, false);
         var failure = Assert.Throws<Utf8ResourceLimitExceededException>(() => new Utf8PythonRegex(pattern));
         Assert.Equal(Utf8ResourceLimitKind.ConstructionDepth, failure.ResourceKind);
-        Assert.Equal(65536ul, failure.Limit);
-        Assert.Equal(65537ul, failure.Requested);
+        Assert.Equal(Utf8ConstructionScope.DefaultDepth, failure.Limit);
+        Assert.Equal(Utf8ConstructionScope.DefaultDepth + 1, failure.Requested);
         Assert.Equal(48ul, construction.Budget.ReservedBytes);
         Assert.Equal(0ul, construction.Budget.Depth);
         Assert.Equal(0ul, construction.Budget.Reserved);
