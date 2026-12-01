@@ -128,7 +128,8 @@ internal sealed partial class PosixProgram
         }
         var scalar = Utf8SliceLowerer.Lower(completed!, null, false,
             (options & PosixCompileOptions.IgnoreCase) != 0, false, null, false, false, Utf8ScalarCaseBehavior.Invariant,
-            false, proofCompilation: enableExistenceTier && !hasBackreferences ? Utf8BoundedProgramEmitter.Compilation.TieredLiteralExistence : default)
+            false, proofCompilation: enableExistenceTier && !hasBackreferences ? Utf8BoundedProgramEmitter.Compilation.TieredLiteralExistence : default,
+            budget: budget)
             ?? throw new InvalidOperationException("The admitted POSIX tree could not be lowered.");
         var capturesOpenOnce = false;
         var firstAcceptanceIsLongest = !hasBackreferences && CanSelectFirst(scalar, budget, out capturesOpenOnce);

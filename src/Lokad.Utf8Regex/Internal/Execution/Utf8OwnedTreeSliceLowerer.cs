@@ -49,7 +49,7 @@ internal static class Utf8OwnedTreeSliceLowerer
             (options & RegexOptions.Compiled) != 0 && hasCaptureWritingLazyRange,
             tree.UsesLiteralClassBracketSyntax, caseBehavior,
             (options & RegexOptions.NonBacktracking) != 0, prepareUnbranchedSearch: true,
-            proofCompilation: proofCompilation);
+            proofCompilation: proofCompilation, budget: construction.Budget);
         if (program is not null) { arena.Complete(); construction.Complete(); }
         return program;
     }

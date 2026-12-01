@@ -1231,10 +1231,13 @@ internal static class Utf8SliceLowerer
             captureCatalog, usesInterpretedLazyLoopSemantics, usesLiteralClassBracketSyntax, caseBehavior, false);
 
     internal static Utf8SliceProgram? Lower(Utf8SliceNode root, string[]? groupNames, bool maintainBalance, bool matchCaseInsensitive, bool rightToLeft, Utf8CaptureCatalog? captureCatalog, bool usesInterpretedLazyLoopSemantics, bool usesLiteralClassBracketSyntax, Utf8ScalarCaseBehavior caseBehavior, bool nonBacktracking,
-        bool prepareUnbranchedSearch = false, Utf8BoundedProgramEmitter.Compilation proofCompilation = default)
+        bool prepareUnbranchedSearch = false, Utf8BoundedProgramEmitter.Compilation proofCompilation = default,
+        Utf8ConstructionBudget? budget = null)
     {
-        using var construction = Utf8ConstructionScope.Enter();
-        var budget = construction.Budget;
+        // A caller that aborts its whole conversion on decline owns the
+        // rollback. Standalone lowering can fail inside a recoverable scope.
+        using var construction = budget is null ? Utf8ConstructionScope.Enter() : null;
+        budget ??= construction!.Budget;
         using var facts = AnalyzeNodes(root, nonBacktracking, budget, out var directRootNullability, out var repeatDepth);
         const int localFrameCount = 3;
         // A deeper proved repeat can still start with its known extent. The
@@ -1296,7 +1299,7 @@ internal static class Utf8SliceLowerer
                     var program = FinishLowering(owner, node, isRoot,
                         usesInterpretedLazyLoopSemantics, usesLiteralClassBracketSyntax, prepareUnbranchedSearch,
                         proofCompilation, isRoot ? directRootNullability : null);
-                    if (isRoot) { construction.Complete(); return program; }
+                    if (isRoot) { construction?.Complete(); return program; }
                     var parent = Peek(frameCount, ref rootFrame, ref secondFrame, ref thirdFrame, overflow).Owner
                         ?? throw new InvalidOperationException("Missing assertion parent.");
                     parent.LastSubprogram = program;

@@ -209,7 +209,8 @@ internal static partial class PythonReScalarCompiler
         }
         var program = Utf8SliceLowerer.Lower(root, names, false, false, false, null, false, false,
             Utf8ScalarCaseBehavior.Invariant, false, proofCompilation: enableProofTierUp
-                ? Utf8BoundedProgramEmitter.Compilation.TieredBranches : Utf8BoundedProgramEmitter.Compilation.None)
+                ? Utf8BoundedProgramEmitter.Compilation.TieredBranches : Utf8BoundedProgramEmitter.Compilation.None,
+            budget: construction.Budget)
             ?? throw new InvalidOperationException("The validated Python tree has no owned scalar program.");
         arena.Complete();
         construction.Complete();
