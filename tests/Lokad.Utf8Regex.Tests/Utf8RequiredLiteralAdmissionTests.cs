@@ -242,6 +242,25 @@ public sealed class Utf8RequiredLiteralAdmissionTests
     }
 
     [Fact]
+    public void FlatRequiredLiteralSelectionBorrowsWinnerWithoutAdmittingScratch()
+    {
+        var winner = "Sherlock"u8.ToArray();
+        var tree = Node(Utf8TreeNodeKind.Concatenate, "",
+            Utf8TreeNode.CreateUtf8Literal(RegexOptions.None, winner),
+            Node(Utf8TreeNodeKind.Set, "opaque"),
+            Node(Utf8TreeNodeKind.Multi, "Holmes"));
+        using var owner = new Utf8ConstructionScope(0, 0, 2);
+
+        var (literal, alternatives) = Utf8OwnedRequiredLiterals.FindBestRequiredLiterals(tree);
+
+        Assert.Same(winner, literal);
+        Assert.Null(alternatives);
+        Assert.Equal(0ul, owner.Budget.PeakBytes);
+        Assert.Equal(2ul, owner.Budget.PeakDepth);
+        Assert.Equal(0ul, owner.Budget.Depth);
+    }
+
+    [Fact]
     public void DeclinedFamiliesReleaseScratch()
     {
         using var checkpointObservation = global::Lokad.Utf8Regex.Internal.Diagnostics.Utf8SearchDiagnosticsSession.Start();

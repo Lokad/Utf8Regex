@@ -105,23 +105,36 @@ internal static class Utf8OwnedRequiredLiterals
                 return Finish();
             }
 
-            // Structural nodes delegate to their children. Only those nodes
-            // need continuations; terminal facts are collected at their own depth.
-            using var frames = Utf8ConstructionFrames<Frame>.Create(budget, new(node, childCount));
-            while (frames.Count != 0)
+            // A flat sequence needs only the root frame. Admit continuation
+            // storage when a child also needs to resume after its descendants.
+            var rootFrame = new Frame(node, childCount);
+            Utf8ConstructionFrames<Frame>? continuations = null;
+            budget.EnterDepth();
+            try
             {
-                budget.Checkpoint();
-                ref var frame = ref frames.Peek();
-                if (frame.NextChild == frame.ChildCount)
+                while (true)
                 {
-                    frames.Pop();
-                    continue;
-                }
+                    budget.Checkpoint();
+                    var hasContinuation = continuations is { Count: > 0 };
+                    ref var frame = ref (hasContinuation ? ref continuations.GetValueOrDefault().Peek() : ref rootFrame);
+                    if (frame.NextChild == frame.ChildCount)
+                    {
+                        if (!hasContinuation) break;
+                        continuations.GetValueOrDefault().Pop();
+                        continue;
+                    }
 
-                var child = frame.Node.Child(frame.NextChild++);
-                childCount = RequiredChildCount(child);
-                if (childCount == 0) CollectTerminal(child);
-                else frames.Push(new(child, childCount));
+                    var child = frame.Node.Child(frame.NextChild++);
+                    childCount = RequiredChildCount(child);
+                    if (childCount == 0) CollectTerminal(child);
+                    else if (continuations is { } frames) frames.Push(new(child, childCount));
+                    else continuations = Utf8ConstructionFrames<Frame>.Create(budget, new(child, childCount));
+                }
+            }
+            finally
+            {
+                continuations?.Dispose();
+                budget.LeaveDepth();
             }
             return Finish();
 
