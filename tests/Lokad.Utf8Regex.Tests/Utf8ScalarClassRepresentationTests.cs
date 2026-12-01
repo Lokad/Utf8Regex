@@ -282,8 +282,11 @@ public sealed class Utf8ScalarClassRepresentationTests
         Assert.NotNull(Utf8OwnedTreeSliceLowerer.TryLower(tree, RegexOptions.CultureInvariant));
         foreach (var lazy in new[] { false, true })
         {
-            var repeat = Utf8TreeNode.CreateSetRepeat(node, node.Options, 2, 3, lazy);
-            Assert.Same(node.ScalarClass, repeat.ScalarClass);
+            var repeatedTree = Utf8OwnedTreeParser.TryParse("[" + SparseMembers + "]{2,3}" + (lazy ? "?" : ""),
+                RegexOptions.CultureInvariant);
+            Assert.NotNull(repeatedTree);
+            var repeat = repeatedTree.Root.Child(0);
+            Assert.Equal(node.ScalarClass!.Data.ToArray(), repeat.ScalarClass!.Data.ToArray());
             Assert.Null(repeat.Str);
             Assert.Equal(node.MatchCaseInsensitive, repeat.MatchCaseInsensitive);
             Assert.Equal(lazy ? Utf8TreeNodeKind.Setlazy : Utf8TreeNodeKind.Setloop, repeat.Kind);

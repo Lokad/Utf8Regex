@@ -368,15 +368,10 @@ public sealed class Utf8FindByteFactsTests
         var supplementary = Utf8OwnedTreeParser.TryParse("x[😀🙏]", RegexOptions.CultureInvariant);
         Assert.NotNull(supplementary);
         Assert.Equal(new[] { "x😀", "x🙏" }, Utf8OwnedFindOptimizations.FindAlternatePrefixes(supplementary.Root, supplementary.Options)?.Select(Encoding.UTF8.GetString).ToArray());
-        var scalar = Utf8OwnedTreeParser.TryParse("[😀]", RegexOptions.CultureInvariant);
-        Assert.NotNull(scalar);
-        var repeat = Utf8TreeNode.CreateSetRepeat(scalar.Root.Child(0), RegexOptions.CultureInvariant, 9, 9, false);
-        var concat = Utf8TreeNode.Create(Utf8TreeNodeKind.Concatenate, RegexOptions.CultureInvariant);
-        concat.WithChild(Utf8TreeNode.Create(Utf8TreeNodeKind.One, RegexOptions.CultureInvariant, 'x'));
-        concat.WithChild(repeat);
-        concat.WithChild(Utf8TreeNode.Create(Utf8TreeNodeKind.One, RegexOptions.CultureInvariant, 'y'));
+        var repeatedScalar = Utf8OwnedTreeParser.TryParse("x[😀]{9}y", RegexOptions.CultureInvariant);
+        Assert.NotNull(repeatedScalar);
         Assert.Equal(new[] { "x" + string.Concat(Enumerable.Repeat("😀", 7)) },
-            Utf8OwnedFindOptimizations.FindAlternatePrefixes(concat, RegexOptions.CultureInvariant)?.Select(Encoding.UTF8.GetString).ToArray());
+            Utf8OwnedFindOptimizations.FindAlternatePrefixes(repeatedScalar.Root, repeatedScalar.Options)?.Select(Encoding.UTF8.GetString).ToArray());
 
         foreach (var options in new[] { RegexOptions.CultureInvariant, RegexOptions.CultureInvariant | RegexOptions.Compiled,
             RegexOptions.CultureInvariant | RegexOptions.RightToLeft,

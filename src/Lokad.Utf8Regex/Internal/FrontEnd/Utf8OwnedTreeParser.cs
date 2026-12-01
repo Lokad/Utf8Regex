@@ -3276,16 +3276,19 @@ internal static class Utf8OwnedTreeParser
                 return Utf8TreeNode.Create(Utf8TreeNodeKind.Empty, atom.Options);
             }
 
-            if (atom.Kind == Utf8TreeNodeKind.One)
+            if (atom.Kind is Utf8TreeNodeKind.One or Utf8TreeNodeKind.Set)
             {
-                return Utf8TreeNode.Create(kind: lazy ? Utf8TreeNodeKind.Onelazy : Utf8TreeNodeKind.Oneloop, options: state.Options & ~RegexOptions.IgnoreCase,
-                    ch: atom.Ch, str: null, m: minimum, n: maximum,
-                    children: null, parent: null, matchCaseInsensitive: atom.MatchCaseInsensitive);
-            }
-
-            if (atom.Kind == Utf8TreeNodeKind.Set)
-            {
-                return Utf8TreeNode.CreateSetRepeat(atom, state.Options & ~RegexOptions.IgnoreCase, minimum, maximum, lazy);
+                Utf8ConstructionScope.Checkpoint();
+                // One and Set are still unpublished, with normalized site
+                // options and their original scalar or class payload.
+                System.Diagnostics.Debug.Assert(atom.Parent is null && atom.Children is null &&
+                    atom.Options == (state.Options & ~RegexOptions.IgnoreCase));
+                atom.Kind = atom.Kind == Utf8TreeNodeKind.One
+                    ? (lazy ? Utf8TreeNodeKind.Onelazy : Utf8TreeNodeKind.Oneloop)
+                    : (lazy ? Utf8TreeNodeKind.Setlazy : Utf8TreeNodeKind.Setloop);
+                atom.M = minimum;
+                atom.N = maximum;
+                return atom;
             }
 
             // Loop wrappers carry the atom options, not the site options: a directly
