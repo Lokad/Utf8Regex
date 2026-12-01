@@ -81,7 +81,7 @@ profile.
 When upgrading from 0.5, remove `MaxWorkSteps` from construction and
 execution policies and `MatchLimit` from PCRE2 limits. Use cancellation
 tokens to interrupt work and timeouts to set elapsed-time limits. Recheck
-finite depth and byte limits when moving to the new version.
+finite depth, instruction-capacity and byte limits when upgrading.
 
 NuGet's project-website link leads to the repository specifications, release
 notes, profile examples and benchmark tables. Those tables identify the measured

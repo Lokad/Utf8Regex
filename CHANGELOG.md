@@ -12,8 +12,11 @@
   start offset, including before returning a hit or miss.
 - Speed up Core search and counting for terminal literal alternatives that
   share a repeated ASCII class, including suffixes that extend beyond the run.
-- Reduce temporary storage in Core when compiling patterns with many literal
-  candidates.
+- Reduce Core construction work and temporary storage for ordinary patterns
+  and wide invariant case-insensitive ASCII alternatives. Bound live traversal
+  depth when rendering long, flat literal prefixes.
+- Check cancellation and construction timeouts at bounded intervals while
+  classifying native literal patterns.
 - POSIX reports recognized syntax outside its ERE subset through
   `PosixUnsupportedSyntaxException`, a subtype of `ArgumentException`.
 - Accept a literal hyphen as a bracket range endpoint in POSIX, as in
