@@ -291,6 +291,53 @@ public sealed class Utf8NativeEncodingPreparationTests
 
     }
     [Theory]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public void NativeClassificationChecksInterruptionBeforeReadingTheSecondBlock(bool alternate, bool deadline)
+    {
+        var prefix = new string('a', 2048);
+        // A metacharacter would reject the plan before any output allocation.
+        var pattern = alternate ? prefix + "*|z" : "(" + prefix + "*)";
+        using var source = new CancellationTokenSource();
+        var timeout = TimeSpan.FromMilliseconds(20);
+        long now = 0;
+        using var clock = Utf8ExecutionDeadline.UseClockForDiagnostics(() => now);
+        using var scope = new Utf8ConstructionScope(20, ulong.MaxValue, ulong.MaxValue);
+        var budget = scope.Budget;
+        budget.CancellationToken = source.Token;
+        budget.Deadline = Utf8ExecutionDeadline.Start(timeout);
+        budget.Reserve(2);
+        budget.ReserveBytes(53);
+        budget.EnterDepth();
+        var secondBlock = alternate ? 2 : 3;
+        var checkpoints = 0;
+        budget.CheckpointHook = () =>
+        {
+            if (++checkpoints != secondBlock) return;
+            if (deadline) now = 20;
+            else source.Cancel();
+        };
+
+        if (deadline)
+            Assert.Throws<Utf8ExecutionDeadlineExpiredException>(Classify);
+        else
+            Assert.Equal(source.Token, Assert.Throws<OperationCanceledException>(Classify).CancellationToken);
+        Assert.Equal(secondBlock, checkpoints);
+        Assert.Equal(2ul, budget.Reserved);
+        Assert.Equal(53ul, budget.ReservedBytes);
+        Assert.Equal(1ul, budget.Depth);
+        budget.LeaveDepth();
+
+        void Classify()
+        {
+            if (alternate) Utf8NativeExecutionAnalyzer.TryExtractPlainAsciiLiteralAlternationPattern(pattern, false, out _);
+            else Utf8NativeExecutionAnalyzer.TryExtractSingleCapturedLiteralPattern(pattern, false, out _);
+        }
+    }
+
+    [Theory]
     [InlineData(false)] [InlineData(true)]
     public void NativeLiteralsAndLookaheadsRetainOwnedScalarOperations(bool compiled)
     {

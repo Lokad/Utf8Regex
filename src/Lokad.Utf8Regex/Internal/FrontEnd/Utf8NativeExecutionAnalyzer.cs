@@ -6,6 +6,7 @@ namespace Lokad.Utf8Regex.Internal.FrontEnd;
 
 internal static class Utf8NativeExecutionAnalyzer
 {
+    private const int LiteralClassificationBlock = 2048;
     public static bool TryAnalyze(
         Utf8SemanticRegex semanticRegex, Utf8RegexFeatures features, out Utf8RegexAnalysis analyzedRegex)
     {
@@ -152,7 +153,7 @@ internal static class Utf8NativeExecutionAnalyzer
                 foreach (var literal in alternateLiterals)
                 {
                     owner.Checkpoint();
-                    foreach (var value in literal) if (value > 0x7f) { hasNonAscii = true; break; }
+                    hasNonAscii |= ContainsNonAscii(literal);
                 }
                 if (ignoreCase && hasNonAscii)
                 {
@@ -225,9 +226,28 @@ internal static class Utf8NativeExecutionAnalyzer
     private static bool IsPlainAsciiLiteral(ReadOnlySpan<byte> bytes)
     {
         Utf8ConstructionScope.Checkpoint();
-        foreach (var value in bytes)
-            if (value > 0x7f || Utf8RegexSyntax.IsRegexMetaCharacter((char)value)) return false;
+        for (var offset = 0; offset < bytes.Length;)
+        {
+            if (offset != 0) Utf8ConstructionScope.Checkpoint();
+            var length = Math.Min(LiteralClassificationBlock, bytes.Length - offset);
+            foreach (var value in bytes.Slice(offset, length))
+                if (value > 0x7f || Utf8RegexSyntax.IsRegexMetaCharacter((char)value)) return false;
+            offset += length;
+        }
         return true;
+    }
+
+    private static bool ContainsNonAscii(ReadOnlySpan<byte> bytes)
+    {
+        // Callers already check interruption before the first block.
+        for (var offset = 0; offset < bytes.Length;)
+        {
+            if (offset != 0) Utf8ConstructionScope.Checkpoint();
+            var length = Math.Min(LiteralClassificationBlock, bytes.Length - offset);
+            if (!Ascii.IsValid(bytes.Slice(offset, length))) return true;
+            offset += length;
+        }
+        return false;
     }
 
     private static bool TryCreateLiteralAnalyzedRegex(
@@ -409,7 +429,7 @@ internal static class Utf8NativeExecutionAnalyzer
             var bytes = literalTexts[index];
             if (bytes.Length == 0) return false;
             owner.Checkpoint();
-            foreach (var value in bytes) if (value > 0x7f) { hasNonAscii = true; break; }
+            hasNonAscii |= ContainsNonAscii(bytes);
         }
         trailingLiteralUtf8 = trailingLiteral;
         if (trailingLiteralUtf8.Length == 0) return false;
@@ -490,12 +510,13 @@ internal static class Utf8NativeExecutionAnalyzer
     private static bool IsPlainAsciiLiteral(ReadOnlySpan<char> pattern)
     {
         Utf8ConstructionScope.Checkpoint();
-        foreach (var ch in pattern)
+        for (var offset = 0; offset < pattern.Length;)
         {
-            if (ch > 0x7F || Utf8RegexSyntax.IsRegexMetaCharacter(ch))
-            {
-                return false;
-            }
+            if (offset != 0) Utf8ConstructionScope.Checkpoint();
+            var length = Math.Min(LiteralClassificationBlock, pattern.Length - offset);
+            foreach (var ch in pattern.Slice(offset, length))
+                if (ch > 0x7F || Utf8RegexSyntax.IsRegexMetaCharacter(ch)) return false;
+            offset += length;
         }
 
         return true;
@@ -504,12 +525,13 @@ internal static class Utf8NativeExecutionAnalyzer
     private static bool IsPlainLiteral(ReadOnlySpan<char> pattern, bool freeSpacing = false)
     {
         Utf8ConstructionScope.Checkpoint();
-        foreach (var ch in pattern)
+        for (var offset = 0; offset < pattern.Length;)
         {
-            if (Utf8RegexSyntax.IsRegexMetaCharacter(ch) || freeSpacing && IsFreeSpacingSyntax(ch))
-            {
-                return false;
-            }
+            if (offset != 0) Utf8ConstructionScope.Checkpoint();
+            var length = Math.Min(LiteralClassificationBlock, pattern.Length - offset);
+            foreach (var ch in pattern.Slice(offset, length))
+                if (Utf8RegexSyntax.IsRegexMetaCharacter(ch) || freeSpacing && IsFreeSpacingSyntax(ch)) return false;
+            offset += length;
         }
 
         return true;
@@ -577,16 +599,22 @@ internal static class Utf8NativeExecutionAnalyzer
             owner.Checkpoint();
             if (pattern.Length == 0 || pattern[0] == '|' || pattern[^1] == '|') return false;
             var count = 1; var length = 0;
-            foreach (var value in pattern)
+            for (var offset = 0; offset < pattern.Length;)
             {
-                if (value == '|')
-                { if (length == 0) return false; count++; length = 0; }
-                else
+                if (offset != 0) owner.Checkpoint();
+                var blockLength = Math.Min(LiteralClassificationBlock, pattern.Length - offset);
+                foreach (var value in pattern.Slice(offset, blockLength))
                 {
-                    if (value > 0x7f || Utf8RegexSyntax.IsRegexMetaCharacter(value) || freeSpacing && IsFreeSpacingSyntax(value))
-                        return false;
-                    length++;
+                    if (value == '|')
+                    { if (length == 0) return false; count++; length = 0; }
+                    else
+                    {
+                        if (value > 0x7f || Utf8RegexSyntax.IsRegexMetaCharacter(value) || freeSpacing && IsFreeSpacingSyntax(value))
+                            return false;
+                        length++;
+                    }
                 }
+                offset += blockLength;
             }
             if (count <= 1) return false;
             var result = owner.AllocateArray<byte[]>(count, false);
@@ -995,12 +1023,13 @@ internal static class Utf8NativeExecutionAnalyzer
             return true;
         }
 
-        foreach (var ch in executionPattern)
+        for (var offset = 0; offset < executionPattern.Length;)
         {
-            if (IsFreeSpacingSyntax(ch))
-            {
-                return false;
-            }
+            if (offset != 0) Utf8ConstructionScope.Checkpoint();
+            var length = Math.Min(LiteralClassificationBlock, executionPattern.Length - offset);
+            foreach (var ch in executionPattern.Slice(offset, length))
+                if (IsFreeSpacingSyntax(ch)) return false;
+            offset += length;
         }
 
         return true;
