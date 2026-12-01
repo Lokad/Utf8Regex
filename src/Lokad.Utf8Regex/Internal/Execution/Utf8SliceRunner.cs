@@ -3884,12 +3884,37 @@ internal static partial class Utf8SliceRunner
             return new(equal, equal ? end : -1, breach);
         }
 
+        var capIndex = reverse ? referEnd : referStart;
+        var backIndex = inputIndex;
+        // Diagnostic hooks retain their scalar checkpoints.
+        if (instruction.D == 0 && program.CaseBehavior != Utf8ScalarCaseBehavior.Turkic &&
+            invocation.CheckpointHook is null)
+        {
+            var remaining = referLength;
+            while (remaining != 0)
+            {
+                var bytes = Math.Min(2048, remaining);
+                if (bytes > (reverse ? backIndex : input.Length - backIndex)) break;
+                var breach = remaining == referLength ? invocation.CheckProgress() : invocation.CheckInput();
+                if (breach != Utf8ExecutionLimitKind.None) return new(false, -1, breach);
+
+                var capturedBlock = input.Slice(reverse ? capIndex - bytes : capIndex, bytes);
+                var subjectBlock = input.Slice(reverse ? backIndex - bytes : backIndex, bytes);
+                var accepted = Ascii.EqualsIgnoreCase(capturedBlock, subjectBlock) ? bytes
+                    : CompareAsciiBackreferenceEdge(capturedBlock, subjectBlock, reverse);
+                if (accepted < 0) return new(false, -1, Utf8ExecutionLimitKind.None);
+                var step = reverse ? -accepted : accepted;
+                capIndex += step;
+                backIndex += step;
+                remaining -= accepted;
+                if (accepted != bytes) break;
+            }
+        }
+
         if (reverse)
         {
             // Mirrored captures record their right edge at opening and left
             // edge at closing. Compare both spans from their own scalar ends.
-            var capIndex = referEnd;
-            var backIndex = inputIndex;
             while (capIndex > referStart)
             {
                 var charge = invocation.CheckProgress();
@@ -3909,8 +3934,6 @@ internal static partial class Utf8SliceRunner
         {
             // Each side advances by its own UTF-8 scalar width (for example k
             // versus Kelvin), using the same existing profile equivalence.
-            var capIndex = referStart;
-            var backIndex = inputIndex;
             while (capIndex < referEnd)
             {
                 var charge = invocation.CheckProgress();
@@ -3926,6 +3949,31 @@ internal static partial class Utf8SliceRunner
             }
             return new(true, backIndex, Utf8ExecutionLimitKind.None);
         }
+    }
+
+    // A failed ASCII comparison may contain a wide scalar. Keep the proved
+    // edge in matching order and let the scalar path read the rest.
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static int CompareAsciiBackreferenceEdge(ReadOnlySpan<byte> capture, ReadOnlySpan<byte> subject, bool reverse)
+    {
+        int length;
+        if (reverse)
+        {
+            var wide = Math.Max(capture.LastIndexOfAnyInRange((byte)0x80, byte.MaxValue),
+                subject.LastIndexOfAnyInRange((byte)0x80, byte.MaxValue));
+            length = capture.Length - wide - 1;
+        }
+        else
+        {
+            var left = capture.IndexOfAnyInRange((byte)0x80, byte.MaxValue);
+            var right = subject.IndexOfAnyInRange((byte)0x80, byte.MaxValue);
+            length = Math.Min(left < 0 ? capture.Length : left, right < 0 ? subject.Length : right);
+        }
+        if (length == capture.Length) return -1;
+        if (length == 0) return 0;
+        var equal = reverse ? Ascii.EqualsIgnoreCase(capture[^length..], subject[^length..])
+            : Ascii.EqualsIgnoreCase(capture[..length], subject[..length]);
+        return equal ? length : -1;
     }
 
     private static bool BackreferenceScalarsEqual(Utf8SliceProgram program,

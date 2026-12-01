@@ -128,6 +128,31 @@ public sealed class Utf8OrdinalBackreferenceTests
 
     [Theory]
     [InlineData(false)] [InlineData(true)]
+    public void FoldedReferencesPreserveTheTailAfterAWholeAsciiBlock(bool rtl)
+    {
+        var lower = new string('a', 2048);
+        var upper = new string('A', 2048);
+        var captured = rtl ? "k" + lower : lower + "k";
+        using var regex = new Utf8Regex(Pattern(2049, rtl), RegexOptions.CultureInvariant |
+            RegexOptions.IgnoreCase | (rtl ? RegexOptions.RightToLeft : 0));
+        Span<Utf8CaptureRange> slots = stackalloc Utf8CaptureRange[2];
+        foreach (var (tail, expected) in new[] { ("K", true), ("K", true), ("X", false), ("", false) })
+        {
+            var reference = rtl ? tail + upper : upper + tail;
+            var input = Encoding.UTF8.GetBytes(rtl ? reference + captured : captured + reference);
+            var match = regex.Match(input, captures: slots);
+            Assert.Equal(expected, match.Success);
+            if (expected)
+            {
+                var start = rtl ? Encoding.UTF8.GetByteCount(reference) : 0;
+                Assert.Equal(new Utf8CaptureRange(start, start + captured.Length), slots[1]);
+                Assert.Equal(new Utf8CaptureRange(0, input.Length), match);
+            }
+        }
+    }
+
+    [Theory]
+    [InlineData(false)] [InlineData(true)]
     public void FoldedReferencesKeepDifferentScalarWidths(bool rtl)
     {
         var captured = new string('k', 2049);
