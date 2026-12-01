@@ -36,7 +36,9 @@ public sealed class Utf8ScalarIrAdmissionTests
             var failure = Assert.Throws<Utf8ResourceLimitExceededException>(() => Utf8OwnedTreeSliceLowerer.TryLower(tree, options));
             Assert.Equal(Utf8ResourceLimitKind.ConstructionBytes, failure.ResourceKind);
             Assert.Equal(4096ul, failure.Limit);
-            var extent = Utf8ConstructionBudget.ArrayBytes<int>(supplementary ? 16384 : 32768);
+            // Borrowing the literal removes the scalar staging array. The
+            // first large request is now the admitted instruction buffer.
+            var extent = Utf8ConstructionBudget.ArrayBytes<Utf8SliceInstruction>(supplementary ? 16384 : 32768);
             Assert.InRange(failure.Requested, extent, extent + 4096);
             Assert.True(scope.Budget.PeakBytes <= 4096);
             Assert.Equal(0ul, scope.Budget.Peak); // No VM instruction emission occurred.
