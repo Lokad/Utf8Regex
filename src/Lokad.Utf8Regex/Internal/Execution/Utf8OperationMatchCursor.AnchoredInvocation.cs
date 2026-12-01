@@ -31,6 +31,35 @@ internal ref partial struct Utf8OperationMatchCursor
         _ => EnumeratorMode.Exhausted
     };
 
+    private bool IsFoldedAnchoredLiteral => _mode is EnumeratorMode.AnchoredFoldedAsciiLiteralPrefix or
+        EnumeratorMode.AnchoredFoldedAsciiLiteralSuffix or EnumeratorMode.AnchoredFoldedAsciiLiteralSuffixStrictEnd;
+
+    private int AnchoredLiteralEnd(int literalLength)
+    {
+        if (_mode is EnumeratorMode.AnchoredAsciiLiteralPrefix or EnumeratorMode.AnchoredFoldedAsciiLiteralPrefix)
+            return literalLength;
+        var end = _input.Length;
+        if (_mode is EnumeratorMode.AnchoredAsciiLiteralSuffix or EnumeratorMode.AnchoredFoldedAsciiLiteralSuffix &&
+            end > literalLength && _input[end - 1] == (byte)'\n') end--;
+        return end;
+    }
+
+    private bool MoveNextUnmeteredAnchoredLiteral()
+    {
+        if (_consumed != 0) return false;
+        _consumed = 1;
+        if (_literal is not { Length: > 0 } literal || literal.Length > _input.Length) return false;
+
+        var end = AnchoredLiteralEnd(literal.Length);
+        var start = end - literal.Length;
+        var candidate = _input.Slice(start, literal.Length);
+        // The classifier admits only complete ASCII case fibers for folding.
+        if (!(IsFoldedAnchoredLiteral ? Ascii.EqualsIgnoreCase(candidate, literal) : candidate.SequenceEqual(literal)))
+            return false;
+        _current = new Utf8CaptureRange(start, end);
+        return true;
+    }
+
     // Full-subject anchors retain their original context at a nonzero floor.
     // Candidate verification and publication commit with the range only
     // after the final invocation checkpoint; denied moves retain all progress.
@@ -42,18 +71,13 @@ internal ref partial struct Utf8OperationMatchCursor
         _sliceInvocation.Budget.ThrowIfCancellationRequested();
         if (_anchoredExhausted) return Utf8ExecutionLimitKind.None;
         var literal = _literal ?? throw new InvalidOperationException("An anchored cursor needs its literal.");
-        var prefix = _mode is EnumeratorMode.AnchoredAsciiLiteralPrefix or EnumeratorMode.AnchoredFoldedAsciiLiteralPrefix;
-        var folded = _mode is EnumeratorMode.AnchoredFoldedAsciiLiteralPrefix or
-            EnumeratorMode.AnchoredFoldedAsciiLiteralSuffix or EnumeratorMode.AnchoredFoldedAsciiLiteralSuffixStrictEnd;
-        var end = prefix ? literal.Length : _input.Length;
-        if (_mode is EnumeratorMode.AnchoredAsciiLiteralSuffix or EnumeratorMode.AnchoredFoldedAsciiLiteralSuffix &&
-            end > literal.Length && _input[end - 1] == (byte)'\n') end--;
+        var end = AnchoredLiteralEnd(literal.Length);
         var start = end - literal.Length;
         var equal = false;
         if (start >= _consumed && end <= _input.Length)
         {
             var candidate = _input.Slice(start, literal.Length);
-            breach = folded
+            breach = IsFoldedAnchoredLiteral
                 ? TryCompareAnchoredFoldedLiteral(candidate, literal, out equal)
                 : Utf8SearchExecutor.TryCompareLiteral(candidate, literal, false, ref _sliceInvocation, out equal);
             if (breach != Utf8ExecutionLimitKind.None) return breach;

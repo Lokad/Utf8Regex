@@ -197,129 +197,13 @@ internal ref partial struct Utf8OperationMatchCursor
             if (breach != Utf8ExecutionLimitKind.None) throw new InvalidOperationException($"Anchored literal cursor exceeded {breach}.");
             return found;
         }
-        if (_mode == EnumeratorMode.AnchoredAsciiLiteralPrefix)
-        {
-            if (_consumed != 0)
-            {
-                return false;
-            }
-
-            _consumed = 1;
-            _budget.Step();
-            var literal = _literal;
-            if (literal is null || literal.Length == 0 || literal.Length > _input.Length)
-            {
-                return false;
-            }
-
-            if (!_input[..literal.Length].SequenceEqual(literal))
-            {
-                return false;
-            }
-
-            _current = new Utf8CaptureRange(0, 0 + (literal.Length));
-            return true;
-        }
-
-        // The classifier admits only literals with complete ASCII case fibers.
-        if (_mode == EnumeratorMode.AnchoredFoldedAsciiLiteralPrefix)
-        {
-            if (_consumed != 0)
-            {
-                return false;
-            }
-
-            _consumed = 1;
-            _budget.Step();
-            var foldedPrefixLiteral = _literal;
-            if (foldedPrefixLiteral is null || foldedPrefixLiteral.Length == 0 || foldedPrefixLiteral.Length > _input.Length)
-            {
-                return false;
-            }
-
-            if (!Ascii.EqualsIgnoreCase(_input[..foldedPrefixLiteral.Length], foldedPrefixLiteral))
-            {
-                return false;
-            }
-
-            _current = new Utf8CaptureRange(0, 0 + (foldedPrefixLiteral.Length));
-            return true;
-        }
-
-        // The mode carries lax versus strict end handling. Results retain the
-        // original byte endpoints.
-        if (_mode is EnumeratorMode.AnchoredAsciiLiteralSuffix or EnumeratorMode.AnchoredAsciiLiteralSuffixStrictEnd)
-        {
-            if (_consumed != 0)
-            {
-                return false;
-            }
-
-            _consumed = 1;
-            _budget.Step();
-            var suffixLiteral = _literal;
-            if (suffixLiteral is null || suffixLiteral.Length == 0 || suffixLiteral.Length > _input.Length)
-            {
-                return false;
-            }
-
-            var suffixEnd = _input.Length;
-            if (_mode == EnumeratorMode.AnchoredAsciiLiteralSuffix &&
-                suffixEnd > suffixLiteral.Length &&
-                _input[suffixEnd - 1] == (byte)'\n')
-            {
-                suffixEnd--;
-            }
-
-            var suffixStart = suffixEnd - suffixLiteral.Length;
-            if (suffixStart < 0 || !_input.Slice(suffixStart, suffixLiteral.Length).SequenceEqual(suffixLiteral))
-            {
-                return false;
-            }
-
-
-            _current = new Utf8CaptureRange(suffixStart, (suffixStart) + (suffixLiteral.Length));
-            return true;
-        }
-
-        // Folded anchored suffixes carry lax versus strict end handling.
-        if (_mode is EnumeratorMode.AnchoredFoldedAsciiLiteralSuffix or EnumeratorMode.AnchoredFoldedAsciiLiteralSuffixStrictEnd)
-        {
-            if (_consumed != 0)
-            {
-                return false;
-            }
-
-            _consumed = 1;
-            _budget.Step();
-            var foldedSuffixLiteral = _literal;
-            if (foldedSuffixLiteral is null || foldedSuffixLiteral.Length == 0 || foldedSuffixLiteral.Length > _input.Length)
-            {
-                return false;
-            }
-
-            var foldedSuffixEnd = _input.Length;
-            if (_mode == EnumeratorMode.AnchoredFoldedAsciiLiteralSuffix &&
-                foldedSuffixEnd > foldedSuffixLiteral.Length &&
-                _input[foldedSuffixEnd - 1] == (byte)'\n')
-            {
-                foldedSuffixEnd--;
-            }
-
-            var foldedSuffixStart = foldedSuffixEnd - foldedSuffixLiteral.Length;
-            if (foldedSuffixStart < 0 ||
-                !Ascii.EqualsIgnoreCase(_input.Slice(foldedSuffixStart, foldedSuffixLiteral.Length), foldedSuffixLiteral))
-            {
-                return false;
-            }
-
-
-            _current = new Utf8CaptureRange(foldedSuffixStart, (foldedSuffixStart) + (foldedSuffixLiteral.Length));
-            return true;
-        }
-
         return _mode switch
         {
+            EnumeratorMode.AnchoredAsciiLiteralPrefix or
+            EnumeratorMode.AnchoredAsciiLiteralSuffix or EnumeratorMode.AnchoredAsciiLiteralSuffixStrictEnd or
+            EnumeratorMode.AnchoredFoldedAsciiLiteralPrefix or
+            EnumeratorMode.AnchoredFoldedAsciiLiteralSuffix or EnumeratorMode.AnchoredFoldedAsciiLiteralSuffixStrictEnd
+                => MoveNextUnmeteredAnchoredLiteral(),
             EnumeratorMode.ExactAsciiLiteral => MoveNextLiteral(),
             EnumeratorMode.ExactUtf8Literal => MoveNextLiteral(),
             EnumeratorMode.ExactUtf8Literals => MoveNextExactUtf8Literals(),
