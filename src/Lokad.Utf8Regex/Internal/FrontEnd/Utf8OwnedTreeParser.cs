@@ -2318,33 +2318,50 @@ internal static class Utf8OwnedTreeParser
         static Utf8TreeNode MergeLiteralRuns(Utf8ConstructionSession storage, Utf8TreeNode node, bool native,
             Utf8ConstructionFrames<(Utf8TreeNode Node, int NextChild)> frames)
         {
+            var budget = storage.Budget;
             while (frames.Count > 0)
             {
-                storage.Budget.Checkpoint();
-                var index = frames.Count - 1;
-                var frame = frames[index];
+                budget.Checkpoint();
+                ref var frame = ref frames.Peek();
                 var current = frame.Node;
                 var discardedLoop = current.Kind is Utf8TreeNodeKind.Loop or Utf8TreeNodeKind.Lazyloop or Utf8TreeNodeKind.Oneloop or Utf8TreeNodeKind.Onelazy or Utf8TreeNodeKind.Setloop or Utf8TreeNodeKind.Setlazy &&
                     current.M == 0 && current.N == 0;
                 if (!discardedLoop && frame.NextChild < current.ChildCount)
                 {
-                    frames[index] = (current, frame.NextChild + 1);
-                    frames.Push((current.Child(frame.NextChild), 0));
+                    var childIndex = frame.NextChild++;
+                    var child = current.Child(childIndex);
+                    if (child.Children is not null)
+                    {
+                        frames.Push((child, 0));
+                        continue;
+                    }
+
+                    // Visit and admit a terminal at its original depth, then
+                    // release that depth before rewriting it.
+                    budget.EnterDepth();
+                    try { budget.Checkpoint(); }
+                    finally { budget.LeaveDepth(); }
+                    ReplaceMergedChild(current, childIndex, child, MergeNode(storage, child, native));
                     continue;
                 }
                 frames.Pop();
                 var merged = MergeNode(storage, current, native);
                 if (frames.Count == 0) node = merged;
-                else if (!ReferenceEquals(merged, current))
+                else
                 {
-                    var parent = frames[frames.Count - 1];
-                    if (parent.Node.Children is Utf8ConstructionBuffer<Utf8TreeNode> children)
-                        children[parent.NextChild - 1] = merged;
-                    else parent.Node.Children = merged;
-                    merged.Parent = parent.Node;
+                    ref var parent = ref frames.Peek();
+                    ReplaceMergedChild(parent.Node, parent.NextChild - 1, current, merged);
                 }
             }
             return node;
+
+            static void ReplaceMergedChild(Utf8TreeNode parent, int index, Utf8TreeNode child, Utf8TreeNode merged)
+            {
+                if (ReferenceEquals(child, merged)) return;
+                if (parent.Children is Utf8ConstructionBuffer<Utf8TreeNode> children) children[index] = merged;
+                else parent.Children = merged;
+                merged.Parent = parent;
+            }
         }
 
         static Utf8TreeNode MergeNode(Utf8ConstructionSession storage, Utf8TreeNode node, bool native)
