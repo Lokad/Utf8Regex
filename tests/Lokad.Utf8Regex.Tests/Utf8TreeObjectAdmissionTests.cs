@@ -11,7 +11,7 @@ public sealed class Utf8TreeObjectAdmissionTests
 
     public static IEnumerable<object[]> NodeLimits()
     {
-        for (var route = 0; route < 6; route++)
+        for (var route = 0; route < 7; route++)
             foreach (var kind in new[] { Utf8ResourceLimitKind.ConstructionBytes})
                 yield return [route, kind];
     }
@@ -22,6 +22,7 @@ public sealed class Utf8TreeObjectAdmissionTests
     {
         var borrowed = Utf8TreeNode.Create(Utf8TreeNodeKind.One, RegexOptions.None, 'x');
         var text = "😀";
+        var bytes = Enumerable.Repeat((byte)'a', 64).ToArray();
         Utf8TreeNode Create() => route switch
         {
             0 => Utf8TreeNode.Create(Utf8TreeNodeKind.Empty, RegexOptions.IgnoreCase),
@@ -29,9 +30,12 @@ public sealed class Utf8TreeObjectAdmissionTests
             2 => Utf8TreeNode.Create(Utf8TreeNodeKind.Multi, RegexOptions.IgnoreCase, text),
             3 => Utf8TreeNode.Create(Utf8TreeNodeKind.Loop, RegexOptions.IgnoreCase, 2, 7),
             4 => Utf8TreeNode.Create(Utf8TreeNodeKind.Capture, RegexOptions.IgnoreCase, 9, 0),
-            _ => Utf8TreeNode.Create(Utf8TreeNodeKind.Multi, RegexOptions.None, 'é', text, 2, 7, borrowed, borrowed, true),
+            5 => Utf8TreeNode.Create(Utf8TreeNodeKind.Multi, RegexOptions.None, 'é', text, 2, 7, borrowed, borrowed, true),
+            _ => Utf8TreeNode.CreateUtf8Literal(RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, bytes,
+                isCompactFoldedUtf8Run: true),
         };
-        var loan = CompleteLoan(typeof(Utf8TreeNode), 10);
+        var loan = CompleteLoan(typeof(Utf8TreeNode), 11);
+        Assert.Equal(128ul, loan);
         var maximum = kind == Utf8ResourceLimitKind.ConstructionBytes ? loan : 2;
         foreach (var cutoff in new[] { 0ul, 1ul, maximum - 1, maximum, maximum + 1 }.Distinct())
         {
@@ -60,7 +64,9 @@ public sealed class Utf8TreeObjectAdmissionTests
                 Assert.NotNull(node);
                 Assert.Equal(128 + loan, owner.Budget.ReservedBytes);
                 Assert.True(node.MatchCaseInsensitive);
+                Assert.Equal(route == 6, node.IsCompactFoldedUtf8Run);
                 if (route is 2 or 5) Assert.Same(text, node.Str);
+                if (route == 6) Assert.Same(bytes, node.LiteralUtf8);
                 if (route == 5)
                 {
                     Assert.Same(borrowed, node.Children);

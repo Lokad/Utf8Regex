@@ -746,12 +746,12 @@ internal static class Utf8OwnedTreeParser
             }
 
             Utf8ConstructionScope.Checkpoint();
-            var literal = run.IsUtf8 ? Utf8TreeNode.CreateUtf8Literal(state.Options, run.ToUtf8(state.Storage))
-                : run.Length == 1 ? One(state, run[0]) : Multi(state, run.ToText());
             // Only the final flush of a certified arm can have compacted
             // the invariant ASCII case classes into one native byte run.
-            if (compactFoldedAlternation && run.IsUtf8 && run.Length >= AsciiLiteralRunLength)
-                literal.IsCompactFoldedUtf8Run = true;
+            var literal = run.IsUtf8
+                ? Utf8TreeNode.CreateUtf8Literal(state.Options, run.ToUtf8(state.Storage),
+                    isCompactFoldedUtf8Run: compactFoldedAlternation && run.Length >= AsciiLiteralRunLength)
+                : run.Length == 1 ? One(state, run[0]) : Multi(state, run.ToText());
             AddConcatenationChild(state.Storage, ref frame, literal);
             run.Clear();
         }
