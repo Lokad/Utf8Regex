@@ -81,7 +81,7 @@ public sealed class ReplacementInfrastructureTests
             _ = regex.Replace("foo"u8, System.Text.Encoding.UTF8.GetBytes($"replacement-{i}-$&"));
         }
 
-        Assert.InRange(regex.Inspection.DebugReplacementCacheEntryCount, 1, Utf8ReplacementPlanCache.Capacity);
+        Assert.InRange(regex.Inspection.DebugReplacementCacheEntryCount, 1, Utf8Regex.ReplacementCacheCapacity);
     }
 
     private static void GrowLedgerAndThrow()

@@ -49,7 +49,7 @@ public sealed partial class Utf8Regex : IDisposable
     private readonly bool _hasCaptures;
     private readonly int _wholeLiteralCaptureNumber;
     private readonly Utf8SliceProgram _ownedSliceProgram;
-    private readonly Utf8ReplacementPlanCache _replacementCache;
+    private readonly Utf8BoundedPreparationCache<byte[], Utf8AnalyzedReplacement> _replacementCache;
 
     // PCRE2-INTEGRATION-POINT: its outer owner decides whether the shared
     // program may warm a branch proof after the construction scope closes.
@@ -170,7 +170,8 @@ public sealed partial class Utf8Regex : IDisposable
                 return true;
             }
 
-            _replacementCache = Utf8ReplacementPlanCache.Create(construction.Budget);
+            _replacementCache = Utf8BoundedPreparationCache<byte[], Utf8AnalyzedReplacement>.CreateRetained(
+                ReplacementCacheCapacity, Utf8ReplacementKeyComparer.Instance);
             if (pattern.IsUtf8)
             {
                 // Parsing borrows only during this call. Retained source bytes are
@@ -183,7 +184,7 @@ public sealed partial class Utf8Regex : IDisposable
             {
                 // Prepay the bounded lazy cache once. Its future retained
                 // payload must not escape the program's admission contract.
-                construction.Budget.ReserveBytes(_replacementCache.MaximumRetainedBytes);
+                construction.Budget.ReserveBytes(_replacementCache.MaximumMetadataBytes + _replacementCache.MaximumPayloadBytes);
                 var storage = construction.Budget.AllocateObject(account,
                     static allowance => new Utf8FundedStorage(allowance, nameof(Utf8Regex)));
                 construction.Budget.Checkpoint();

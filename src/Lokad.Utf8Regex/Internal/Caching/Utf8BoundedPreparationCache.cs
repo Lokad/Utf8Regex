@@ -45,11 +45,11 @@ internal sealed class Utf8BoundedPreparationCache<TKey, TValue> where TKey : not
         ArgumentOutOfRangeException.ThrowIfZero(maximumPayloadBytes);
         ArgumentOutOfRangeException.ThrowIfNegative(capacity);
         if (maximumMetadataBytes < ObjectBytes) throw new ArgumentOutOfRangeException(nameof(maximumMetadataBytes));
-        using var owner = Utf8ConstructionScope.Enter();
-        var result = owner.Budget.AllocateObject(
+        using var owner = Utf8ConstructionScope.IsActive ? null : Utf8ConstructionScope.Enter();
+        var result = Utf8ConstructionScope.CurrentBudget.AllocateObject(
             (First: (CacheEntry?)null, Last: (CacheEntry?)null, Comparer: comparer, Capacity: capacity, Count: 0, Maximum: maximumMetadataBytes, Generation: 0L, MaximumPayload: maximumPayloadBytes, PayloadBytes: 0UL, Funding: (IUtf8MemoryAllowance?)null),
             static state => new Utf8BoundedPreparationCache<TKey, TValue>(state.Comparer, state.Capacity, state.Maximum, state.MaximumPayload));
-        owner.Complete();
+        owner?.Complete();
         return result;
     }
 

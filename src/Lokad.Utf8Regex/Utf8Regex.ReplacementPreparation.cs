@@ -9,6 +9,8 @@ namespace Lokad.Utf8Regex;
 /// <inheritdoc />
 public sealed partial class Utf8Regex
 {
+    internal const int ReplacementCacheCapacity = 16;
+
     private readonly record struct ReplacementPreparationControl(Utf8ExecutionDeadline Deadline, CancellationToken Token)
         : IUtf8ConstructionTextControl
     {
@@ -92,7 +94,8 @@ public sealed partial class Utf8Regex
     {
         try
         {
-            if (_replacementCache.TryGet(validatedTemplate, control, out var cached)) return cached;
+            if (_replacementCache.TryGet(validatedTemplate, control, ReplacementKeyEquals,
+                control, out var cached, out _)) return cached;
             return PrepareNativeReplacement(validatedTemplate, control);
         }
         catch (OperationCanceledException failure) when (failure.CancellationToken != control.Token)
@@ -107,6 +110,20 @@ public sealed partial class Utf8Regex
         }
     }
 
+    private static bool ReplacementKeyEquals(byte[] owned, ReadOnlySpan<byte> query, ReplacementPreparationControl control)
+    {
+        if (owned.Length != query.Length) return false;
+        for (var offset = 0; offset < query.Length;)
+        {
+            control.Check();
+            var count = Math.Min(2048, query.Length - offset);
+            if (!owned.AsSpan(offset, count).SequenceEqual(query.Slice(offset, count))) return false;
+            offset += count;
+        }
+        control.Check();
+        return true;
+    }
+
     private Utf8AnalyzedReplacement PrepareNativeReplacement(ReadOnlySpan<byte> validatedTemplate, ReplacementPreparationControl control)
     {
         // The synchronous cache factory already shares this byte limit and
@@ -119,7 +136,7 @@ public sealed partial class Utf8Regex
         {
             var key = FreezeNativeReplacement(validatedTemplate, construction.Budget, control);
             var result = _replacementCache.GetOrAdd(key, this,
-                static (source, regex) => regex.AnalyzeReplacement(source), control);
+                static (source, regex) => regex.AnalyzeReplacement(source), control, default(Utf8ReplacementRetainedStorage));
             construction.Complete();
             return result;
         }
@@ -150,7 +167,7 @@ public sealed partial class Utf8Regex
                 // array and nested parser overlap share this admission owner.
                 var key = FreezeNativeReplacement(validatedTemplate, budget, control);
                 var result = _replacementCache.GetOrAdd(key, this,
-                    static (source, regex) => regex.AnalyzeReplacement(source), control);
+                    static (source, regex) => regex.AnalyzeReplacement(source), control, default(Utf8ReplacementRetainedStorage));
                 control.Check();
                 construction.Complete();
                 return result;

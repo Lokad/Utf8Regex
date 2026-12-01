@@ -1,9 +1,7 @@
-using System.Reflection;
 using System.Text;
 using System.Text.RegularExpressions;
 using Lokad.Utf8Regex.Internal;
 using Lokad.Utf8Regex.Internal.Execution;
-using Lokad.Utf8Regex.Internal.Replacement;
 
 namespace Lokad.Utf8Regex.Tests;
 
@@ -32,7 +30,7 @@ public sealed class Utf8CoreTemplateByteCeilingTests
                 regex.Replace([], template, liveToken ? token.Token : default));
             Assert.Equal(Utf8ResourceLimitKind.ConstructionBytes, failure.ResourceKind);
             Assert.True(failure.Requested > failure.Limit);
-            Assert.Equal(0, Cache(regex).Count);
+            Assert.Equal(0, regex.Inspection.DebugReplacementCacheEntryCount);
             Assert.Equal(reserved, parent.Budget.ReservedBytes);
             Assert.Equal(maximum, parent.Budget.MaximumBytes);
             Assert.Equal(0ul, parent.Budget.Depth);
@@ -41,7 +39,7 @@ public sealed class Utf8CoreTemplateByteCeilingTests
             Assert.Equal(17, held.Length);
         }
         Assert.Empty(regex.Replace([], ""u8));
-        Assert.Equal(1, Cache(regex).Count);
+        Assert.Equal(1, regex.Inspection.DebugReplacementCacheEntryCount);
     }
 
     [Fact]
@@ -59,7 +57,7 @@ public sealed class Utf8CoreTemplateByteCeilingTests
         Assert.Equal(Utf8ResourceLimitKind.ConstructionBytes, failure.ResourceKind);
         Assert.Equal(0ul, parent.Budget.ReservedBytes);
         Assert.Equal(maximum, parent.Budget.MaximumBytes);
-        Assert.Equal(1, Cache(regex).Count);
+        Assert.Equal(1, regex.Inspection.DebugReplacementCacheEntryCount);
     }
 
     [Fact]
@@ -69,11 +67,11 @@ public sealed class Utf8CoreTemplateByteCeilingTests
         var retained = Utf8MatchSequence.First(regex.CreateMatchCursor("😀a"u8.ToArray()));
         Assert.Equal("<😀><a>"u8.ToArray(), regex.Replace("😀a"u8, "<${x}>"u8));
         Assert.Equal("<😀><a>"u8.ToArray(), regex.Replace("😀a"u8, "<${x}>"u8));
-        var count = Cache(regex).Count;
+        var count = regex.Inspection.DebugReplacementCacheEntryCount;
         var failure = Assert.Throws<Utf8ResourceLimitExceededException>(() =>
             regex.Replace([], Encoding.UTF8.GetBytes(new string('x', 1 << 20))));
         Assert.Equal(Utf8ResourceLimitKind.ConstructionBytes, failure.ResourceKind);
-        Assert.Equal(count, Cache(regex).Count);
+        Assert.Equal(count, regex.Inspection.DebugReplacementCacheEntryCount);
         Assert.Equal("😀", System.Text.Encoding.UTF8.GetString(retained.GetGroupMemory(regex.GroupNumberFromUtf8Name("x"u8)).Span));
         Assert.Equal("<😀><a>", Encoding.UTF8.GetString(regex.Replace("😀a"u8, "<${x}>"u8)));
     }
@@ -114,7 +112,7 @@ public sealed class Utf8CoreTemplateByteCeilingTests
             Assert.Empty(timeout.Input);
         }
         Assert.Equal(8, checkpoints);
-        Assert.Equal(0, Cache(regex).Count);
+        Assert.Equal(0, regex.Inspection.DebugReplacementCacheEntryCount);
         Assert.Equal(0ul, parent.Budget.ReservedBytes);
         Assert.Equal(maximum, parent.Budget.MaximumBytes);
         Assert.Same(hook, parent.Budget.CheckpointHook);
@@ -174,7 +172,7 @@ public sealed class Utf8CoreTemplateByteCeilingTests
         Assert.Equal(parentToken.Token, parent.Budget.CancellationToken);
         Assert.Equal(0ul, parent.Budget.ReservedBytes);
         Assert.Equal(0ul, parent.Budget.Depth);
-        Assert.Equal(0, Cache(regex).Count);
+        Assert.Equal(0, regex.Inspection.DebugReplacementCacheEntryCount);
         ticks = 0;
         parent.Budget.CheckpointHook = null;
         parent.Budget.CancellationToken = default;
@@ -192,8 +190,4 @@ public sealed class Utf8CoreTemplateByteCeilingTests
             MaxResultBytes = 1 << 20
         }
     });
-
-    private static Utf8ReplacementPlanCache Cache(Utf8Regex regex) =>
-        Assert.IsType<Utf8ReplacementPlanCache>(typeof(Utf8Regex).GetField("_replacementCache",
-            BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(regex));
 }

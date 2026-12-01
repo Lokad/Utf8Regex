@@ -1,4 +1,3 @@
-using System.Reflection;
 using System.Text;
 using System.Text.RegularExpressions;
 using Lokad.Utf8Regex.Internal.Execution;
@@ -20,7 +19,7 @@ public sealed class Utf8ReplacementPreparationAuthorityTests
         var failure = Assert.Throws<ArgumentException>(() => Replace(regex, destinationOutput, [0xff], bytes, destination, token.Token));
         Assert.Equal("byteOffset", failure.ParamName);
         Assert.Contains($"byte offset {prefix}.", failure.Message);
-        Assert.Equal(0, CacheCount(regex));
+        Assert.Equal(0, regex.Inspection.DebugReplacementCacheEntryCount);
         Assert.All(destination, value => Assert.Equal((byte)0x5a, value));
     }
 
@@ -42,10 +41,10 @@ public sealed class Utf8ReplacementPreparationAuthorityTests
             throw new OperationCanceledException(foreign.Token);
         };
         Assert.Equal(new string('a', 64), Encoding.UTF8.GetString(regex.Replace("a"u8, templateBytes)));
-        Assert.Equal(0, CacheCount(regex)); // The independent retry is not a shared publication.
+        Assert.Equal(0, regex.Inspection.DebugReplacementCacheEntryCount); // The independent retry is not a shared publication.
         parent.Budget.CheckpointHook = null;
         Assert.Equal(new string('a', 64), Encoding.UTF8.GetString(regex.Replace("a"u8, templateBytes)));
-        Assert.Equal(1, CacheCount(regex));
+        Assert.Equal(1, regex.Inspection.DebugReplacementCacheEntryCount);
     }
 
     [Theory]
@@ -83,7 +82,7 @@ public sealed class Utf8ReplacementPreparationAuthorityTests
         finally { diagnostics.Complete(); }
         Assert.True(entered);
         Assert.Equal(TimeSpan.FromMilliseconds(20), failure.MatchTimeout);
-        Assert.Equal(1, CacheCount(regex)); // Fully prepared code survives later interruption.
+        Assert.Equal(1, regex.Inspection.DebugReplacementCacheEntryCount); // Fully prepared code survives later interruption.
     }
 
     [Theory]
@@ -133,7 +132,7 @@ public sealed class Utf8ReplacementPreparationAuthorityTests
         var calls = 0;
         parent.Budget.CheckpointHook = () => { if (++calls == 32) ticks = 25; };
         Assert.Throws<RegexMatchTimeoutException>(() => Replace(regex, destinationOutput, input, bytes, destination, CancellationToken.None));
-        Assert.Equal(0, CacheCount(regex));
+        Assert.Equal(0, regex.Inspection.DebugReplacementCacheEntryCount);
     }
 
     [Theory]
@@ -164,14 +163,8 @@ public sealed class Utf8ReplacementPreparationAuthorityTests
         Assert.Equal(Utf8ResourceLimitKind.ConstructionBytes, failure.ResourceKind);
         Assert.True(allocated < keyBytes, $"Denied template acquired {allocated} bytes before refusal.");
         Assert.Equal(parentBytes, parent.Budget.ReservedBytes);
-        Assert.Equal(1, CacheCount(regex)); // Only the earlier small template exists.
+        Assert.Equal(1, regex.Inspection.DebugReplacementCacheEntryCount); // Only the earlier small template exists.
         GC.KeepAlive(payload);
-    }
-
-    private static int CacheCount(Utf8Regex regex)
-    {
-        var cache = typeof(Utf8Regex).GetField("_replacementCache", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(regex)!;
-        return (int)cache.GetType().GetProperty("Count", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(cache)!;
     }
 
     private static void Replace(Utf8Regex regex, bool destinationOutput, byte[] input, byte[] template,
@@ -226,7 +219,7 @@ public sealed class Utf8ReplacementPreparationAuthorityTests
             Assert.Equal(string.Empty, expired.Input);
         }
         else Assert.Equal(token.Token, Assert.IsType<OperationCanceledException>(failure).CancellationToken);
-        Assert.Equal(0, CacheCount(regex));
+        Assert.Equal(0, regex.Inspection.DebugReplacementCacheEntryCount);
         Assert.Equal(held, parent.Budget.ReservedBytes);
         Assert.Same(parentDeadline, parent.Budget.Deadline);
         Assert.Equal(default, parent.Budget.CancellationToken);
@@ -236,7 +229,7 @@ public sealed class Utf8ReplacementPreparationAuthorityTests
         parent.Budget.CheckpointHook = null;
         var result = regex.Replace(input, Encoding.UTF8.GetBytes(template));
         Assert.Equal(new string('a', 2048), Encoding.UTF8.GetString(result));
-        Assert.Equal(1, CacheCount(regex));
+        Assert.Equal(1, regex.Inspection.DebugReplacementCacheEntryCount);
         GC.KeepAlive(parentPayload);
     }
 }

@@ -10,8 +10,6 @@ public sealed class ReplacementCachePayloadTests
         var result = regex.Replace("x"u8, System.Text.Encoding.UTF8.GetBytes(template));
         Assert.Equal(template.Length, result.Length);
         Assert.All(result, value => Assert.Equal((byte)'a', value));
-        var field = typeof(Utf8Regex).GetField("_replacementCache", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
-        var cache = Assert.IsType<Internal.Replacement.Utf8ReplacementPlanCache>(field?.GetValue(regex));
-        Assert.Equal(0, cache.Count);
+        Assert.Equal(0, regex.Inspection.DebugReplacementCacheEntryCount);
     }
 }
