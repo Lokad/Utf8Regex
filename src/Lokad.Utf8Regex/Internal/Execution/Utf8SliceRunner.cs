@@ -1641,6 +1641,16 @@ internal static partial class Utf8SliceRunner
         // PCRE2-INTEGRATION-POINT: a caller may provide its proved branch prefixes.
         var useBranchPrefixes = branchPrefixes.HasValue;
         var seekLiteral = useBranchPrefixes || CanSeekExactPrefix(program, candidatePlan);
+        if (seekLiteral && !useBranchPrefixes && candidatePlan.Kind == Utf8SearchKind.ExactAsciiLiterals &&
+            candidatePlan.AlternateLiteralSearch.SearchData is { ShortestLength: 1, LongestLength: 1 } heads &&
+            program.LeadingByteCandidate is
+                { First: >= 0 and < 128, Second: < 0, InstructionIndex: 0, FromBranch: true, SparsePair: false } leadingRange)
+        {
+            // An equivalent emitted range also enables the existing branch-window checks.
+            var bytes = heads.FirstByteSearch.Values;
+            seekLiteral = bytes.Length != leadingRange.Last - leadingRange.First + 1 ||
+                bytes.IndexOfAnyExceptInRange((byte)leadingRange.First, leadingRange.Last) >= 0;
+        }
         // A successful line seek has already checked both of these instructions.
         // A capture or other instruction before the literal keeps the VM entry.
         var verifiedLinePrefix = seekBeginning && !seekLiteral && first is { B: 1, C: > 0 } &&
