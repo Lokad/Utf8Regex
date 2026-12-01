@@ -507,6 +507,13 @@ public sealed partial class Utf8Regex : IDisposable
             _preparedRegex.SearchPlan.MultiLiteralSearch is
                 { Kind: PreparedMultiLiteralKind.ExactAutomaton, AutomatonSearch.LongestLength: <= 8 })
         {
+            // A complete scalar repeat counts the original class directly.
+            // Keep the existing invocation controls without probing each
+            // literal produced by finite expansion.
+            if (_preparedRegex.SearchPlan.MultiLiteralSearch.Kind == PreparedMultiLiteralKind.ExactAutomaton &&
+                Utf8SliceRunner.CanCountTerminalScalar(_ownedSliceProgram))
+                return OwnedSliceCount(input, _ownedSliceProgram, cancellationToken);
+
             var invocation = Utf8SliceInvocation.CreateExclusive(Utf8ExecutionLimits.Unlimited, MatchTimeout, cancellationToken);
             Utf8SliceBufferWork.Checkpoint(ref invocation);
             var breach = Utf8BackendInstructionExecutor.TryCountNativeLiteralMatches(_preparedRegex.SearchPlan,

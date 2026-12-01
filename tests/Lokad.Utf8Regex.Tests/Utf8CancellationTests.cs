@@ -1,5 +1,7 @@
 using System.Text;
 using System.Text.RegularExpressions;
+using Lokad.Utf8Regex.Internal.Diagnostics;
+using Lokad.Utf8Regex.Internal.Execution;
 
 namespace Lokad.Utf8Regex.Tests;
 
@@ -30,6 +32,33 @@ public sealed class Utf8CancellationTests
         var token = CanceledToken();
         var exception = Assert.Throws<OperationCanceledException>(() => regex.Count(s_input, token));
         Assert.Equal(token, exception.CancellationToken);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void ControlledExpandedRepeatObservesMidCountInterruption(bool expire)
+    {
+        using var token = new CancellationTokenSource();
+        long ticks = 0;
+        using var clock = Utf8ExecutionDeadline.UseClockForDiagnostics(() => ticks);
+        using var regex = new Utf8Regex("[ab]{6}", policy: new()
+        {
+            MatchTimeout = expire ? TimeSpan.FromMilliseconds(100) : Regex.InfiniteMatchTimeout,
+        });
+        var input = Encoding.UTF8.GetBytes("é" + new string('a', 8192));
+        var caller = expire ? CancellationToken.None : token.Token;
+        Assert.Equal(8192 / 6, regex.Count(input, caller));
+        var reached = false;
+        using var observation = Utf8SearchDiagnosticsSession.Start(_ =>
+        {
+            reached = true;
+            if (expire) ticks = 200;
+            else token.Cancel();
+        });
+        if (expire) Assert.Throws<RegexMatchTimeoutException>(() => regex.Count(input, caller));
+        else Assert.Equal(caller, Assert.Throws<OperationCanceledException>(() => regex.Count(input, caller)).CancellationToken);
+        Assert.True(reached);
     }
 
     [Fact]
