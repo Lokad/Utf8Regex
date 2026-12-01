@@ -191,6 +191,7 @@ public sealed class Utf8LiteralAssertionTests
 
     [Theory]
     [InlineData(" Word ")]
+    [InlineData("\u2003Word ")]
     [InlineData(" Word\u2003")]
     [InlineData(" W")]
     public void GuardProofChecksTheDeadlineAtItsExit(string subject)
@@ -204,9 +205,28 @@ public sealed class Utf8LiteralAssertionTests
         for (var charge = 0; charge < 63; charge++) invocation.CheckProgress();
         invocation.CheckpointHook = step => { if (step == 64) clock.Advance(50); };
 
-        var position = 1;
+        var position = Encoding.UTF8.GetByteCount(subject.AsSpan(0, subject.IndexOf('W')));
         Assert.Throws<Utf8ExecutionDeadlineExpiredException>(() =>
             Utf8SliceRunner.TryFindGuardedRepeat(program, bytes, ref position, ref invocation, out _));
+    }
+
+    [Theory]
+    [InlineData(@"(?<=\w)[A-Z][a-z]+(?=\s)", "𐐀", true)]
+    [InlineData(@"(?<=\d)[A-Z][a-z]+(?=\s)", "𝟎", true)]
+    [InlineData(@"(?<=\s)[A-Z][a-z]+(?=\s)", "😀", false)]
+    [InlineData(@"(?<=\s)[A-Z][a-z]+(?=\s)", "\u2003", true)]
+    public void GuardedRepeatReadsOnePrecedingScalarAtTheCursorStart(string pattern, string before, bool expected)
+    {
+        using var regex = new Utf8Regex(pattern);
+        using var token = new CancellationTokenSource();
+        var input = Encoding.UTF8.GetBytes(before + "Word ");
+        var start = Encoding.UTF8.GetByteCount(before);
+        using var cursor = regex.CreateMatchCursor(input, start, token.Token);
+
+        Assert.Equal(expected, cursor.MoveNext(out var match));
+        if (expected) Assert.Equal(new Utf8CaptureRange(start, start + 4), match.Value);
+        Assert.False(cursor.MoveNext(out _));
+        Assert.Equal(expected ? 1 : 0, regex.Count(input, token.Token));
     }
 
     [Theory]

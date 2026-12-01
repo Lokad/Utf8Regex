@@ -1081,14 +1081,6 @@ internal static partial class Utf8SliceRunner
                 if (position < 0) break;
             }
 
-            // Retain the original subject and this exact candidate for the
-            // general verifier when the preceding scalar is wider than ASCII.
-            if (position > 0 && input[position - 1] >= 128)
-            {
-                invocation.Budget.ThrowIfCancellationRequested();
-                invocation.Budget.CheckDeadline();
-                return false;
-            }
             // The tail proof can examine only its fixed bounded window.
             var breach = invocation.CheckBoundedProgress();
             if (breach != Utf8ExecutionLimitKind.None)
@@ -1096,7 +1088,24 @@ internal static partial class Utf8SliceRunner
                 outcome = new(false, -1, -1, breach);
                 return true;
             }
-            if (position > 0 && MatchesAsciiHybridClass(lookbehind, false, input[position - 1]) &&
+            var precedingMatches = false;
+            if (position > 0)
+            {
+                var previous = input[position - 1];
+                if (previous < 128) precedingMatches = MatchesAsciiHybridClass(lookbehind, false, previous);
+                else
+                {
+                    invocation.Budget.ThrowIfCancellationRequested();
+                    invocation.Budget.CheckDeadline();
+                    if (!TryReadScalar(input, position, rightToLeft: true, out var scalar, out _)) return false;
+
+                    // The proved Hybrid has an unfolded ASCII mask and scalar
+                    // shorthand members. Only the latter can match a wide scalar.
+                    var body = program.Assertions[program.Instructions[0].A].Body;
+                    precedingMatches = Utf8SliceScalarClasses.MatchesMembers(scalar, body.Instructions[0].C);
+                }
+            }
+            if (precedingMatches &&
                 MayMatchGuardedRepeatTail(program, input, position + 1, lookahead, out var end))
             {
                 if (end < 0)
