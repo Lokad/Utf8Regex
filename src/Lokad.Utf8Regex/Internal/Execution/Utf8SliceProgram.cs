@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.Buffers.Binary;
 using System.Globalization;
 using System.Numerics;
@@ -46,7 +47,9 @@ internal abstract record Utf8SliceNode
 
     internal sealed record LiteralNode(int Value, bool FoldCase) : Utf8SliceNode;
 
-    internal sealed record LiteralRunNode(int[] Scalars, bool FoldCase, int MinimumBytes, int MaximumBytes) : Utf8SliceNode;
+    // Borrow the parser's admitted string or UTF-8 bytes through emission.
+    internal sealed record LiteralRunNode(object Source, int ScalarCount, int MinimumBytes, int MaximumBytes,
+        bool FoldCase, bool RightToLeft) : Utf8SliceNode;
 
     internal sealed record SetNode(byte[] Mask16, bool Negated, Utf8SliceShorthand[] Members, bool FoldCase) : Utf8SliceNode;
 
@@ -1367,7 +1370,7 @@ internal static class Utf8SliceLowerer
                 facts = literal.FoldCase ? new(false, false, 1, 4) : new(false, false, width, width);
                 return true;
             case Utf8SliceNode.LiteralRunNode run:
-                facts = new(run.Scalars.Length == 0, nonBacktracking && run.MaximumBytes == 0,
+                facts = new(run.ScalarCount == 0, nonBacktracking && run.MaximumBytes == 0,
                     run.MinimumBytes, run.MaximumBytes);
                 return true;
             case Utf8SliceNode.EmptyNode or Utf8SliceNode.AnchorNode or Utf8SliceNode.BoundaryNode:
@@ -1841,10 +1844,58 @@ internal static class Utf8SliceLowerer
         {
             // An invalid scalar is an impossible atom. Repetition still
             // controls whether that atom must execute.
-            Emit(Rune.TryCreate(value, out var scalar)
-                ? new Utf8SliceInstruction(Utf8SliceInstructionKind.Literal, value,
-                    foldCase && Utf8SliceCaseEquivalences.HasAlternateScalar(scalar, CaseBehavior) ? 1 : 0, 0, 0)
-                : new Utf8SliceInstruction(Utf8SliceInstructionKind.Fail, 0, 0, 0, 0));
+            if (Rune.TryCreate(value, out var scalar)) EmitLiteral(scalar, foldCase);
+            else Emit(new Utf8SliceInstruction(Utf8SliceInstructionKind.Fail, 0, 0, 0, 0));
+        }
+
+        private void EmitLiteral(Rune scalar, bool foldCase) =>
+            Emit(new Utf8SliceInstruction(Utf8SliceInstructionKind.Literal, scalar.Value,
+                foldCase && Utf8SliceCaseEquivalences.HasAlternateScalar(scalar, CaseBehavior) ? 1 : 0, 0, 0));
+
+        private void EmitLiteralRun(Utf8SliceNode.LiteralRunNode run)
+        {
+            Instructions.EnsureCapacity(checked(Instructions.Count + run.ScalarCount));
+            var rightToLeft = run.RightToLeft;
+            var foldCase = run.FoldCase;
+            if (run.Source is byte[] utf8)
+            {
+                ReadOnlySpan<byte> remaining = utf8;
+                while (!remaining.IsEmpty)
+                {
+                    Budget.Checkpoint();
+                    var value = rightToLeft ? remaining[^1] : remaining[0];
+                    if (value < 128)
+                    {
+                        EmitLiteral(value, foldCase);
+                        remaining = rightToLeft ? remaining[..^1] : remaining[1..];
+                        continue;
+                    }
+                    var status = rightToLeft ? Rune.DecodeLastFromUtf8(remaining, out var scalar, out var width)
+                        : Rune.DecodeFromUtf8(remaining, out scalar, out width);
+                    if (status != OperationStatus.Done)
+                        throw new InvalidOperationException("The prepared UTF-8 literal is invalid during emission.");
+                    EmitLiteral(scalar, foldCase);
+                    remaining = rightToLeft ? remaining[..^width] : remaining[width..];
+                }
+                return;
+            }
+
+            var text = ((string)run.Source).AsSpan();
+            while (!text.IsEmpty)
+            {
+                Budget.Checkpoint();
+                var value = rightToLeft ? text[^1] : text[0];
+                var width = 1;
+                if (!char.IsSurrogate(value)) EmitLiteral(value, foldCase);
+                else if ((rightToLeft ? Rune.DecodeLastFromUtf16(text, out var scalar, out var consumed)
+                    : Rune.DecodeFromUtf16(text, out scalar, out consumed)) == OperationStatus.Done)
+                {
+                    EmitLiteral(scalar, foldCase);
+                    width = consumed;
+                }
+                else Emit(new Utf8SliceInstruction(Utf8SliceInstructionKind.Fail, 0, 0, 0, 0));
+                text = rightToLeft ? text[..^width] : text[width..];
+            }
         }
 
         internal bool Advance(ref EmissionFrame frame, out EmissionRequest request)
@@ -1864,13 +1915,7 @@ internal static class Utf8SliceLowerer
                     EmitLiteral(literal.Value, literal.FoldCase);
                     break;
                 case Utf8SliceNode.LiteralRunNode run:
-                    // Every scalar in this materialized run emits one instruction.
-                    Instructions.EnsureCapacity(checked(Instructions.Count + run.Scalars.Length));
-                    foreach (var scalar in run.Scalars)
-                    {
-                        Budget.Checkpoint();
-                        EmitLiteral(scalar, run.FoldCase);
-                    }
+                    EmitLiteralRun(run);
                     break;
                 case Utf8SliceNode.SetNode set:
                     if (set.Mask16.Length != 16)
@@ -2432,7 +2477,7 @@ internal static class Utf8SliceLowerer
                         if (!IsSmallPureBody(child, ref remaining, fixedOuter)) return false;
                     return true;
                 case Utf8SliceNode.LiteralRunNode run:
-                    remaining -= run.Scalars.Length;
+                    remaining -= run.ScalarCount;
                     return remaining >= 0;
                 case Utf8SliceNode.AlternationNode alternate:
                     foreach (var branch in alternate.Branches)

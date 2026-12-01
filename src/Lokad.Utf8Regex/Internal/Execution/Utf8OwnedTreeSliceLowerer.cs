@@ -177,49 +177,37 @@ internal static class Utf8OwnedTreeSliceLowerer
                     if (node.LiteralUtf8 is { } utf8)
                     {
                         var nativeCount = 0;
-                        foreach (var value in utf8)
+                        for (var offset = 0; offset < utf8.Length; nativeCount++)
                         {
                             Utf8ConstructionScope.Checkpoint();
-                            if ((value & 0xc0) != 0x80) nativeCount++;
-                        }
-                        var nativeLiterals = arena.Allocate<int>(nativeCount, false);
-                        var nativeNext = 0;
-                        for (var offset = 0; offset < utf8.Length;)
-                        {
-                            Utf8ConstructionScope.Checkpoint();
-                            if (System.Text.Rune.DecodeFromUtf8(utf8.AsSpan(offset), out var scalar, out var consumed) != System.Buffers.OperationStatus.Done)
+                            if (utf8[offset] < 128) { offset++; continue; }
+                            if (Rune.DecodeFromUtf8(utf8.AsSpan(offset), out _, out var consumed) != System.Buffers.OperationStatus.Done)
                                 return null;
-                            nativeLiterals[rightToLeft ? nativeCount - 1 - nativeNext : nativeNext] = scalar.Value;
-                            nativeNext++; offset += consumed;
+                            offset += consumed;
                         }
-                        return LiteralRun(nativeLiterals, foldCase, nativeCount, utf8.Length);
+                        return LiteralRun(utf8, nativeCount, nativeCount, utf8.Length, foldCase, rightToLeft);
                     }
                     if (node.Str is not { } text) return null;
                     var count = 0;
+                    var validCount = 0;
+                    long exactBytes = 0;
                     for (var index = 0; index < text.Length; count++)
                     {
                         Utf8ConstructionScope.Checkpoint();
-                        index += char.IsSurrogatePair(text, index) ? 2 : 1;
-                    }
-                    var literals = arena.Allocate<int>(count, false);
-                    var next = 0;
-                    var validCount = 0;
-                    long exactBytes = 0;
-                    for (var index = 0; index < text.Length;)
-                    {
-                        Utf8ConstructionScope.Checkpoint();
-                        var width = char.IsSurrogatePair(text, index) ? 2 : 1;
-                        var value = width == 2 ? char.ConvertToUtf32(text, index) : text[index];
-                        literals[rightToLeft ? count - 1 - next : next] = value;
-                        if (Rune.TryCreate(value, out var scalar))
+                        var value = text[index++];
+                        if (!char.IsSurrogate(value))
                         {
                             validCount++;
-                            exactBytes += scalar.Utf8SequenceLength;
+                            exactBytes += value < 0x80 ? 1 : value < 0x800 ? 2 : 3;
                         }
-                        next++;
-                        index += width;
+                        else if (index < text.Length && char.IsSurrogatePair(value, text[index]))
+                        {
+                            validCount++;
+                            exactBytes += 4;
+                            index++;
+                        }
                     }
-                    return LiteralRun(literals, foldCase, validCount, exactBytes);
+                    return LiteralRun(text, count, validCount, exactBytes, foldCase, rightToLeft);
                 case Utf8TreeNodeKind.Concatenate:
                     var children = arena.Allocate<Utf8SliceNode>(loweredChildren.Length, false);
                     for (var index = 0; index < children.Length; index++)
@@ -327,9 +315,10 @@ internal static class Utf8OwnedTreeSliceLowerer
                     return null;
             }
         }
-        static Utf8SliceNode.LiteralRunNode LiteralRun(int[] scalars, bool foldCase, int validCount, long exactBytes) =>
-            new(scalars, foldCase, foldCase ? validCount : (int)Math.Min(int.MaxValue, exactBytes),
-                (int)Math.Min(int.MaxValue, foldCase ? (long)validCount * 4 : exactBytes));
+        static Utf8SliceNode.LiteralRunNode LiteralRun(object source, int count, int validCount, long exactBytes,
+            bool foldCase, bool rightToLeft) =>
+            new(source, count, foldCase ? validCount : (int)Math.Min(int.MaxValue, exactBytes),
+                (int)Math.Min(int.MaxValue, foldCase ? (long)validCount * 4 : exactBytes), foldCase, rightToLeft);
 
         static Utf8SliceNode? DecodeClass(Utf8ScalarClass scalarClass, bool foldCase,
             Utf8ScalarCaseBehavior caseBehavior, Utf8ConstructionArena arena)
