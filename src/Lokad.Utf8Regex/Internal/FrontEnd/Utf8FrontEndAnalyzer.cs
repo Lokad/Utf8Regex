@@ -4,7 +4,7 @@ namespace Lokad.Utf8Regex.Internal.FrontEnd;
 
 internal static class Utf8FrontEndAnalyzer
 {
-    public static Utf8RegexAnalysis Analyze(Utf8SemanticRegex semanticRegex)
+    public static Utf8RegexAnalysis Analyze(Utf8SemanticRegex semanticRegex, Utf8ConstructionBudget budget)
     {
         var executionOptions = semanticRegex.ExecutionOptions;
         var features = semanticRegex.RuntimeTree?.Features ?? default;
@@ -23,7 +23,7 @@ internal static class Utf8FrontEndAnalyzer
             return analyzedRegex;
         }
 
-        var searchFacts = Utf8FrontEndSearchAnalyzer.Analyze(semanticRegex);
+        var searchFacts = Utf8FrontEndSearchAnalyzer.Analyze(semanticRegex, budget);
         return Utf8RegexAnalysis.Create(
             semanticRegex,
             features,

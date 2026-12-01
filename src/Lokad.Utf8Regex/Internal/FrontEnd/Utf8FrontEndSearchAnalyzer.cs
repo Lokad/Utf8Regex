@@ -4,14 +4,16 @@ namespace Lokad.Utf8Regex.Internal.FrontEnd;
 
 internal static class Utf8FrontEndSearchAnalyzer
 {
-    public static Utf8SearchFacts Analyze(Utf8SemanticRegex semanticRegex)
+    public static Utf8SearchFacts Analyze(Utf8SemanticRegex semanticRegex, Utf8ConstructionBudget? budget = null)
     {
         if (semanticRegex.RuntimeTree is not { } tree)
             return default;
 
-        using var construction = Utf8ConstructionScope.Enter();
-        var result = AnalyzeTree(tree, semanticRegex.ExecutionOptions, construction.Budget);
-        construction.Complete();
+        // Front-end compilation rolls back the full analysis together.
+        using var scope = budget is null ? Utf8ConstructionScope.Enter() : null;
+        budget ??= scope!.Budget;
+        var result = AnalyzeTree(tree, semanticRegex.ExecutionOptions, budget);
+        scope?.Complete();
         return result;
     }
 

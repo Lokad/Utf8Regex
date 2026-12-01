@@ -78,16 +78,18 @@ internal readonly struct Utf8SearchPlan
         TrailingBoundary = trailingBoundary;
     }
 
-    public static Utf8SearchPlan Prepare(in Utf8SearchFacts facts, Utf8SliceProgram? scalarProgram = null)
+    public static Utf8SearchPlan Prepare(in Utf8SearchFacts facts, Utf8SliceProgram? scalarProgram = null,
+        Utf8ConstructionBudget? budget = null)
     {
-        using var scope = Utf8ConstructionScope.Enter();
-        var budget = scope.Budget;
+        // Standalone callers can recover without rolling back their search facts.
+        using var scope = budget is null ? Utf8ConstructionScope.Enter() : null;
+        budget ??= scope!.Budget;
         budget.EnterDepth();
         try
         {
             budget.Checkpoint();
             var plan = new Utf8SearchPlan(facts, scalarProgram, budget);
-            scope.Complete();
+            scope?.Complete();
             return plan;
         }
         finally { budget.LeaveDepth(); }

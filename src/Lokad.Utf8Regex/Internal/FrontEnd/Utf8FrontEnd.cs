@@ -53,6 +53,6 @@ internal static class Utf8FrontEnd
             pattern.IsUtf8 ? 0 : consumedOptions,
             effectiveOptions,
             runtimeTree);
-        return Utf8FrontEndAnalyzer.Analyze(semanticRegex);
+        return Utf8FrontEndAnalyzer.Analyze(semanticRegex, budget);
     }
 }

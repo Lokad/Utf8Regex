@@ -18,7 +18,7 @@ internal static class Utf8RegexPreparer
             var scalarProgram = Utf8SliceParser.TryParse(scalarOptions,
                 analyzedRegex.SemanticRegex.RuntimeTree, proofCompilation);
             var anchoredLiteral = Utf8AnchoredLiteralClassifier.Classify(analyzedRegex.SemanticRegex.RuntimeTree);
-            var searchPlan = Utf8SearchPlan.Prepare(analyzedRegex.SearchFacts, scalarProgram);
+            var searchPlan = Utf8SearchPlan.Prepare(analyzedRegex.SearchFacts, scalarProgram, budget);
             var result = Utf8PreparedRegex.Create(
                 new Utf8PreparedSemanticRegex(analyzedRegex.SemanticRegex.Pattern, analyzedRegex.SemanticRegex.Options,
                     analyzedRegex.SemanticRegex.ExecutionPatternOffset, analyzedRegex.SemanticRegex.ExecutionOptions,
