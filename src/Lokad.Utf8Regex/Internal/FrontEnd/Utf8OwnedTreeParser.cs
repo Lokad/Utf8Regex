@@ -31,42 +31,70 @@ internal static class Utf8OwnedTreeParser
         pattern.ValidateUtf8();
         var budget = construction.Budget;
         using var storage = Utf8ConstructionSession.Create(budget);
-        // The root alternation always pushes its first concatenation. Preserve
-        // incremental admission for caller-funded storage or tight depth limits.
-        var initialCapacity = !budget.HasMemoryAllowance && budget.MaximumDepth - budget.Depth >= 2 ? 2 : 1;
-        using var frames = Utf8ConstructionFrames<OwnedParseFrame>.Create(budget,
-            new(OwnedParseProduction.Alternation, 0), initialCapacity);
         var context = new OwnedParseContext(new ParserState(pattern, options, storage));
         try
         {
+            const int localFrameCount = 2;
+            var alternation = new OwnedParseFrame(OwnedParseProduction.Alternation, 0);
+            OwnedParseFrame concatenation = default;
+            Utf8ConstructionFrames<OwnedParseFrame>? overflow = null;
+            budget.EnterDepth();
+            var frameCount = 1;
             try
             {
-                while (frames.Count != 0 && !context.Failed)
+                while (frameCount != 0 && !context.Failed)
                 {
                     budget.Checkpoint();
                     // Advance updates the current slot before the stack can grow or pop.
-                    var suspended = Advance(ref context, ref frames.Peek(), out var child);
-                    if (suspended)
+                    ref var frame = ref (frameCount == 1 ? ref alternation : ref (frameCount == localFrameCount
+                        ? ref concatenation : ref overflow.GetValueOrDefault().Peek()));
+                    if (!Advance(ref context, ref frame, out var child))
+                    {
+                        if (frameCount-- > localFrameCount) overflow.GetValueOrDefault().Pop();
+                        else
+                        {
+                            frame = default;
+                            budget.LeaveDepth();
+                        }
+                        continue;
+                    }
+                    if (frameCount == 1)
+                    {
+                        budget.EnterDepth();
+                        concatenation = child;
+                    }
+                    else if (overflow is { } frames)
+                    {
+                        // Retain the doubling boundaries of the total extent.
+                        var capacity = frames.Count == frames.Capacity
+                            ? (int)Math.Min(2L * frames.Capacity + localFrameCount, budget.AvailableArrayCapacity<OwnedParseFrame>())
+                            : 0;
+                        frames.Push(child, capacity);
+                    }
+                    else
                     {
                         // An ordinary root group suspends the current pair for
                         // the group, its alternation and its first concatenation.
-                        // Skip straight to the usual eight-slot growth extent.
                         var next = context.State.Position + 1;
-                        var capacity = child.Production == OwnedParseProduction.Group && frames.Count == 2 &&
+                        var capacity = child.Production == OwnedParseProduction.Group &&
                             next < pattern.Length && pattern[next] != '?' &&
                             !budget.HasMemoryAllowance && budget.MaximumBytes == Utf8ConstructionScope.DefaultBufferBytes &&
-                            budget.MaximumDepth - budget.Depth >= 3 ? 8 : 0;
-                        frames.Push(child, capacity);
+                            budget.MaximumDepth - budget.Depth >= 3 &&
+                            budget.AvailableArrayCapacity<OwnedParseFrame>() >= 8 - localFrameCount
+                            ? 8 - localFrameCount : 4 - localFrameCount;
+                        overflow = Utf8ConstructionFrames<OwnedParseFrame>.Create(budget, child, capacity);
                     }
-                    else frames.Pop();
+                    frameCount++;
                 }
             }
             finally
             {
                 context.Run.Dispose();
                 context.Run = default;
+                overflow?.Dispose();
+                if (frameCount > 1) budget.LeaveDepth();
+                if (frameCount > 0) budget.LeaveDepth();
             }
-            frames.Dispose(); // Release continuation-array scratch before numbering.
             ref var state = ref context.State;
             var root = context.Node;
             if (context.Failed || root is null || state.Position != pattern.Length)
