@@ -347,9 +347,9 @@ Covered byte charges and live frame counts can change with compiler
 algorithms and storage layouts. Prefix rendering admits a live frame when
 it defers a compound fragment. Literal leaves write directly into the
 admitted output buffer.
-Ordinary and option-scoped groups share one parser frame with their alternation.
-Named groups, assertions and conditionals reuse the frame for their specialized
-parser.
+Ordinary, option-scoped and named groups share one parser frame with their
+alternation. Lookarounds and atomic groups use the same structure. A conditional
+reuses the header frame for its own branch parser.
 Built-in dot, Unicode shorthand and invariant ASCII case-class definitions
 use fixed process-wide storage. Invariant ASCII classes also share their
 lowered scalar nodes and masks. Each construction admits its pattern-owned

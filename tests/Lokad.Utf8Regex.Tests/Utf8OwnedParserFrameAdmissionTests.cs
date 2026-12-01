@@ -41,6 +41,23 @@ public sealed class Utf8OwnedParserFrameAdmissionTests
         Assert.False(regex.IsMatch("!AB SUFFIXEND!"u8));
     }
 
+    [Theory]
+    [InlineData(false)] [InlineData(true)]
+    public void NestedNamedGroupsKeepCaptureHistoryAtReducedDepth(bool utf8Pattern)
+    {
+        var pattern = string.Concat(Enumerable.Repeat("(?<name>", 24)) + @"ab\s+suffix" + new string(')', 24) + "End";
+        var policy = new Utf8RegexPolicy { ConstructionPolicy = new() { MaxDepth = 64 } };
+        using var regex = utf8Pattern
+            ? Utf8Regex.Compile(Encoding.UTF8.GetBytes(pattern), policy: policy)
+            : Utf8Regex.Compile(pattern, policy: policy);
+
+        var match = Utf8MatchSequence.First(regex.CreateMatchCursor("!ab suffixEnd!"u8.ToArray()));
+        Assert.True(match.Success);
+        var captures = match.GetCaptures(regex.GroupNumberFromUtf8Name("name"u8));
+        Assert.Equal(24, captures.Length);
+        foreach (var capture in captures) Assert.Equal(new Utf8CaptureRange(1, 10), capture);
+    }
+
     [Fact]
     public void RawScalarPipelineDeclineRestoresTheCompletedParserLoan()
     {
