@@ -310,6 +310,26 @@ public sealed class Utf8FindByteFactsTests
         }
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void LongFoldedPrefixFitsShallowConstructionDepth(bool utf8Pattern)
+    {
+        var literal = string.Concat(Enumerable.Repeat("abcd", 64));
+        var pattern = literal + @"\s+suffix";
+        const RegexOptions options = RegexOptions.CultureInvariant | RegexOptions.IgnoreCase;
+        var policy = new Utf8RegexPolicy { ConstructionPolicy = new() { MaxDepth = 32 } };
+        using var regex = utf8Pattern
+            ? Utf8Regex.Compile(Encoding.UTF8.GetBytes(pattern), options, policy)
+            : Utf8Regex.Compile(pattern, options, policy);
+
+        var text = "😀!" + literal.ToUpperInvariant() + " suffix?";
+        var match = regex.Match(Encoding.UTF8.GetBytes(text));
+        Assert.True(match.Success);
+        Assert.Equal(5, match.StartOffsetInBytes);
+        Assert.Equal(5 + literal.Length + " suffix".Length, match.EndOffsetInBytes);
+    }
+
     [Fact]
     public void CanonicalPrefixesCoverFoldedClassesAndCompleteSupplementaryScalars()
     {

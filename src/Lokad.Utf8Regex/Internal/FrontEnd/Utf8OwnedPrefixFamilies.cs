@@ -478,22 +478,55 @@ internal static class Utf8OwnedPrefixFamilies
                 return bytes;
             }
 
-            using var pending = Utf8ConstructionFrames<int>.Create(scope.Budget, rootPart);
+            // Each part already knows its byte extent. Write leaf children
+            // straight to their offsets and defer only compound siblings.
+            Utf8ConstructionFrames<(int Part, int Offset)>? pending = null;
+            var part = root;
             var offset = 0;
-            while (pending.Count != 0)
+            try
             {
-                scope.Budget.Checkpoint();
-                var part = GetPart(pending[pending.Count - 1]);
-                pending.Pop();
-                if (part.Left != 0 || part.Right != 0)
+                while (true)
                 {
-                    pending.Push(part.Right); pending.Push(part.Left); continue;
+                    scope.Budget.Checkpoint();
+                    if (part.Left == 0)
+                    {
+                        WriteLeaf(part, bytes.AsSpan(offset));
+                        if (pending is not { Count: > 0 } frames) return bytes;
+                        var next = frames.Peek();
+                        frames.Pop();
+                        part = GetPart(next.Part);
+                        offset = next.Offset;
+                        continue;
+                    }
+
+                    var left = GetPart(part.Left);
+                    var right = GetPart(part.Right);
+                    var middle = offset + left.ByteLength;
+                    if (right.Left == 0)
+                    {
+                        WriteLeaf(right, bytes.AsSpan(middle));
+                        part = left;
+                        continue;
+                    }
+                    if (left.Left == 0)
+                    {
+                        WriteLeaf(left, bytes.AsSpan(offset));
+                        part = right;
+                        offset = middle;
+                        continue;
+                    }
+
+                    // Continuing with the smaller compound child halves the
+                    // remaining extent for every new pending frame.
+                    var deferRight = left.ByteLength <= right.ByteLength;
+                    var deferred = deferRight ? (part.Right, middle) : (part.Left, offset);
+                    if (pending is { } existing) existing.Push(deferred);
+                    else pending = Utf8ConstructionFrames<(int Part, int Offset)>.Create(scope.Budget, deferred);
+                    part = deferRight ? left : right;
+                    if (!deferRight) offset = middle;
                 }
-                scope.Budget.Checkpoint();
-                WriteLeaf(part, bytes.AsSpan(offset));
-                offset += part.ByteLength;
             }
-            return bytes;
+            finally { pending?.Dispose(); }
         }
 
         static void WriteLeaf(Part part, Span<byte> destination)

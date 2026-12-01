@@ -343,7 +343,10 @@ or an empty pattern for byte source diagnostics.
 
 Admission precedes major buffers, instruction expansion and growth overlap.
 Parsing, lowering and emission check cancellation and deadlines.
-Covered byte charges can change with compiler algorithms and storage layouts.
+Covered byte charges and live frame counts can change with compiler
+algorithms and storage layouts. Prefix rendering admits a live frame when
+it defers a compound fragment. Literal leaves write directly into the
+admitted output buffer.
 Built-in dot, Unicode shorthand and invariant ASCII case-class definitions
 use fixed process-wide storage. Invariant ASCII classes also share their
 lowered scalar nodes and masks. Each construction admits its pattern-owned
