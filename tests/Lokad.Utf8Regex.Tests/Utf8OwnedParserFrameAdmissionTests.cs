@@ -24,6 +24,23 @@ public sealed class Utf8OwnedParserFrameAdmissionTests
         Assert.All(captures, capture => Assert.Equal(new Utf8CaptureRange(1, 7), capture));
     }
 
+    [Theory]
+    [InlineData(false)] [InlineData(true)]
+    public void NestedOptionGroupsShareFramesAndRestoreOuterOptions(bool utf8Pattern)
+    {
+        var pattern = string.Concat(Enumerable.Repeat("(?i:", 24)) + @"ab\s+suffix" + new string(')', 24) + "End";
+        var policy = new Utf8RegexPolicy { ConstructionPolicy = new() { MaxDepth = 64 } };
+        using var regex = utf8Pattern
+            ? Utf8Regex.Compile(Encoding.UTF8.GetBytes(pattern), policy: policy)
+            : Utf8Regex.Compile(pattern, policy: policy);
+
+        var match = regex.Match("!AB SUFFIXEnd!"u8);
+        Assert.True(match.Success);
+        Assert.Equal(1, match.StartOffsetInBytes);
+        Assert.Equal(13, match.EndOffsetInBytes);
+        Assert.False(regex.IsMatch("!AB SUFFIXEND!"u8));
+    }
+
     [Fact]
     public void RawScalarPipelineDeclineRestoresTheCompletedParserLoan()
     {

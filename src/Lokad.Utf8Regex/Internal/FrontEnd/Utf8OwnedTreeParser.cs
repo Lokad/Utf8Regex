@@ -213,7 +213,7 @@ internal static class Utf8OwnedTreeParser
                         branches.Add(branch);
                         branch = Alternate(frame.EntryOptions, branches);
                     }
-                    if (frame.ClosesOrdinaryGroup) CompleteGroup(ref context, ref frame, branch);
+                    if (frame.ClosesGroup) CompleteGroup(ref context, ref frame, branch);
                     else context.Complete(branch);
                     return false;
                 }
@@ -2682,14 +2682,6 @@ internal static class Utf8OwnedTreeParser
 
             state.Position++;
             state.Options = (state.Options | on) & ~off;
-            if ((on & RegexOptions.ExplicitCapture) != RegexOptions.None)
-            {
-                state.ExplicitDepth++;
-            }
-            else if ((off & RegexOptions.ExplicitCapture) != RegexOptions.None && state.ExplicitDepth > 0)
-            {
-                state.ExplicitDepth--;
-            }
             if (depth == 0 && state.Depth0Branch == 0 && state.Depth0Atom == 0)
             {
                 state.TreeSeen = (state.TreeSeen | on) & ~off;
@@ -3125,55 +3117,48 @@ internal static class Utf8OwnedTreeParser
             child = default;
             ref var state = ref context.State;
             var depth = frame.Depth;
-            if (frame.Stage == 1)
-            {
-                // Delegated named/assertion/conditional productions already
-                // completed both their state and their node.
-                return false;
-            }
-            if (frame.Stage == 2)
-            {
-                CompleteGroup(ref context, ref frame, context.Node);
-                return false;
-            }
-
             var openPosition = state.Position++;
             frame.Kind = Utf8TreeNodeKind.Capture;
+            frame.SavedOptions = state.Options;
             if (!state.AtEnd && state.Pattern[state.Position] == '?')
             {
                 state.Position++;
-                frame.Stage = 1;
-                if (IsNamedGroupAhead(state)) child = new(OwnedParseProduction.NamedGroup, depth);
-                else if (TryTakeLookaroundKind(state, out var kind, out var behind))
-                    child = new(OwnedParseProduction.Lookaround, depth) { Kind = kind, IsLookbehind = behind };
-                else if (!state.AtEnd && state.Pattern[state.Position] == '(')
-                    child = new(OwnedParseProduction.Conditional, depth);
-                else
+                // These productions close their own group. Reuse the header
+                // frame so there is no continuation after they return.
+                if (IsNamedGroupAhead(state))
                 {
-                    if (state.ExpressionBranchDepth == depth && !state.AtEnd &&
-                        (IsScopeFlag(state.Pattern[state.Position]) || state.Pattern[state.Position] is '-' or '+'))
-                    {
-                        context.Fail();
-                        return false;
-                    }
-                    if (!TryTakeOptionScope(ref state, out var scopedOptions, out var scopeOn, out var scopeOff))
-                    {
-                        context.Fail();
-                        return false;
-                    }
-                    if (depth == 0 && state.Depth0Branch == 0 && state.Depth0Atom == 0)
-                    {
-                        frame.Contribution = scopeOn & ~scopeOff;
-                        state.TreeSeen = (state.TreeSeen | scopeOn) & ~scopeOff;
-                        state.LeadingContribution = frame.Contribution;
-                    }
-                    frame.SavedOptions = state.Options;
-                    state.Options = frame.EntryOptions = scopedOptions;
-                    if ((scopedOptions & RegexOptions.ExplicitCapture) != 0) state.ExplicitDepth++;
-                    frame.Kind = Utf8TreeNodeKind.Group;
-                    frame.Stage = 2;
-                    child = new(OwnedParseProduction.Alternation, depth + 1);
+                    frame = new(OwnedParseProduction.NamedGroup, depth);
+                    return ParseNamedGroup(ref context, ref frame, out child);
                 }
+                if (TryTakeLookaroundKind(state, out var kind, out var behind))
+                {
+                    frame = new(OwnedParseProduction.Lookaround, depth) { Kind = kind, IsLookbehind = behind };
+                    return ParseLookaround(ref context, ref frame, out child);
+                }
+                if (!state.AtEnd && state.Pattern[state.Position] == '(')
+                {
+                    frame = new(OwnedParseProduction.Conditional, depth);
+                    return TryTakeConditional(ref context, ref frame, out child);
+                }
+                if (state.ExpressionBranchDepth == depth && !state.AtEnd &&
+                    (IsScopeFlag(state.Pattern[state.Position]) || state.Pattern[state.Position] is '-' or '+'))
+                {
+                    context.Fail();
+                    return false;
+                }
+                if (!TryTakeOptionScope(ref state, out var scopedOptions, out var scopeOn, out var scopeOff))
+                {
+                    context.Fail();
+                    return false;
+                }
+                if (depth == 0 && state.Depth0Branch == 0 && state.Depth0Atom == 0)
+                {
+                    frame.Contribution = scopeOn & ~scopeOff;
+                    state.TreeSeen = (state.TreeSeen | scopeOn) & ~scopeOff;
+                    state.LeadingContribution = frame.Contribution;
+                }
+                state.Options = scopedOptions;
+                frame.Kind = Utf8TreeNodeKind.Group;
             }
             else
             {
@@ -3193,14 +3178,13 @@ internal static class Utf8OwnedTreeParser
                     }
                     else frame.Slot = ++state.ExecutionGroups;
                 }
-                // The header's capture slot and the body's branch state fit
-                // in one frame. Lexical depth still reflects the open group.
-                frame.Production = OwnedParseProduction.Alternation;
-                frame.Depth = depth + 1;
-                frame.ClosesOrdinaryGroup = true;
-                return ParseAlternation(ref context, ref frame, out child);
             }
-            return true;
+            // The group metadata and the body's branch state fit in one
+            // frame. Lexical depth still reflects the open group.
+            frame.Production = OwnedParseProduction.Alternation;
+            frame.Depth = depth + 1;
+            frame.ClosesGroup = true;
+            return ParseAlternation(ref context, ref frame, out child);
         }
 
         static void CompleteGroup(ref OwnedParseContext context, ref OwnedParseFrame frame, Utf8TreeNode? body)
@@ -3217,13 +3201,8 @@ internal static class Utf8OwnedTreeParser
             if (frame.Kind == Utf8TreeNodeKind.Capture) { group.M = frame.Slot; group.N = -1; }
             group.Children = body;
             body.Parent = group;
-            if (!frame.ClosesOrdinaryGroup)
-            {
-                if (frame.Contribution != RegexOptions.None) state.LeadingGroup = group;
-                if ((frame.EntryOptions & RegexOptions.ExplicitCapture) != 0 && state.ExplicitDepth > 0) state.ExplicitDepth--;
-                state.Options = frame.SavedOptions;
-            }
-            else state.Options = frame.EntryOptions;
+            if (frame.Contribution != RegexOptions.None) state.LeadingGroup = group;
+            state.Options = frame.SavedOptions;
             context.Complete(group);
         }
 
@@ -3624,7 +3603,7 @@ internal static class Utf8OwnedTreeParser
         internal OwnedParseProduction Production = production;
         internal byte Stage;
         internal Utf8TreeNodeKind Kind;
-        internal bool IsLookbehind, YesIsEmpty, ClosesOrdinaryGroup;
+        internal bool IsLookbehind, YesIsEmpty, ClosesGroup;
         internal string? Name, GroupReference;
         // A concatenation holds its first child here before spilling to Nodes.
         // A conditional uses the same slot for its leading expression.
@@ -3668,7 +3647,6 @@ internal static class Utf8OwnedTreeParser
         public int Depth0Atom;
         public RegexOptions LeadingContribution;
         public Utf8TreeNode? LeadingGroup;
-        public int ExplicitDepth;
         public int ExpressionBranchDepth;
         public Utf8ConstructionBuffer<OwnedGroupDefinition>? GroupDefinitions;
         public Utf8ConstructionBuffer<OwnedBackrefFixup>? BackrefFixups;
@@ -3703,7 +3681,6 @@ internal static class Utf8OwnedTreeParser
             Depth0Atom = 0;
             LeadingContribution = RegexOptions.None;
             LeadingGroup = null;
-            ExplicitDepth = 0;
             ExpressionBranchDepth = -1;
             GroupDefinitions = null;
             BackrefFixups = null;
