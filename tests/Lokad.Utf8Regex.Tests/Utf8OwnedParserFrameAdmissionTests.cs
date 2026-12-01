@@ -1,3 +1,4 @@
+using System.Text;
 using System.Text.RegularExpressions;
 using Lokad.Utf8Regex.Internal.Execution;
 using Lokad.Utf8Regex.Internal.FrontEnd;
@@ -7,6 +8,21 @@ namespace Lokad.Utf8Regex.Tests;
 public sealed class Utf8OwnedParserFrameAdmissionTests
 {
     private sealed class ParentValue(int value) { internal readonly int Value = value; }
+
+    [Theory]
+    [InlineData(false)] [InlineData(true)]
+    public void OrdinaryGroupsShareConstructionFramesWithTheirAlternations(bool utf8Pattern)
+    {
+        var pattern = new string('(', 48) + @"ab\s+end" + new string(')', 48);
+        var policy = new Utf8RegexPolicy { ConstructionPolicy = new() { MaxDepth = 112 } };
+        using var regex = utf8Pattern
+            ? Utf8Regex.Compile(Encoding.UTF8.GetBytes(pattern), policy: policy)
+            : Utf8Regex.Compile(pattern, policy: policy);
+        var captures = new Utf8CaptureRange[49];
+        var match = regex.Match("!ab end!"u8, 0, captures);
+        Assert.True(match.Success);
+        Assert.All(captures, capture => Assert.Equal(new Utf8CaptureRange(1, 7), capture));
+    }
 
     [Fact]
     public void RawScalarPipelineDeclineRestoresTheCompletedParserLoan()

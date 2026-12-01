@@ -76,15 +76,15 @@ internal static class Utf8OwnedTreeParser
                     }
                     else
                     {
-                        // An ordinary root group suspends the current pair for
-                        // the group, its alternation and its first concatenation.
+                        // An ordinary root group shares its frame with the
+                        // alternation and needs one frame for the first branch.
                         var next = context.State.Position + 1;
                         var capacity = child.Production == OwnedParseProduction.Group &&
                             next < pattern.Length && pattern[next] != '?' &&
                             !budget.HasMemoryAllowance && budget.MaximumBytes == Utf8ConstructionScope.DefaultBufferBytes &&
-                            budget.MaximumDepth - budget.Depth >= 3 &&
-                            budget.AvailableArrayCapacity<OwnedParseFrame>() >= 8 - localFrameCount
-                            ? 8 - localFrameCount : 4 - localFrameCount;
+                            budget.MaximumDepth - budget.Depth >= 2 &&
+                            budget.AvailableArrayCapacity<OwnedParseFrame>() >= 7 - localFrameCount
+                            ? 7 - localFrameCount : 4 - localFrameCount;
                         overflow = Utf8ConstructionFrames<OwnedParseFrame>.Create(budget, child, capacity);
                     }
                     frameCount++;
@@ -213,7 +213,8 @@ internal static class Utf8OwnedTreeParser
                         branches.Add(branch);
                         branch = Alternate(frame.EntryOptions, branches);
                     }
-                    context.Complete(branch);
+                    if (frame.ClosesOrdinaryGroup) CompleteGroup(ref context, ref frame, branch);
+                    else context.Complete(branch);
                     return false;
                 }
                 // A separator proves that this frame needs a branch vector.
@@ -3130,28 +3131,9 @@ internal static class Utf8OwnedTreeParser
                 // completed both their state and their node.
                 return false;
             }
-            if (frame.Stage is 2 or 3)
+            if (frame.Stage == 2)
             {
-                var body = context.Node;
-                if (body is null || state.AtEnd || state.Pattern[state.Position] != ')')
-                {
-                    if (state.AtEnd) state.Fail(Utf8PatternError.UnclosedGroup);
-                    context.Fail();
-                    return false;
-                }
-                state.Position++;
-                var group = Utf8TreeNode.Create(frame.Kind, frame.EntryOptions);
-                if (frame.Kind == Utf8TreeNodeKind.Capture) { group.M = frame.Slot; group.N = -1; }
-                group.Children = body;
-                body.Parent = group;
-                if (frame.Stage == 2)
-                {
-                    if (frame.Contribution != RegexOptions.None) state.LeadingGroup = group;
-                    if ((frame.EntryOptions & RegexOptions.ExplicitCapture) != 0 && state.ExplicitDepth > 0) state.ExplicitDepth--;
-                    state.Options = frame.SavedOptions;
-                }
-                else state.Options = frame.EntryOptions;
-                context.Complete(group);
+                CompleteGroup(ref context, ref frame, context.Node);
                 return false;
             }
 
@@ -3211,11 +3193,38 @@ internal static class Utf8OwnedTreeParser
                     }
                     else frame.Slot = ++state.ExecutionGroups;
                 }
-                frame.EntryOptions = state.Options;
-                frame.Stage = 3;
-                child = new(OwnedParseProduction.Alternation, depth + 1);
+                // The header's capture slot and the body's branch state fit
+                // in one frame. Lexical depth still reflects the open group.
+                frame.Production = OwnedParseProduction.Alternation;
+                frame.Depth = depth + 1;
+                frame.ClosesOrdinaryGroup = true;
+                return ParseAlternation(ref context, ref frame, out child);
             }
             return true;
+        }
+
+        static void CompleteGroup(ref OwnedParseContext context, ref OwnedParseFrame frame, Utf8TreeNode? body)
+        {
+            ref var state = ref context.State;
+            if (body is null || state.AtEnd || state.Pattern[state.Position] != ')')
+            {
+                if (state.AtEnd) state.Fail(Utf8PatternError.UnclosedGroup);
+                context.Fail();
+                return;
+            }
+            state.Position++;
+            var group = Utf8TreeNode.Create(frame.Kind, frame.EntryOptions);
+            if (frame.Kind == Utf8TreeNodeKind.Capture) { group.M = frame.Slot; group.N = -1; }
+            group.Children = body;
+            body.Parent = group;
+            if (!frame.ClosesOrdinaryGroup)
+            {
+                if (frame.Contribution != RegexOptions.None) state.LeadingGroup = group;
+                if ((frame.EntryOptions & RegexOptions.ExplicitCapture) != 0 && state.ExplicitDepth > 0) state.ExplicitDepth--;
+                state.Options = frame.SavedOptions;
+            }
+            else state.Options = frame.EntryOptions;
+            context.Complete(group);
         }
 
         static bool ParseQuantifier(ref ParserState state, ref Utf8TreeNode atom, out bool decayedBrace)
@@ -3615,7 +3624,7 @@ internal static class Utf8OwnedTreeParser
         internal OwnedParseProduction Production = production;
         internal byte Stage;
         internal Utf8TreeNodeKind Kind;
-        internal bool IsLookbehind, YesIsEmpty;
+        internal bool IsLookbehind, YesIsEmpty, ClosesOrdinaryGroup;
         internal string? Name, GroupReference;
         // A concatenation holds its first child here before spilling to Nodes.
         // A conditional uses the same slot for its leading expression.
