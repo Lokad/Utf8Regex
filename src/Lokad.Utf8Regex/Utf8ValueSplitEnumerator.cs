@@ -47,7 +47,7 @@ public ref struct Utf8ValueSplitEnumerator
     /// <summary>Advances to the next split segment.</summary>
     /// <returns><see langword="true"/> when another segment is available.</returns>
     /// <exception cref="RegexMatchTimeoutException">The configured matching timeout elapsed.</exception>
-    /// <exception cref="Utf8ResourceLimitExceededException">The cumulative execution allowance was exhausted.</exception>
+    /// <exception cref="Utf8ResourceLimitExceededException">The execution depth, working storage or result capacity limit was exceeded.</exception>
     public bool MoveNext()
     {
         if (_programMemory is null) return MoveNextCore();

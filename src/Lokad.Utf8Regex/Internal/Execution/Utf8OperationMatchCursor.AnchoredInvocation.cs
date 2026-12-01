@@ -9,7 +9,10 @@ internal ref partial struct Utf8OperationMatchCursor
     // An anchored literal can yield one range at the selected edge.
     internal Utf8OperationMatchCursor(ReadOnlySpan<byte> input, byte[] literal, Utf8ExecutionDeadline deadline, Utf8AnchoredLiteralKind kind)
         : this(input, literal, in s_emptySearchPlan, AnchoredMode(kind),
-            new Utf8SliceInvocation(Utf8ExecutionLimits.Unlimited, deadline, default)) { }
+            new Utf8SliceInvocation(Utf8ExecutionLimits.Unlimited, deadline, default))
+    {
+        _hasAnchoredLiteralInvocation = !deadline.IsInfinite;
+    }
 
     internal Utf8OperationMatchCursor(ReadOnlySpan<byte> input, byte[] literal, Utf8AnchoredLiteralKind kind, Utf8SliceInvocation invocation)
         : this(input, literal, in s_emptySearchPlan, AnchoredMode(kind), invocation)

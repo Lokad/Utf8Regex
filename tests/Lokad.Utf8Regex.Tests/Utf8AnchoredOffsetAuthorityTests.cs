@@ -9,6 +9,39 @@ namespace Lokad.Utf8Regex.Tests;
 
 public sealed class Utf8AnchoredOffsetAuthorityTests
 {
+    [Theory]
+    [InlineData("^ABC", "ABC😀", false)]
+    [InlineData("^ABC", "ABX😀", false)]
+    [InlineData("ABC$", "😀ABC\n", false)]
+    [InlineData("ABC$", "😀ABX\n", false)]
+    [InlineData("^ABC", "abc😀", true)]
+    [InlineData("^ABC", "abx😀", true)]
+    [InlineData("ABC$", "😀abc\n", true)]
+    [InlineData("ABC$", "😀abx\n", true)]
+    public void DefaultStartFiniteAnchorChecksDeadlineBeforePublishing(string pattern, string text, bool ignoreCase)
+    {
+        var timeout = TimeSpan.FromMilliseconds(20);
+        var options = RegexOptions.CultureInvariant | (ignoreCase ? RegexOptions.IgnoreCase : 0);
+        using var regex = new Utf8Regex(pattern, options, policy: new() { MatchTimeout = timeout });
+        Assert.True(regex.Inspection.PreparedRegex.AnchoredLiteral.HasValue);
+
+        var reads = 0;
+        using var clock = Utf8ExecutionDeadline.UseClockForDiagnostics(
+            () => ++reads < 3 ? 0 : (long)timeout.TotalMilliseconds);
+        var cursor = regex.EnumerateMatches(Encoding.UTF8.GetBytes(text));
+        try
+        {
+            cursor.MoveNext();
+            Assert.Fail("Expected the original deadline to expire before publishing the outcome.");
+        }
+        catch (RegexMatchTimeoutException error)
+        {
+            Assert.Equal(pattern, error.Pattern);
+            Assert.Equal(timeout, error.MatchTimeout);
+            Assert.False(cursor.Current.Success);
+        }
+    }
+
     [Fact]
     public void BorrowedAnchoredCursorReusesItsFiniteInvocationWithoutAllocatingAnotherOwner()
     {
