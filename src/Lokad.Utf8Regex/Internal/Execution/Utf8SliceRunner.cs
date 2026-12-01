@@ -503,7 +503,7 @@ internal static partial class Utf8SliceRunner
 
         // Below 64 remaining bytes the ordered finder cannot take precedence.
         // The aligned terminal proof needs scratch only for an unresolved start.
-        if (existenceOnly && program.FollowingDecimalContinuation is { Aligned: true, TerminalMax: > 0 } &&
+        if (program.FollowingDecimalContinuation is { Aligned: true, TerminalMax: > 0 } &&
             !program.IsNonBacktracking && root == Utf8SliceTerminalRootKind.None && !collectHistory &&
             captureStarts.IsEmpty && captureEnds.IsEmpty && screenedLiteral < fromByte &&
             (uint)fromByte <= (uint)input.Length && input.Length - fromByte < 64)
