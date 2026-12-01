@@ -405,6 +405,12 @@ public sealed partial class Utf8Regex : IDisposable
                 throw new InvalidOperationException("Native literal existence search breached the invocation budget.");
             return found;
         }
+        if (program.EmittedMatch is { } emitted && startByte == 0 && search.HasRequiredPrefilter && !search.CanGuideFallbackStarts)
+        {
+            var end = Utf8SliceRunner.ProbeEagerAsciiBranchAtStart(program, emitted, input, ref invocation);
+            if (end >= 0) return true;
+            if (end == -1) startByte = 1; // The rejected origin starts with one ASCII byte.
+        }
         if (RejectMissingRequiredInput(input, program, ref invocation, out var screenedLiteral)) return false;
         if (program.IsNonBacktracking && program.NonBacktrackingEpsilonAncestors.Length != 0 ||
             !program.RightToLeft &&

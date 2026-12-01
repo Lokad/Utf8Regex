@@ -744,6 +744,19 @@ internal static partial class Utf8SliceRunner
         return outcome;
     }
 
+    internal static int ProbeEagerAsciiBranchAtStart(Utf8SliceProgram program, Utf8BoundedProgramEmitter.Match emitted,
+        ReadOnlySpan<byte> input, ref Utf8SliceInvocation invocation)
+    {
+        if (input.Length is < 1 or > ShortSingleOriginProofInputLimit ||
+            !program.HasCaptureFreeAsciiBranch || program.IgnoreCase || program.HasContiguousAnchor ||
+            input[0] >= 128 || invocation.CheckpointHook is not null || !invocation.IsUnmetered)
+            return Utf8BoundedProgramEmitter.Incomplete;
+
+        var branch = program.LeadingByteCandidate;
+        return MayStartAtByte(input[0], branch.First, branch.Last, branch.SparsePair, false)
+            ? emitted(input) : Utf8BoundedProgramEmitter.Incomplete;
+    }
+
     private static Utf8SliceSearchOutcome TryFindFirstAtSingleOrigin(
         Utf8SliceProgram program, ReadOnlySpan<byte> input, int fromByte,
         scoped Span<int> captureStarts, scoped Span<int> captureEnds, bool collectHistory,
