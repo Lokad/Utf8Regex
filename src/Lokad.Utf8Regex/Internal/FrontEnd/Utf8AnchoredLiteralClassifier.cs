@@ -51,9 +51,10 @@ internal static class Utf8AnchoredLiteralClassifier
     {
         using var scratch = Utf8ConstructionScope.Enter(); var budget = scratch.Budget;
         length = 0; folded = false; var sensitiveLetter = false;
+        using var frames = Utf8ConstructionFrames<Frame>.Create(budget, new(body.Child(start), 0));
         for (var index = start; index < start + count; index++)
         {
-            using var frames = Utf8ConstructionFrames<Frame>.Create(budget, new(body.Child(index), 0));
+            if (index != start) frames.Push(new(body.Child(index), 0));
             while (frames.Count != 0)
             {
                 budget.Checkpoint(); var slot = frames.Count - 1; var frame = frames[slot]; var node = frame.Node;
