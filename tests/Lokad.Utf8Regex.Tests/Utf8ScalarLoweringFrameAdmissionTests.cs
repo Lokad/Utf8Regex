@@ -97,18 +97,19 @@ public sealed class Utf8ScalarLoweringFrameAdmissionTests
     }
 
     [Fact]
-    public void FormerGraphOnlyAllowanceRejectsLoweringAndRestoresParent()
+    public void ProgramObjectAllowanceRejectsLoweringWhenItsArraysNeedStorage()
     {
-        using var owner = new Utf8ConstructionScope(ulong.MaxValue, 1024, ulong.MaxValue);
+        var maximumBytes = Utf8ConstructionBudget.ObjectBytes<int>() + Utf8SliceProgram.ObjectBytes;
+        using var owner = new Utf8ConstructionScope(ulong.MaxValue, maximumBytes, ulong.MaxValue);
         _ = owner.Budget.AllocateObject(17, static value => new ParentValue(value));
         var checkpoint = owner.Budget.ReservedBytes;
         var failure = Assert.Throws<Utf8ResourceLimitExceededException>(() => Utf8SliceLowerer.Lower(Leaf, null, false, false, false));
         Assert.Equal(Utf8ResourceLimitKind.ConstructionBytes, failure.ResourceKind);
-        // The first denied extent can change with admitted frame/metadata sizes;
-        // the same bounded operation must still deny and restore its parent.
-        Assert.Equal(1024ul, failure.Limit); Assert.True(failure.Requested > failure.Limit);
-        Assert.Equal(128ul, owner.Budget.ReservedBytes); Assert.Equal(checkpoint, owner.Budget.ReservedBytes);
-        Assert.InRange(owner.Budget.PeakBytes, 128ul, 1024ul); Assert.Equal(0ul, owner.Budget.Depth);
+        Assert.Equal(maximumBytes, failure.Limit);
+        Assert.True(failure.Requested > failure.Limit);
+        Assert.Equal(checkpoint, owner.Budget.ReservedBytes);
+        Assert.InRange(owner.Budget.PeakBytes, checkpoint, maximumBytes);
+        Assert.Equal(0ul, owner.Budget.Depth);
     }
 
     [Theory]
@@ -116,7 +117,7 @@ public sealed class Utf8ScalarLoweringFrameAdmissionTests
     public void CancellationAtEveryLoweringCheckpointRestoresParentLoans(bool nonBacktracking, bool shortSequence)
     {
         // Replay one immutable graph so reference-identity probes stay stable.
-        // The short sequence uses the pre-sized emission stack.
+        // The short sequence uses only local emission frames.
         Utf8SliceNode root = shortSequence
             ? new Utf8SliceNode.ConcatNode([Leaf, new Utf8SliceNode.RepeatNode(Leaf, 1, long.MaxValue, false), Leaf])
             : new Utf8SliceNode.ConcatNode([
