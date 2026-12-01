@@ -152,18 +152,25 @@ internal static class Utf8OwnedTreeParser
             }
 
             // Merging drains the stack. Freezing admits its own root depth
-            // and reuses the same construction-owned storage.
-            using var finalization = Utf8ConstructionFrames<(Utf8TreeNode Node, int NextChild)>.Create(budget, (root, 0));
-            root = MergeLiteralRuns(storage, root, pattern.IsUtf8, finalization);
-            var tree = Utf8TreeNode.Create(Utf8TreeNodeKind.Capture, treeOptions & ~RegexOptions.IgnoreCase);
-            tree.M = 0;
-            tree.N = -1;
-            tree.Children = root;
-            root.Parent = tree;
+            // and reuses any spill storage acquired during merging.
+            var finalization = new FinalizationFrames(budget);
+            Utf8TreeNode tree;
+            Utf8RegexFeatures features;
+            (bool HasImpossibleAtom, bool SupportsFiniteLiteral) literalEligibility;
+            try
+            {
+                finalization.Push(root);
+                root = MergeLiteralRuns(storage, root, pattern.IsUtf8, ref finalization);
+                tree = Utf8TreeNode.Create(Utf8TreeNodeKind.Capture, treeOptions & ~RegexOptions.IgnoreCase);
+                tree.M = 0;
+                tree.N = -1;
+                tree.Children = root;
+                root.Parent = tree;
+                finalization.Push(tree);
+                (features, literalEligibility) = FreezeChildren(storage, ref finalization);
+            }
+            finally { finalization.Dispose(); }
             var culture = state.ConstructionCulture;
-            finalization.Push((tree, 0));
-            var (features, literalEligibility) = FreezeChildren(storage, finalization);
-            finalization.Dispose();
             var result = Utf8OwnedRegexTree.Create(tree, captureCount, captureNames, captureNameToNumber,
                 captureSparseMapping, treeOptions, culture, state.CaptureCatalog,
                 state.UsesLiteralClassBracketSyntax, state.UsesIgnoreCase, features, literalEligibility);
@@ -2315,13 +2322,13 @@ internal static class Utf8OwnedTreeParser
         }
 
         static Utf8TreeNode MergeLiteralRuns(Utf8ConstructionSession storage, Utf8TreeNode node, bool native,
-            Utf8ConstructionFrames<(Utf8TreeNode Node, int NextChild)> frames)
+            ref FinalizationFrames frames)
         {
             var budget = storage.Budget;
             while (frames.Count > 0)
             {
                 budget.Checkpoint();
-                ref var frame = ref frames.Peek();
+                ref var frame = ref FinalizationFrames.Peek(ref frames);
                 var current = frame.Node;
                 var discardedLoop = current.Kind is Utf8TreeNodeKind.Loop or Utf8TreeNodeKind.Lazyloop or Utf8TreeNodeKind.Oneloop or Utf8TreeNodeKind.Onelazy or Utf8TreeNodeKind.Setloop or Utf8TreeNodeKind.Setlazy &&
                     current.M == 0 && current.N == 0;
@@ -2331,7 +2338,7 @@ internal static class Utf8OwnedTreeParser
                     var child = current.Child(childIndex);
                     if (child.Children is not null)
                     {
-                        frames.Push((child, 0));
+                        frames.Push(child);
                         continue;
                     }
 
@@ -2348,7 +2355,7 @@ internal static class Utf8OwnedTreeParser
                 if (frames.Count == 0) node = merged;
                 else
                 {
-                    ref var parent = ref frames.Peek();
+                    ref var parent = ref FinalizationFrames.Peek(ref frames);
                     ReplaceMergedChild(parent.Node, parent.NextChild - 1, current, merged);
                 }
             }
@@ -3295,7 +3302,7 @@ internal static class Utf8OwnedTreeParser
     }
 
     private static (Utf8RegexFeatures Features, (bool HasImpossibleAtom, bool SupportsFiniteLiteral) LiteralEligibility)
-        FreezeChildren(Utf8ConstructionSession storage, Utf8ConstructionFrames<(Utf8TreeNode Node, int NextChild)> frames)
+        FreezeChildren(Utf8ConstructionSession storage, ref FinalizationFrames frames)
     {
         var budget = storage.Budget;
         var hasAbsoluteStart = false;
@@ -3305,7 +3312,7 @@ internal static class Utf8OwnedTreeParser
         while (frames.Count > 0)
         {
             budget.Checkpoint();
-            ref var frame = ref frames.Peek();
+            ref var frame = ref FinalizationFrames.Peek(ref frames);
             var node = frame.Node;
             if (frame.NextChild == 0)
                 FreezeNode(node, frames.Count == 1);
@@ -3318,7 +3325,7 @@ internal static class Utf8OwnedTreeParser
             var child = node.Child(frame.NextChild++);
             if (child.ChildCount != 0)
             {
-                frames.Push((child, 0));
+                frames.Push(child);
                 continue;
             }
 
@@ -3418,6 +3425,63 @@ internal static class Utf8OwnedTreeParser
         Utf8TreeNodeKind.Loop => node.ChildCount == 1 && node.M >= 0 && node.N >= node.M && node.N < int.MaxValue,
         _ => false,
     };
+
+    // Both finalization passes keep the ordinary root and body local.
+    // Depth is admitted even when a frame needs no heap storage.
+    private struct FinalizationFrames(Utf8ConstructionBudget budget)
+    {
+        private (Utf8TreeNode Node, int NextChild) _root;
+        private (Utf8TreeNode Node, int NextChild) _body;
+        private Utf8ConstructionFrames<(Utf8TreeNode Node, int NextChild)>? _spill;
+
+        internal int Count { get; private set; }
+
+        internal static ref (Utf8TreeNode Node, int NextChild) Peek(ref FinalizationFrames frames)
+        {
+            if (frames.Count == 1) return ref frames._root;
+            if (frames.Count == 2) return ref frames._body;
+            return ref frames._spill.GetValueOrDefault().Peek();
+        }
+
+        internal void Push(Utf8TreeNode node)
+        {
+            if (Count < 2)
+            {
+                budget.EnterDepth();
+                if (Count == 0) _root = (node, 0);
+                else _body = (node, 0);
+            }
+            else if (_spill is { } spill)
+            {
+                // Retain the doubling boundaries of the total extent.
+                var capacity = spill.Count == spill.Capacity
+                    ? (int)Math.Min(2L * spill.Capacity + 2, budget.AvailableArrayCapacity<(Utf8TreeNode, int)>())
+                    : 0;
+                spill.Push((node, 0), capacity);
+            }
+            else
+                _spill = Utf8ConstructionFrames<(Utf8TreeNode Node, int NextChild)>.Create(budget, (node, 0), initialCapacity: 2);
+            Count++;
+        }
+
+        internal void Pop()
+        {
+            if (Count > 2) _spill.GetValueOrDefault().Pop();
+            else
+            {
+                if (Count == 1) _root = default;
+                else _body = default;
+                budget.LeaveDepth();
+            }
+            Count--;
+        }
+
+        internal void Dispose()
+        {
+            while (Count != 0) Pop();
+            _spill?.Dispose();
+        }
+    }
 
     private enum OwnedParseProduction : byte { Alternation, Concatenation, Group, Conditional }
 
