@@ -1,3 +1,4 @@
+using System.Text;
 using Lokad.Utf8Regex.Internal.Planning;
 namespace Lokad.Utf8Regex.Internal.FrontEnd;
 
@@ -9,12 +10,12 @@ internal static class Utf8FrontEndSearchAnalyzer
             return default;
 
         using var construction = Utf8ConstructionScope.Enter();
-        var result = AnalyzeTree(tree, semanticRegex.ExecutionOptions);
+        var result = AnalyzeTree(tree, semanticRegex.ExecutionOptions, construction.Budget);
         construction.Complete();
         return result;
     }
 
-    private static Utf8SearchFacts AnalyzeTree(Utf8OwnedRegexTree tree, RegexOptions options)
+    private static Utf8SearchFacts AnalyzeTree(Utf8OwnedRegexTree tree, RegexOptions options, Utf8ConstructionBudget budget)
     {
         var root = tree.Root;
         var invariantIgnoreCase = UsesInvariantIgnoreCase(options);
@@ -36,8 +37,17 @@ internal static class Utf8FrontEndSearchAnalyzer
         if (TrySelectTrailingFixedLengthAnchor(root, width, out var trailingKind))
             return facts with { Kind = trailingKind };
 
-        if (fixedLiteral is { Node.Str: { Length: > 1 } fixedText } && IsAscii(fixedText))
-            return facts with { Kind = Utf8SearchKind.FixedDistanceAsciiLiteral, LiteralUtf8 = EncodeLiteral(fixedText) };
+        if (fixedLiteral is { Node.Str: { Length: > 1 } fixedText })
+        {
+            // Share the short needle when the two independently selected literals agree.
+            if (requiredLiteral is { Length: <= 64 } && Ascii.Equals(requiredLiteral, fixedText))
+            {
+                budget.Checkpoint();
+                return facts with { Kind = Utf8SearchKind.FixedDistanceAsciiLiteral, LiteralUtf8 = requiredLiteral };
+            }
+            if (IsAscii(fixedText))
+                return facts with { Kind = Utf8SearchKind.FixedDistanceAsciiLiteral, LiteralUtf8 = budget.EncodeUtf8(fixedText) };
+        }
 
         var prefixes = Utf8OwnedFindOptimizations.FindAlternatePrefixes(root, tree.Options);
         if (!invariantIgnoreCase && prefixes is { Length: > 1 })
@@ -50,7 +60,8 @@ internal static class Utf8FrontEndSearchAnalyzer
 
         var leadingLiteral = Utf8OwnedFindOptimizations.TryExtractLeadingLiteral(root);
         var hasAsciiLeadingLiteral = leadingLiteral is { Length: > 0 } && IsAscii(leadingLiteral);
-        var candidate = hasAsciiLeadingLiteral ? EncodeLiteral(leadingLiteral!) : SelectAsciiCandidateLiteral(root, prefixes);
+        var candidate = hasAsciiLeadingLiteral ? budget.EncodeUtf8(leadingLiteral!)
+            : SelectAsciiCandidateLiteral(root, prefixes, budget);
         if (candidate.Length != 0)
         {
             var kind = invariantIgnoreCase ? Utf8SearchKind.AsciiFoldedByteLiteral : Utf8SearchKind.ExactAsciiLiteral;
@@ -97,7 +108,7 @@ internal static class Utf8FrontEndSearchAnalyzer
         };
     }
 
-    private static byte[] SelectAsciiCandidateLiteral(Utf8TreeNode root, byte[][]? alternatePrefixes)
+    private static byte[] SelectAsciiCandidateLiteral(Utf8TreeNode root, byte[][]? alternatePrefixes, Utf8ConstructionBudget budget)
     {
         if (alternatePrefixes is [{ Length: > 0 } prefix])
             return IsAscii(prefix) ? prefix : [];
@@ -105,7 +116,7 @@ internal static class Utf8FrontEndSearchAnalyzer
         // Leading literals were already screened. Check the interior fragment
         // before allocating UTF-8 for an ASCII-only candidate.
         return Utf8OwnedFindOptimizations.TryExtractLongestLiteral(root) is { Length: > 0 } literal && IsAscii(literal)
-            ? EncodeLiteral(literal)
+            ? budget.EncodeUtf8(literal)
             : [];
     }
 
@@ -242,16 +253,6 @@ internal static class Utf8FrontEndSearchAnalyzer
         return node;
     }
 
-
-    // Strict scalar validation/counting precedes admitted byte acquisition.
-    // This materializes pattern metadata, never a decoded subject.
-    private static byte[] EncodeLiteral(string literal)
-    {
-        using var construction = Utf8ConstructionScope.Enter();
-        var result = construction.Budget.EncodeUtf8(literal);
-        construction.Complete();
-        return result;
-    }
 
     private static bool IsAscii(byte[] value)
     {
