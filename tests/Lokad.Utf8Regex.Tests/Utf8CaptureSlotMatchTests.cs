@@ -266,15 +266,17 @@ public sealed class Utf8CaptureSlotMatchTests
         Assert.InRange(lastCheckpoint, 1UL, 4096UL);
     }
 
-    [Fact]
-    public void SuffixAlternativesObserveDeadlineBetweenLongRunBlocks()
+    [Theory]
+    [InlineData(@"[a-z]+ing|[a-z]+ed|[a-z]+ly", "ing")]
+    [InlineData(@"[a-p]+ing|[a-p]+ed|[a-p]+ly", "ly")]
+    public void SuffixAlternativesObserveDeadlineBetweenLongRunBlocks(string pattern, string suffix)
     {
-        using var regex = new Utf8Regex(@"[a-z]+ing|[a-z]+ed|[a-z]+ly", policy: new Utf8RegexPolicy
+        using var regex = new Utf8Regex(pattern, policy: new Utf8RegexPolicy
         {
             MatchTimeout = TimeSpan.FromMilliseconds(50),
             ResourcePolicy = new() { MaxWorkingBytes = 4096 }
         });
-        var input = Encoding.UTF8.GetBytes(new string('a', 1 << 18) + "ing");
+        var input = Encoding.UTF8.GetBytes(new string('a', 1 << 18) + suffix);
         var output = new[] { new Utf8CaptureRange(0, 1) };
         var account = new Account();
         using var clock = Utf8DeadlineTestClock.Start();

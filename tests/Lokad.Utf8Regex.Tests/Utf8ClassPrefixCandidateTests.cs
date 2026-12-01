@@ -695,6 +695,41 @@ public sealed class Utf8ClassPrefixCandidateTests
     }
 
     [Theory]
+    [InlineData("[ab]+xaba|[ab]+ab|[ab]+bx", 0)]
+    [InlineData("[ab]+ab|[ab]+xaba|[ab]+bx", 2045)]
+    [InlineData("[ab]+bxaba|[ab]+ab|[ab]+x", 2046)]
+    public void SharedAsciiSuffixAlternativesResumeAfterCrossingRuns(string pattern, int padding)
+    {
+        var text = "é 😀 aab" + new string('b', padding) + "xabababbx!bax!ab";
+        var input = Encoding.UTF8.GetBytes(text);
+        var oracle = new Regex(pattern, RegexOptions.Compiled);
+        using var source = new CancellationTokenSource();
+        using var regex = new Utf8Regex(pattern, policy: new() { ResourcePolicy = Funded });
+        Assert.Equal(Utf8SliceTerminalRootKind.AsciiSuffixAlternatives, regex.Inspection.AvailableOwnedSliceProgram.TerminalRoot);
+        Assert.Equal(oracle.Count(text), regex.Count(input, source.Token));
+        var cursor = regex.EnumerateMatches(input, cancellationToken: source.Token);
+        foreach (Match expected in oracle.Matches(text))
+        {
+            Assert.True(cursor.MoveNext());
+            Utf8MatchSequence.AssertRange(cursor.Current, text, expected.Index, expected.Length);
+        }
+        Assert.False(cursor.MoveNext());
+
+        var firstOutside = text.IndexOf('x');
+        Span<Utf8CaptureRange> slots = stackalloc Utf8CaptureRange[1];
+        foreach (var end in new[] { firstOutside, firstOutside + 1, firstOutside + 3, firstOutside + 4, text.Length })
+        foreach (var start in new[] { 0, text.IndexOf("aab", StringComparison.Ordinal), firstOutside - 1, firstOutside })
+        {
+            var expected = oracle.Match(text[..end], start);
+            var actual = regex.Match(input, Encoding.UTF8.GetByteCount(text.AsSpan(0, start)), slots, source.Token,
+                endOffsetInBytes: Encoding.UTF8.GetByteCount(text.AsSpan(0, end)));
+            Assert.Equal(expected.Success, actual.Success);
+            if (expected.Success) Utf8MatchSequence.AssertRange(actual, text, expected.Index, expected.Length);
+            Assert.Equal(actual, slots[0]);
+        }
+    }
+
+    [Theory]
     [InlineData("None !Word? Valid next", true)]
     [InlineData("None !Word? Valid!", false)]
     [InlineData("😀\u2003Valid next", true)]

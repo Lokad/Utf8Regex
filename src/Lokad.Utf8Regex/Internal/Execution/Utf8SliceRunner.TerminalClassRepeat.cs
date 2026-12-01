@@ -124,8 +124,7 @@ internal static partial class Utf8SliceRunner
                 next != accept && (code[tailEnd].Kind != Utf8SliceInstructionKind.Jump || code[tailEnd].A != accept))
                 return false;
             foreach (var literal in code[(repeat + 4)..tailEnd])
-                if (literal is not { Kind: Utf8SliceInstructionKind.Literal, B: 0 } ||
-                    (uint)(literal.A - low) >= (uint)width) return false;
+                if (literal is not { Kind: Utf8SliceInstructionKind.Literal, B: 0, A: >= 0 and < 128 }) return false;
             if (next == accept) return arm != 0;
             index = next;
         }
@@ -159,14 +158,15 @@ internal static partial class Utf8SliceRunner
         var code = program.Instructions.AsSpan();
         var first = (byte)GetUnfoldedAsciiRange(code[2], out var last);
         Span<byte> tails = stackalloc byte[TerminalSuffixArmLimit * TerminalSuffixLengthLimit];
-        Span<byte> lengths = stackalloc byte[TerminalSuffixArmLimit];
+        Span<(int Length, int FirstOutside)> suffixes = stackalloc (int, int)[TerminalSuffixArmLimit];
         var arms = 0;
         for (var index = 0; index != code.Length - 1; arms++)
         {
             var (repeat, tailEnd, next) = GetTerminalSuffixArm(code, index);
             var literal = code[(repeat + 4)..tailEnd];
-            lengths[arms] = (byte)literal.Length;
-            for (var i = 0; i < literal.Length; i++) tails[arms * TerminalSuffixLengthLimit + i] = (byte)literal[i].A;
+            var tail = tails.Slice(arms * TerminalSuffixLengthLimit, literal.Length);
+            for (var i = 0; i < literal.Length; i++) tail[i] = (byte)literal[i].A;
+            suffixes[arms] = (tail.Length, tail.IndexOfAnyExceptInRange(first, last));
             index = next;
         }
 
@@ -189,10 +189,11 @@ internal static partial class Utf8SliceRunner
                 : (position + stop, ChargeRepeatBoundary(ref invocation, checkDeadline: false));
             if (breach != Utf8ExecutionLimitKind.None) break;
             var origin = position;
-            for (var arm = 0; arm < arms; arm++)
+            for (var arm = 0; arm < arms && origin < runEnd; arm++)
             {
-                var literal = tails.Slice(arm * TerminalSuffixLengthLimit, lengths[arm]);
-                var end = FindLastSuffixInAsciiRun(input, origin, runEnd, literal, ref invocation, out breach);
+                var (length, firstOutside) = suffixes[arm];
+                var literal = tails.Slice(arm * TerminalSuffixLengthLimit, length);
+                var end = FindLastSuffixForAsciiRun(input, origin, runEnd, literal, firstOutside, ref invocation, out breach);
                 if (breach != Utf8ExecutionLimitKind.None) break;
                 if (end < 0) continue;
                 count++;
@@ -206,7 +207,7 @@ internal static partial class Utf8SliceRunner
                 origin = end;
             }
             if (range.Success) break;
-            position = runEnd;
+            position = Math.Max(runEnd, origin);
         }
         if (breach == Utf8ExecutionLimitKind.None) breach = invocation.CheckInput();
         invocation.Budget.ThrowIfCancellationRequested();
@@ -215,10 +216,19 @@ internal static partial class Utf8SliceRunner
         return true;
     }
 
-    private static int FindLastSuffixInAsciiRun(ReadOnlySpan<byte> input, int origin, int end,
-        ReadOnlySpan<byte> literal, ref Utf8SliceInvocation invocation, out Utf8ExecutionLimitKind breach)
+    private static int FindLastSuffixForAsciiRun(ReadOnlySpan<byte> input, int origin, int end,
+        ReadOnlySpan<byte> literal, int firstOutside, ref Utf8SliceInvocation invocation, out Utf8ExecutionLimitKind breach)
     {
         breach = Utf8ExecutionLimitKind.None;
+        if (firstOutside >= 0)
+        {
+            // The first byte outside the class must coincide with the run's end.
+            var start = end - firstOutside;
+            if (start <= origin) return -1;
+            breach = invocation.CheckBoundedProgress();
+            return breach == Utf8ExecutionLimitKind.None && input[start..].StartsWith(literal)
+                ? start + literal.Length : -1;
+        }
         while (end - origin > literal.Length)
         {
             var first = Math.Max(origin + 1, end - 2048);
