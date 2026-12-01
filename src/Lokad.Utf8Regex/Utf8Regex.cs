@@ -344,7 +344,7 @@ public sealed partial class Utf8Regex : IDisposable
         }
 
         var runtime = _compiledEngineRuntime;
-        if (runtime.TryMatchDirect(input, out var directMatch))
+        if (runtime.TryMatchFoldedDirect(input, out var directMatch))
         {
             return directMatch.Success;
         }
@@ -768,7 +768,7 @@ public sealed partial class Utf8Regex : IDisposable
         }
 
         var runtime = _compiledEngineRuntime;
-        if (runtime.TryMatchDirect(input, out var directMatch))
+        if (runtime.TryMatchFoldedDirect(input, out var directMatch))
         {
             return directMatch;
         }

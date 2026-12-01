@@ -248,79 +248,28 @@ internal sealed partial class Utf8LiteralCompiledEngineRuntime
         return new Utf8CaptureRange(indexInBytes, (indexInBytes) + (search.MatchLengthInBytes));
     }
 
-    public bool TryMatchDirect(ReadOnlySpan<byte> input, out Utf8CaptureRange match)
+    public bool TryMatchFoldedDirect(ReadOnlySpan<byte> input, out Utf8CaptureRange match)
     {
-        if (_smallAsciiLiteralFamilyPrimitive is { } primitive)
-        {
-            // ASCII needles cannot overlap a multibyte scalar in valid UTF-8.
-            // The result uses byte offsets, even after a non-ASCII prefix.
-            match = primitive.TryFindFirst(input, out var index, out var matchedLength)
-                ? new Utf8CaptureRange(index, index + matchedLength)
-                : default(Utf8CaptureRange);
-            return true;
-        }
-
-        if (!SupportsDirectMatch)
-        {
-            match = default;
-            return false;
-        }
-
-        if (_compositeTrailingLiteralSearch is { } compositeSearch)
-        {
-            match = MatchCompositeTrailingLiteral(input, compositeSearch);
-            return true;
-        }
-
+        // The public entries select the prepared native route for exact
+        // literals before reaching this folded fallback.
+        var kind = _regexPlan.ExecutionKind;
         var budget = Utf8ExecutionDeadline.Infinite;
-        match = _regexPlan.ExecutionKind switch
+        if (kind == NativeExecutionKind.AsciiLiteralIgnoreCase)
         {
-            NativeExecutionKind.ExactAsciiLiteral => MatchExactAsciiLiteral(
-                input,
-                budget,
-                _usesRightToLeft),
-            NativeExecutionKind.ExactUtf8Literal => MatchExactUtf8Literal(input, budget, _usesRightToLeft),
-            NativeExecutionKind.AsciiLiteralIgnoreCase => MatchAsciiLiteralIgnoreCase(input, budget, _usesRightToLeft),
-            NativeExecutionKind.ExactUtf8Literals when _regexPlan.SearchPlan.Kind == Utf8SearchKind.ExactAsciiLiterals
-                => MatchLiteralFamily(input, budget, _usesRightToLeft),
-            NativeExecutionKind.AsciiLiteralIgnoreCaseLiterals => MatchLiteralFamily(input, budget, _usesRightToLeft),
-            _ => default(Utf8CaptureRange),
-        };
-
-        return true;
-    }
-
-    private bool SupportsDirectMatch =>
-        _regexPlan.ExecutionKind switch
-        {
-            NativeExecutionKind.ExactAsciiLiteral => true,
-            NativeExecutionKind.ExactUtf8Literal => IsAllAscii(_regexPlan.LiteralUtf8),
-            NativeExecutionKind.AsciiLiteralIgnoreCase => true,
-            NativeExecutionKind.ExactUtf8Literals =>
-                _regexPlan.SearchPlan.Kind == Utf8SearchKind.ExactAsciiLiterals &&
-                !_regexPlan.SearchPlan.HasBoundaryRequirements &&
-                !_regexPlan.SearchPlan.HasTrailingLiteralRequirement,
-            NativeExecutionKind.AsciiLiteralIgnoreCaseLiterals =>
-                !_regexPlan.SearchPlan.HasBoundaryRequirements &&
-                !_regexPlan.SearchPlan.HasTrailingLiteralRequirement,
-            _ => false,
-        };
-
-    private static bool IsAllAscii(byte[]? bytes)
-    {
-        if (bytes is null)
-        {
-            return false;
+            match = MatchAsciiLiteralIgnoreCase(input, budget, _usesRightToLeft);
+            return true;
         }
 
-        return bytes.AsSpan().IndexOfAnyInRange((byte)0x80, byte.MaxValue) < 0;
+        if (kind == NativeExecutionKind.AsciiLiteralIgnoreCaseLiterals &&
+            !_regexPlan.SearchPlan.HasBoundaryRequirements && !_regexPlan.SearchPlan.HasTrailingLiteralRequirement)
+        {
+            match = MatchLiteralFamily(input, budget, _usesRightToLeft);
+            return true;
+        }
+
+        match = default;
+        return false;
     }
-
-
-
-
-
-
     private int CountUnmeteredExactLiteral(ReadOnlySpan<byte> input)
     {
         var literal = _regexPlan.LiteralUtf8 ?? throw UnexpectedExecutionKind();
