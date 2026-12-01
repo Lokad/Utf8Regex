@@ -1,4 +1,5 @@
 using System.Globalization;
+using Lokad.Utf8Regex.Internal.Execution;
 
 namespace Lokad.Utf8Regex.Internal.FrontEnd;
 
@@ -41,6 +42,55 @@ internal sealed class Utf8ScalarClass
         'S' => s_nonSpace,
         _ => null,
     };
+
+    internal static Utf8ScalarClass? GetFoldedLiteral(char value, Utf8ScalarCaseBehavior behavior)
+    {
+        var index = (value | 0x20) - 'a';
+        if (behavior == Utf8ScalarCaseBehavior.Invariant && (uint)index < 26)
+            return InvariantAsciiLiterals.Classes[index];
+
+        var equivalents = Utf8SliceCaseEquivalences.GetEquivalents(value, behavior);
+        if (equivalents.Length < 2) return null;
+        Span<int> ranges = stackalloc int[3 + equivalents.Length * 2];
+        WriteFoldedRanges(equivalents, ranges);
+        return Create(ranges);
+    }
+
+    // Definitions are fixed for the invariant table. Patterns still admit
+    // their own nodes and any data acquired for lowering.
+    private static class InvariantAsciiLiterals
+    {
+        internal static readonly Utf8ScalarClass[] Classes = CreateClasses();
+
+        private static Utf8ScalarClass[] CreateClasses()
+        {
+            var classes = new Utf8ScalarClass[26];
+            for (var index = 0; index < classes.Length; index++)
+            {
+                var equivalents = Utf8SliceCaseEquivalences.GetEquivalents((char)('a' + index), Utf8ScalarCaseBehavior.Invariant);
+                var ranges = new int[3 + equivalents.Length * 2];
+                WriteFoldedRanges(equivalents, ranges);
+                classes[index] = new Utf8ScalarClass(ranges);
+            }
+            return classes;
+        }
+    }
+
+    private static void WriteFoldedRanges(ReadOnlySpan<char> equivalents, Span<int> ranges)
+    {
+        // The case fiber's lookup order can differ from scalar order.
+        Span<char> ordered = stackalloc char[equivalents.Length];
+        equivalents.CopyTo(ordered);
+        ordered.Sort();
+        ranges[0] = 0;
+        ranges[1] = equivalents.Length * 2;
+        ranges[2] = 0;
+        for (var index = 0; index < equivalents.Length; index++)
+        {
+            ranges[3 + index * 2] = ordered[index];
+            ranges[4 + index * 2] = ordered[index] + 1;
+        }
+    }
 
     internal static Utf8ScalarClass Create(ReadOnlySpan<int> data)
     {
