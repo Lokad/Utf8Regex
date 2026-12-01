@@ -129,7 +129,7 @@ internal static class Utf8OwnedPrefixFamilies
             for (var index = 0; index < result.Count; index++)
             {
                 scope.Budget.Checkpoint();
-                if (parts[families[result.Start + index]].ScalarLength < minimum) return null;
+                if (GetPart(families[result.Start + index]).ScalarLength < minimum) return null;
             }
             var output = scope.Budget.AllocateArray<byte[]>(result.Count, false);
             for (var index = 0; index < result.Count; index++)
@@ -182,10 +182,15 @@ internal static class Utf8OwnedPrefixFamilies
         int ScalarPart(int scalar)
         {
             scope.Budget.Checkpoint();
+            // A negative ID carries one ASCII scalar directly. Stored parts
+            // still represent wider scalars, borrowed ranges and joins.
+            if ((uint)scalar < 128) return ~scalar;
             var result = parts.Count;
             parts.Add(new(0, 0, null, scalar, new Rune(scalar).Utf8SequenceLength, 1));
             return result;
         }
+
+        Part GetPart(int id) => id < 0 ? new(0, 0, null, ~id, 1, 1) : parts[id];
 
         int SourcePart(object source, int sourceLength, int scalarLength, int byteLength)
         {
@@ -200,8 +205,10 @@ internal static class Utf8OwnedPrefixFamilies
             scope.Budget.Checkpoint();
             if (left == 0) return right;
             if (right == 0) return left;
-            var scalarLength = (long)parts[left].ScalarLength + parts[right].ScalarLength;
-            var byteLength = (long)parts[left].ByteLength + parts[right].ByteLength;
+            var leftPart = GetPart(left);
+            var rightPart = GetPart(right);
+            var scalarLength = (long)leftPart.ScalarLength + rightPart.ScalarLength;
+            var byteLength = (long)leftPart.ByteLength + rightPart.ByteLength;
             // An unrepresentable optional proof must not replace the owned VM.
             if (byteLength > int.MaxValue || scalarLength > int.MaxValue) { unrepresentable = true; return 0; }
             var result = parts.Count;
@@ -247,7 +254,7 @@ internal static class Utf8OwnedPrefixFamilies
             for (var index = 0; index < family.Count; index++)
             {
                 scope.Budget.Checkpoint();
-                maximum = Math.Max(maximum, parts[families[family.Start + index]].ScalarLength);
+                maximum = Math.Max(maximum, GetPart(families[family.Start + index]).ScalarLength);
             }
             return maximum;
         }
@@ -299,8 +306,10 @@ internal static class Utf8OwnedPrefixFamilies
             }
             if (ranges.Length == 2 && !topFold && !node.MatchCaseInsensitive)
             {
-                // A single unfolded interval emits one entry per valid scalar.
-                parts.EnsureCapacity(checked(parts.Count + count));
+                // Every valid scalar needs a family entry. Only wider scalars
+                // need storage in the part buffer.
+                var asciiCount = Math.Max(0, Math.Min(ranges[1], 128) - ranges[0]);
+                parts.EnsureCapacity(checked(parts.Count + count - asciiCount));
                 families.EnsureCapacity(checked(families.Count + count));
             }
             var start = families.Count;
@@ -369,7 +378,7 @@ internal static class Utf8OwnedPrefixFamilies
 
         int Clip(int rootPart, int maximum)
         {
-            if (parts[rootPart].ScalarLength <= maximum) return rootPart;
+            if (GetPart(rootPart).ScalarLength <= maximum) return rootPart;
             using var pending = Utf8ConstructionFrames<int>.Create(scope.Budget, rootPart);
             var result = 0;
             while (pending.Count != 0 && maximum > 0)
@@ -377,7 +386,7 @@ internal static class Utf8OwnedPrefixFamilies
                 scope.Budget.Checkpoint();
                 var id = pending[pending.Count - 1];
                 pending.Pop();
-                var part = parts[id];
+                var part = GetPart(id);
                 if (part.Left != 0 || part.Right != 0)
                 {
                     pending.Push(part.Right); pending.Push(part.Left); continue;
@@ -396,7 +405,7 @@ internal static class Utf8OwnedPrefixFamilies
                         bytes += scalar.Utf8SequenceLength;
                     }
                     id = SourcePart(source, offset, maximum, bytes);
-                    part = parts[id];
+                    part = GetPart(id);
                 }
                 result = Join(result, id);
                 maximum -= part.ScalarLength;
@@ -422,7 +431,7 @@ internal static class Utf8OwnedPrefixFamilies
                 {
                     scope.Budget.Checkpoint();
                     var id = families[factor.Start + index];
-                    complete &= parts[id].ScalarLength <= room;
+                    complete &= GetPart(id).ScalarLength <= room;
                     families.Add(Clip(id, room));
                 }
                 result = Product(result, new(start, factor.Count, complete));
@@ -452,7 +461,7 @@ internal static class Utf8OwnedPrefixFamilies
 
         byte[] Render(int rootPart)
         {
-            var root = parts[rootPart];
+            var root = GetPart(rootPart);
             // A whole native leaf already owns the exact bytes the prefix needs.
             if (root is { Left: 0, Right: 0, Source: byte[] native } &&
                 root.SourceLength == native.Length && root.ByteLength == native.Length)
@@ -474,7 +483,7 @@ internal static class Utf8OwnedPrefixFamilies
             while (pending.Count != 0)
             {
                 scope.Budget.Checkpoint();
-                var part = parts[pending[pending.Count - 1]];
+                var part = GetPart(pending[pending.Count - 1]);
                 pending.Pop();
                 if (part.Left != 0 || part.Right != 0)
                 {
