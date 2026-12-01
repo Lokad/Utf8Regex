@@ -221,9 +221,7 @@ internal ref partial struct Utf8OperationMatchCursor
             return true;
         }
 
-        // Folded anchored prefixes match the same single anchored hit with per-byte
-        // invariant folding; Kelvin and Turkic divergences stay fenced upstream of
-        // every cursor construction site.
+        // The classifier admits only literals with complete ASCII case fibers.
         if (_mode == EnumeratorMode.AnchoredFoldedAsciiLiteralPrefix)
         {
             if (_consumed != 0)
@@ -239,7 +237,7 @@ internal ref partial struct Utf8OperationMatchCursor
                 return false;
             }
 
-            if (!FoldedAnchoredLiteralEquals(_input[..foldedPrefixLiteral.Length], foldedPrefixLiteral))
+            if (!Ascii.EqualsIgnoreCase(_input[..foldedPrefixLiteral.Length], foldedPrefixLiteral))
             {
                 return false;
             }
@@ -284,8 +282,7 @@ internal ref partial struct Utf8OperationMatchCursor
             return true;
         }
 
-        // Folded anchored suffixes mirror the exact block with per-byte invariant
-        // folding; the mode carries lax versus strict end handling.
+        // Folded anchored suffixes carry lax versus strict end handling.
         if (_mode is EnumeratorMode.AnchoredFoldedAsciiLiteralSuffix or EnumeratorMode.AnchoredFoldedAsciiLiteralSuffixStrictEnd)
         {
             if (_consumed != 0)
@@ -310,7 +307,8 @@ internal ref partial struct Utf8OperationMatchCursor
             }
 
             var foldedSuffixStart = foldedSuffixEnd - foldedSuffixLiteral.Length;
-            if (foldedSuffixStart < 0 || !FoldedAnchoredLiteralEquals(_input.Slice(foldedSuffixStart, foldedSuffixLiteral.Length), foldedSuffixLiteral))
+            if (foldedSuffixStart < 0 ||
+                !Ascii.EqualsIgnoreCase(_input.Slice(foldedSuffixStart, foldedSuffixLiteral.Length), foldedSuffixLiteral))
             {
                 return false;
             }

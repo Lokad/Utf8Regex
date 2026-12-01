@@ -5,28 +5,6 @@ namespace Lokad.Utf8Regex.Internal.Execution;
 
 internal ref partial struct Utf8OperationMatchCursor
 {
-    // Both cursor edges pass an exact-length slice. The local length check
-    // lets the JIT eliminate the input bounds check inside the loop.
-    private static bool FoldedAnchoredLiteralEquals(ReadOnlySpan<byte> input, byte[] literal)
-    {
-        if (input.Length < literal.Length)
-            return false;
-
-        for (var index = 0; index < literal.Length; index++)
-        {
-            var candidate = input[index];
-            var expected = literal[index];
-            if (candidate == expected)
-                continue;
-            if (ToUpperAscii(candidate) != ToUpperAscii(expected))
-                return false;
-        }
-        return true;
-    }
-
-    private static byte ToUpperAscii(byte value) =>
-        value is >= (byte)'a' and <= (byte)'z' ? (byte)(value - 32) : value;
-
     // An anchored literal can yield one range at the selected edge.
     internal Utf8OperationMatchCursor(ReadOnlySpan<byte> input, byte[] literal, Utf8ExecutionDeadline deadline, Utf8AnchoredLiteralKind kind)
         : this(input, literal, in s_emptySearchPlan, AnchoredMode(kind),
