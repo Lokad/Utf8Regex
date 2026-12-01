@@ -123,21 +123,27 @@ internal sealed class Utf8ConstructionBudget
 
     internal int GetUtf8ByteCount(ReadOnlySpan<char> input)
     {
+        if (!TryGetUtf8ByteCount(input, out var byteCount))
+            throw new ArgumentException("A native literal must contain complete Unicode scalars.", nameof(input));
+        return checked((int)byteCount);
+    }
+
+    internal bool TryGetUtf8ByteCount(ReadOnlySpan<char> input, out long byteCount)
+    {
         // Pattern strings are interoperability input. Validate complete scalars
         // before acquiring bytes; an impossible surrogate atom must never become
         // a replacement-character literal in a native search plan.
         Checkpoint();
-        var byteCount = 0;
+        byteCount = 0;
         for (var offset = 0; offset < input.Length;)
         {
             if (offset != 0) Checkpoint();
             var length = Utf16BlockLength(input[offset..]);
-            try { byteCount = checked(byteCount + s_strictUtf8.GetByteCount(input.Slice(offset, length))); }
-            catch (EncoderFallbackException)
-            { throw new ArgumentException("A native literal must contain complete Unicode scalars.", nameof(input)); }
+            try { byteCount += s_strictUtf8.GetByteCount(input.Slice(offset, length)); }
+            catch (EncoderFallbackException) { byteCount = 0; return false; }
             offset += length;
         }
-        return byteCount;
+        return true;
     }
 
     // The byte count comes from the same immutable text via GetUtf8ByteCount.

@@ -1,6 +1,7 @@
 namespace Lokad.Utf8Regex.Internal.FrontEnd;
 
 using System.Text.RegularExpressions;
+using System.Text.Unicode;
 using Lokad.Utf8Regex.Internal.Execution;
 using Lokad.Utf8Regex.Internal.Planning;
 // Owned find-optimization facts: lengths, anchors, alternate prefixes and
@@ -135,8 +136,10 @@ internal static class Utf8OwnedFindOptimizations
 
     private static int ExactLiteralLength(Utf8TreeNode node)
     {
+        // A fixed width already proves the exact run consists of complete
+        // scalars. Folding still needs a separate identity proof.
         var length = node.Kind == Utf8TreeNodeKind.One ? 1 : node.Kind == Utf8TreeNodeKind.Multi ? node.Str?.Length ?? 0 : 0;
-        return length > 0 && IsExactLiteral(node) ? length : 0;
+        return length > 0 && (!node.MatchCaseInsensitive || IsExactLiteral(node)) ? length : 0;
     }
 
     private struct WidthFrame(Utf8TreeNode node)
@@ -202,25 +205,29 @@ internal static class Utf8OwnedFindOptimizations
             case Utf8TreeNodeKind.Multi:
                 if (node.LiteralUtf8 is { } bytes)
                 {
+                    if (!node.MatchCaseInsensitive)
+                        return IsCompleteUtf8(bytes, budget) ? new(bytes.Length, bytes.Length) : new(0, null);
                     long nativeLow = 0, nativeHigh = 0;
                     for (var offset = 0; offset < bytes.Length;)
                     {
                         budget.Checkpoint();
                         if (Rune.DecodeFromUtf8(bytes.AsSpan(offset), out var scalar, out var consumed) != System.Buffers.OperationStatus.Done)
                             return new(0, null);
-                        var atom = ComputeScalarByteWidth(scalar.Value, node.MatchCaseInsensitive, node.Options);
+                        var atom = ComputeScalarByteWidth(scalar.Value, true, node.Options);
                         nativeLow += atom.Minimum; nativeHigh += atom.Maximum.GetValueOrDefault(); offset += consumed;
                     }
                     return Bounds(nativeLow, nativeHigh);
                 }
                 if (node.Str is not { } text) return new(0, null);
+                if (!node.MatchCaseInsensitive)
+                    return budget.TryGetUtf8ByteCount(text, out var byteCount) ? Bounds(byteCount, byteCount) : new(0, null);
                 long low = 0, high = 0;
                 for (var offset = 0; offset < text.Length;)
                 {
                     budget.Checkpoint();
                     if (Rune.DecodeFromUtf16(text.AsSpan(offset), out var scalar, out var consumed) != System.Buffers.OperationStatus.Done)
                         return new(0, null);
-                    var atom = ComputeScalarByteWidth(scalar.Value, node.MatchCaseInsensitive, node.Options);
+                    var atom = ComputeScalarByteWidth(scalar.Value, true, node.Options);
                     low += atom.Minimum; high += atom.Maximum.GetValueOrDefault(); offset += consumed;
                 }
                 return Bounds(low, high);
@@ -359,6 +366,13 @@ internal static class Utf8OwnedFindOptimizations
     {
         if (node.Kind == Utf8TreeNodeKind.One) return ExactScalar(node.Ch, node);
         if (node.Kind != Utf8TreeNodeKind.Multi) return false;
+        if (!node.MatchCaseInsensitive)
+        {
+            var budget = Utf8ConstructionScope.CurrentBudget;
+            return node.LiteralUtf8 is { Length: > 0 } bytes
+                ? IsCompleteUtf8(bytes, budget)
+                : node.Str is { Length: > 0 } literal && budget.TryGetUtf8ByteCount(literal, out _);
+        }
         if (node.LiteralUtf8 is { Length: > 0 } native)
         {
             Utf8ConstructionScope.Checkpoint();
@@ -404,6 +418,18 @@ internal static class Utf8OwnedFindOptimizations
             }
             return true;
         }
+    }
+
+    private static bool IsCompleteUtf8(ReadOnlySpan<byte> bytes, Utf8ConstructionBudget budget)
+    {
+        for (var offset = 0; offset < bytes.Length;)
+        {
+            budget.Checkpoint();
+            var length = Utf8SliceBufferWork.Utf8BlockLength(bytes[offset..]);
+            if (!Utf8.IsValid(bytes.Slice(offset, length))) return false;
+            offset += length;
+        }
+        return true;
     }
 
     public static string? TryExtractLeadingLiteral(Utf8TreeNode node)

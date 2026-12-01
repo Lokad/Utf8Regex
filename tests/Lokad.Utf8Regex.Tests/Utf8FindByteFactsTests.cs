@@ -138,6 +138,35 @@ public sealed class Utf8FindByteFactsTests
 
     private sealed class ParentValue(int value) { internal readonly int Value = value; }
 
+    [Theory]
+    [InlineData(2047)]
+    [InlineData(4094)]
+    [InlineData(4095)]
+    public void LiteralWidthAndExactProofKeepWholeScalarsAtBlockBoundaries(int prefixLength)
+    {
+        var literal = new string('a', prefixLength) + "😀é";
+        var bytes = Encoding.UTF8.GetBytes(literal);
+        const RegexOptions options = RegexOptions.CultureInvariant;
+        var text = Utf8TreeNode.Create(Utf8TreeNodeKind.Multi, options, literal);
+        var native = Utf8TreeNode.CreateUtf8Literal(options, bytes);
+        var incompleteText = Utf8TreeNode.Create(Utf8TreeNodeKind.Multi, options, literal[..(prefixLength + 1)]);
+        var incompleteBytes = Utf8TreeNode.CreateUtf8Literal(options, bytes[..(prefixLength + 2)]);
+        using var owner = Utf8ConstructionScope.Enter();
+        foreach (var node in new[] { text, native })
+        {
+            Assert.Equal(new Utf8OwnedFindOptimizations.ByteWidth(bytes.Length, bytes.Length),
+                Utf8OwnedFindOptimizations.MeasureByteFacts(node).Width);
+            Assert.True(Utf8OwnedFindOptimizations.IsExactLiteral(node));
+        }
+        foreach (var node in new[] { incompleteText, incompleteBytes })
+        {
+            var facts = Utf8OwnedFindOptimizations.MeasureByteFacts(node);
+            Assert.Equal(new Utf8OwnedFindOptimizations.ByteWidth(0, null), facts.Width);
+            Assert.Null(facts.FixedLiteral);
+            Assert.False(Utf8OwnedFindOptimizations.IsExactLiteral(node));
+        }
+    }
+
     [Fact]
     public void CoveringFamiliesKeepStoppedBranchesScopedCaseAndScalarByteRanges()
     {
