@@ -1,4 +1,7 @@
 using Lokad.Utf8Regex.Internal.Diagnostics;
+using Lokad.Utf8Regex.Internal.Execution;
+using Lokad.Utf8Regex.Internal.Planning;
+using System.Reflection;
 using System.Runtime.CompilerServices;
 using System.Text;
 using System.Text.RegularExpressions;
@@ -7,6 +10,13 @@ namespace Lokad.Utf8Regex.Tests;
 
 public sealed class Utf8OperationCursorArchitectureTests
 {
+    [Fact]
+    public void LiteralCursorDoesNotEmbedItsSearchPlan()
+    {
+        var fields = typeof(Utf8OperationMatchCursor).GetFields(BindingFlags.Instance | BindingFlags.NonPublic);
+        Assert.DoesNotContain(fields, static field => field.FieldType == typeof(Utf8SearchPlan));
+    }
+
     [Theory]
     [InlineData("é", 2)]
     [InlineData("é|中", 3)]

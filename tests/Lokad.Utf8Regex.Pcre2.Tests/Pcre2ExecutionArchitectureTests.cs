@@ -2,7 +2,6 @@ using System.Runtime.CompilerServices;
 using System.Text;
 using Lokad.Utf8Regex.Internal.Execution;
 using Lokad.Utf8Regex.Internal.Input;
-using Lokad.Utf8Regex.Internal.Planning;
 using Lokad.Utf8Regex.Pcre2;
 
 namespace Lokad.Utf8Regex.Pcre2.Tests;
@@ -26,13 +25,6 @@ public sealed class Pcre2ExecutionArchitectureTests
     public void ExecutionBudgetIsSmallerThanDiagnosticSnapshot()
     {
         Assert.True(Unsafe.SizeOf<Pcre2ResourceBudget>() < Unsafe.SizeOf<Pcre2ExecutionDiagnostics>());
-    }
-
-    [Fact]
-    public void CoreMatchCursorReferencesRegexOwnedPlansInsteadOfEmbeddingThem()
-    {
-        Assert.True(
-            Unsafe.SizeOf<Utf8OperationMatchCursor>() < Unsafe.SizeOf<Utf8SearchPlan>());
     }
 
     [Fact]
