@@ -345,7 +345,8 @@ internal static class Utf8OwnedTreeSliceLowerer
                     var (low, high) = WhitespaceBits(member);
                     BinaryPrimitives.WriteUInt64LittleEndian(mask, low);
                     BinaryPrimitives.WriteUInt64LittleEndian(mask.AsSpan(8), high);
-                    return new Utf8SliceNode.SetNode(mask, negated, members, foldCase);
+                    // Whitespace and its complement are invariant under case folding.
+                    return new Utf8SliceNode.SetNode(mask, negated, members, FoldCase: false);
                 }
 
                 var categoryMask = shorthand == Utf8ScalarAsciiProjector.Shorthand.Word
