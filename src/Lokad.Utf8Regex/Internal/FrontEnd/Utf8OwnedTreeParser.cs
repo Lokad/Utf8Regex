@@ -954,7 +954,7 @@ internal static class Utf8OwnedTreeParser
                     return state.Fail(Utf8PatternError.UnclosedClass);
                 }
             }
-            using var scalarRanges = Utf8ConstructionBuffer<int>.Create(Utf8ConstructionScope.CurrentBudget);
+            using var ranges = Utf8ConstructionBuffer<(int Low, int High)>.Create(Utf8ConstructionScope.CurrentBudget);
             using var categories = Utf8ConstructionBuffer<int>.Create(Utf8ConstructionScope.CurrentBudget);
             var pending = 0;
             var hasPending = false;
@@ -988,7 +988,7 @@ internal static class Utf8OwnedTreeParser
                         }
 
 
-                        if (!TryTakeRangeEnd(ref state, pending, scalarRanges))
+                        if (!TryTakeRangeEnd(ref state, pending, ranges))
                         {
                             return false;
                         }
@@ -1001,17 +1001,12 @@ internal static class Utf8OwnedTreeParser
 
                     if (state.Position + 1 < state.Pattern.Length &&
                         state.Pattern[state.Position + 1] == '[' &&
-                        (hasPending || categories.Count + scalarRanges.Count > 0))
+                        (hasPending || categories.Count != 0 || ranges.Count != 0))
                     {
                         if (hasPending && !pendingAdded)
-                        {
-                            if (!AddClassScalar(scalarRanges, pending))
-                            {
-                                return false;
-                            }
-                        }
+                            ranges.Add((pending, pending + 1));
 
-                        AppendSegment(data, negated, scalarRanges, categories, (state.Options & RegexOptions.IgnoreCase) != 0, state.CaseBehavior);
+                        AppendSegment(data, negated, ranges, categories, (state.Options & RegexOptions.IgnoreCase) != 0, state.CaseBehavior);
                         subtracted = true;
                         state.Position++;
                         return true;
@@ -1031,17 +1026,9 @@ internal static class Utf8OwnedTreeParser
                         continue;
                     }
                     if (hasPending && !pendingAdded)
-                    {
-                        if (!AddClassScalar(scalarRanges, pending))
-                        {
-                            return false;
-                        }
-                    }
+                        ranges.Add((pending, pending + 1));
 
-                    if (!AddClassScalar(scalarRanges, '-'))
-                    {
-                        return false;
-                    }
+                    ranges.Add(('-', '-' + 1));
                     pending = '-';
                     hasPending = true;
                     pendingCanStartRange = true;
@@ -1050,7 +1037,7 @@ internal static class Utf8OwnedTreeParser
                     first = false;
                     continue;
                 }
-                if (character == '\\' && TryTakeShorthandMembers(ref state, scalarRanges, categories))
+                if (character == '\\' && TryTakeShorthandMembers(ref state, ranges, categories))
                 {
                     hasPending = false;
                     pendingCanStartRange = false;
@@ -1069,40 +1056,32 @@ internal static class Utf8OwnedTreeParser
                 }
                 else
                 {
-                    if (!AddClassScalar(scalarRanges, atom))
-                    {
-                        return false;
-                    }
+                    ranges.Add((atom, atom + 1));
                     pending = atom;
                     hasPending = true;
                     pendingAdded = true;
                 }
                 first = false;
             }
-            AppendSegment(data, negated, scalarRanges, categories, (state.Options & RegexOptions.IgnoreCase) != 0, state.CaseBehavior);
+            AppendSegment(data, negated, ranges, categories, (state.Options & RegexOptions.IgnoreCase) != 0, state.CaseBehavior);
             return true;
         }
 
         static void AppendSegment(Utf8ConstructionBuffer<int> data, bool negated,
-            Utf8ConstructionBuffer<int> scalarRanges, Utf8ConstructionBuffer<int> categories,
+            Utf8ConstructionBuffer<(int Low, int High)> ranges, Utf8ConstructionBuffer<int> categories,
             bool fold, Utf8ScalarCaseBehavior behavior)
         {
             var owner = Utf8ConstructionScope.CurrentBudget;
             // These unions cover every scalar under any case fold. Recognize
             // them before enumerating folded ranges or allocating merge buffers.
             if ((categories.Count == 2 && categories[0] != 0 && categories[0] == -categories[1]) ||
-                (scalarRanges.Count == 2 && scalarRanges[0] == 0 && scalarRanges[1] == 0x110000))
+                (ranges.Count == 1 && ranges[0] == (0, 0x110000)))
             {
                 data.Add(negated ? 1 : 0); data.Add(2); data.Add(0);
                 data.Add(0); data.Add(0x110000);
                 return;
             }
-            using var ranges = Utf8ConstructionBuffer<(int Low, int High)>.Create(owner);
-            for (var index = 0; index < scalarRanges.Count; index += 2)
-                {
-                Utf8ConstructionScope.Checkpoint();
-                ranges.Add((scalarRanges[index], scalarRanges[index + 1]));
-            }
+            // Fold, sort and compact the same pairs collected by the parser.
             if (fold)
             {
                 var count = ranges.Count;
@@ -1151,13 +1130,7 @@ internal static class Utf8OwnedTreeParser
             data.Add(negated ? 1 : 0);
             data.Add(endpointCount);
             data.Add(categories.Count);
-            for (var index = 0; index < mergedCount; index++)
-            {
-                owner.Checkpoint();
-                var range = ranges[index];
-                data.Add(range.Low);
-                data.Add(range.High);
-            }
+            AppendClassRangeEndpoints(data, ranges.Span[..mergedCount]);
             data.AddRange(categories.Span);
         }
 
@@ -1172,13 +1145,13 @@ internal static class Utf8OwnedTreeParser
 
             var probe = state;
             probe.Position++;
-            using var ranges = Utf8ConstructionBuffer<int>.Create(Utf8ConstructionScope.CurrentBudget);
+            using var ranges = Utf8ConstructionBuffer<(int Low, int High)>.Create(Utf8ConstructionScope.CurrentBudget);
             using var categories = Utf8ConstructionBuffer<int>.Create(Utf8ConstructionScope.CurrentBudget);
             return TryTakeShorthandMembers(ref probe, ranges, categories);
         }
 
 
-        static bool TryTakeRangeEnd(ref ParserState state, int start, Utf8ConstructionBuffer<int> ranges)
+        static bool TryTakeRangeEnd(ref ParserState state, int start, Utf8ConstructionBuffer<(int Low, int High)> ranges)
         {
             if (!IsRangeEndAhead(state, 1)) return false;
             var probe = state;
@@ -1188,8 +1161,7 @@ internal static class Utf8OwnedTreeParser
             {
                 return state.Fail(Utf8PatternError.ReversedRange, probe.Position);
             }
-            ranges.Add(start);
-            ranges.Add(end + 1);
+            ranges.Add((start, end + 1));
             state.Position = probe.Position;
             return true;
         }
@@ -1328,13 +1300,16 @@ internal static class Utf8OwnedTreeParser
             else
             {
                 var budget = Utf8ConstructionScope.CurrentBudget;
-                using var ranges = Utf8ConstructionBuffer<int>.Create(budget);
+                using var ranges = Utf8ConstructionBuffer<(int Low, int High)>.Create(budget);
                 using var categories = Utf8ConstructionBuffer<int>.Create(budget);
                 if (!TryTakeShorthandMembers(ref state, ranges, categories)) return false;
                 using var data = Utf8ConstructionBuffer<int>.Create(budget);
-                data.EnsureCapacity(checked(3 + ranges.Count + categories.Count));
-                data.Add(0); data.Add(ranges.Count); data.Add(categories.Count);
-                data.AddRange(ranges.Span); data.AddRange(categories.Span);
+                var endpointCount = checked(ranges.Count * 2);
+                data.EnsureCapacity(checked(3 + endpointCount + categories.Count));
+                data.Add(0); data.Add(endpointCount); data.Add(categories.Count);
+                budget.Checkpoint();
+                AppendClassRangeEndpoints(data, ranges.Span);
+                data.AddRange(categories.Span);
                 definition = Utf8ScalarClass.Create(data);
             }
             node = Utf8TreeNode.Create(Utf8TreeNodeKind.Set, state.Options & ~RegexOptions.IgnoreCase, definition);
@@ -1344,7 +1319,8 @@ internal static class Utf8OwnedTreeParser
             return true;
         }
 
-        static bool TryTakeShorthandMembers(ref ParserState state, Utf8ConstructionBuffer<int> ranges, Utf8ConstructionBuffer<int> categories)
+        static bool TryTakeShorthandMembers(ref ParserState state,
+            Utf8ConstructionBuffer<(int Low, int High)> ranges, Utf8ConstructionBuffer<int> categories)
         {
             // state.Position is at the backslash; nothing is consumed on failure.
             if (state.Position + 1 >= state.Pattern.Length)
@@ -1375,7 +1351,8 @@ internal static class Utf8OwnedTreeParser
             };
         }
 
-        static bool TryEcmaShorthand(char head, Utf8ConstructionBuffer<int> ranges, Utf8ConstructionBuffer<int> categories)
+        static bool TryEcmaShorthand(char head, Utf8ConstructionBuffer<(int Low, int High)> ranges,
+            Utf8ConstructionBuffer<int> categories)
         {
             ReadOnlySpan<int> members = head switch
             {
@@ -1385,7 +1362,7 @@ internal static class Utf8OwnedTreeParser
                 _ => [],
             };
             if (members.IsEmpty) return false;
-            if (head is 'd' or 's' or 'w') ranges.AddRange(members);
+            if (head is 'd' or 's' or 'w') AppendClassRangePairs(ranges, members);
             else AppendRangePredicate(categories, members, true);
             return true;
         }
@@ -1398,7 +1375,28 @@ internal static class Utf8OwnedTreeParser
             categories.AddRange(ranges);
         }
 
-        static bool TryTakeProperty(ref ParserState state, bool invert, Utf8ConstructionBuffer<int> ranges, Utf8ConstructionBuffer<int> categories)
+        static void AppendClassRangePairs(Utf8ConstructionBuffer<(int Low, int High)> ranges, ReadOnlySpan<int> endpoints)
+        {
+            ranges.EnsureCapacity(checked(ranges.Count + endpoints.Length / 2));
+            for (var index = 0; index < endpoints.Length; index += 2)
+            {
+                Utf8ConstructionScope.Checkpoint();
+                ranges.Add((endpoints[index], endpoints[index + 1]));
+            }
+        }
+
+        static void AppendClassRangeEndpoints(Utf8ConstructionBuffer<int> data, ReadOnlySpan<(int Low, int High)> ranges)
+        {
+            foreach (var range in ranges)
+            {
+                Utf8ConstructionScope.Checkpoint();
+                data.Add(range.Low);
+                data.Add(range.High);
+            }
+        }
+
+        static bool TryTakeProperty(ref ParserState state, bool invert,
+            Utf8ConstructionBuffer<(int Low, int High)> ranges, Utf8ConstructionBuffer<int> categories)
         {
             // state.Position is at the backslash of \p or \P.
             var open = state.Position + 2;
@@ -1431,7 +1429,8 @@ internal static class Utf8OwnedTreeParser
             return true;
         }
 
-        static bool TryResolvePropertyMembers(string name, bool invert, Utf8ConstructionBuffer<int> ranges, Utf8ConstructionBuffer<int> categories)
+        static bool TryResolvePropertyMembers(string name, bool invert,
+            Utf8ConstructionBuffer<(int Low, int High)> ranges, Utf8ConstructionBuffer<int> categories)
         {
             if (TryResolveSingleCategory(name, out var single))
             {
@@ -1459,7 +1458,7 @@ internal static class Utf8OwnedTreeParser
             if (Utf8SliceCategories.TryResolve(name, out _, out var blockRanges, out var isBlock) && isBlock)
             {
                 if (invert) AppendRangePredicate(categories, blockRanges, true);
-                else ranges.AddRange(blockRanges);
+                else AppendClassRangePairs(ranges, blockRanges);
                 return true;
             }
 
@@ -2549,12 +2548,6 @@ internal static class Utf8OwnedTreeParser
             return false;
         }
 
-        static bool AddClassScalar(Utf8ConstructionBuffer<int> ranges, int value)
-        {
-            ranges.Add(value);
-            ranges.Add(value + 1);
-            return true;
-        }
         static bool TryTakeToggle(ref ParserState state, int depth)
         {
             state.Position += 2;
