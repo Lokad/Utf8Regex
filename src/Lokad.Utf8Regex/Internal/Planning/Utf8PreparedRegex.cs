@@ -14,11 +14,11 @@ internal sealed class Utf8PreparedRegex
     private readonly Utf8AnchoredLiteralPlan _anchoredLiteral;
     private readonly Utf8SearchPlan _searchPlan;
 
-    // Split the conservative owner charge between the inline plan and any
-    // independent prefilter. Round the removed verifier extent down to keep
-    // conservative 16-byte charges. Payload buffers still have their own loans.
-    internal static ulong ObjectBytes => 2048 - Utf8SearchPlan.IndependentPrefilterBytes -
-        ((ulong)Unsafe.SizeOf<PreparedLiteralSetSearch?>() & ~15UL);
+    // Keep the conservative allowance for the rest of the owner and charge
+    // the actual inline plan extent. Referenced payloads have separate loans.
+    private const ulong BytesOutsideSearchPlan = 960;
+    internal static ulong ObjectBytes => BytesOutsideSearchPlan +
+        (((ulong)Unsafe.SizeOf<Utf8SearchPlan>() + 15) & ~15UL);
 
     private Utf8PreparedRegex(
         Utf8AnchoredLiteralPlan anchoredLiteral, in Utf8SearchPlan searchPlan,

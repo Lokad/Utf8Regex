@@ -1,5 +1,3 @@
-using Lokad.Utf8Regex.Internal.Search;
-
 namespace Lokad.Utf8Regex.Internal.Search;
 
 internal enum PreparedSearcherKind : byte
@@ -13,26 +11,31 @@ internal enum PreparedSearcherKind : byte
 
 internal readonly partial struct PreparedSearcher
 {
+    private sealed class FamilyStorage(PreparedMultiLiteralSearch search)
+    {
+        internal readonly PreparedMultiLiteralSearch Search = search;
+    }
+
+    private static readonly PreparedMultiLiteralSearch s_emptyFamily;
+    private readonly FamilyStorage? _family;
+
     public PreparedSearcher(PreparedSubstringSearch literalSearch, bool ignoreCase)
     {
         LiteralSearch = literalSearch;
-        MultiLiteralSearch = default;
         Kind = ignoreCase ? PreparedSearcherKind.IgnoreCaseLiteral : PreparedSearcherKind.ExactLiteral;
     }
 
     public PreparedSearcher(PreparedMultiLiteralSearch multiLiteralSearch)
     {
-        LiteralSearch = default;
-        ByteSearch = default;
-        MultiLiteralSearch = multiLiteralSearch;
+        using var scope = Utf8ConstructionScope.IsActive ? null : Utf8ConstructionScope.Enter();
+        _family = Utf8ConstructionScope.CurrentBudget.AllocateObject(multiLiteralSearch, static value => new FamilyStorage(value));
         Kind = PreparedSearcherKind.MultiLiteral;
+        scope?.Complete();
     }
 
     public PreparedSearcher(PreparedByteSearch byteSearch)
     {
-        LiteralSearch = default;
         ByteSearch = byteSearch;
-        MultiLiteralSearch = default;
         Kind = PreparedSearcherKind.ByteSet;
     }
 
@@ -42,7 +45,14 @@ internal readonly partial struct PreparedSearcher
 
     private PreparedByteSearch ByteSearch { get; }
 
-    internal readonly PreparedMultiLiteralSearch MultiLiteralSearch;
+    internal ref readonly PreparedMultiLiteralSearch MultiLiteralSearch
+    {
+        get
+        {
+            if (_family is { } family) return ref family.Search;
+            return ref s_emptyFamily;
+        }
+    }
 
     public PreparedSearcherKind Kind { get; }
 

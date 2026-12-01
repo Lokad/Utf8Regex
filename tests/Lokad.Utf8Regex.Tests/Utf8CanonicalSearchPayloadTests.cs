@@ -14,8 +14,9 @@ public sealed class Utf8CanonicalSearchPayloadTests
     {
         using var owner = new Utf8ConstructionScope(0, ulong.MaxValue, ulong.MaxValue);
         _ = new PreparedMultiLiteralSearch(literals, false);
-        peak = owner.Budget.PeakBytes;
-        return owner.Budget.ReservedBytes;
+        var retained = owner.Budget.ReservedBytes + Math.Max(128UL, Utf8ConstructionBudget.ObjectBytes<PreparedMultiLiteralSearch>());
+        peak = Math.Max(owner.Budget.PeakBytes, retained);
+        return retained;
     }
     private static Utf8SearchFacts Fallback(byte[][] literals, byte[]? primary = null) =>
         new(Utf8SearchKind.None)

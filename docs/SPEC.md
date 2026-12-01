@@ -335,7 +335,8 @@ the defaults. A program allowance handles byte admission for funded creation,
 including an optional `MaxBytes`. Transient search facts borrow their separately
 admitted payloads without a separate byte charge. A required prefilter that
 reuses the candidate search shares its byte charge. An independent prefilter
-has its own charge. Denials use `ConstructionDepth`,
+has its own charge. Searchers admit a separate family payload when they
+prepare multiple literals. Denials use `ConstructionDepth`,
 `ConstructionInstructionCapacity` or `ConstructionBytes`.
 Construction timeout has empty `Input` and uses the supplied text `Pattern`
 or an empty pattern for byte source diagnostics.
