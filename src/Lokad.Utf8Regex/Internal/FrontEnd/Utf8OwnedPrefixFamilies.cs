@@ -445,8 +445,12 @@ internal static class Utf8OwnedPrefixFamilies
             Utf8TreeNodeKind.Multi => Text(node),
             Utf8TreeNodeKind.Oneloop or Utf8TreeNodeKind.Onelazy =>
                 node.M == 0 && node.N == 0 ? empty : Repeat(Literal(node.Ch, node.MatchCaseInsensitive, node.Options), node.M, node.N, preceding),
+            // Every required iteration must fit the product even when starting
+            // from the empty prefix. An optional repeat proves no literal.
             Utf8TreeNodeKind.Setloop or Utf8TreeNodeKind.Setlazy =>
-                node.M == 0 && node.N == 0 ? empty : Repeat(Class(node), node.M, node.N, preceding),
+                node.M == 0 ? empty with { Complete = node.N == 0 } :
+                    Repeat(Class(node, !topFold && !node.MatchCaseInsensitive ? MaxProductMembers : MaxClassMembers),
+                        node.M, node.N, preceding),
             Utf8TreeNodeKind.Empty or Utf8TreeNodeKind.Beginning or Utf8TreeNodeKind.Bol or Utf8TreeNodeKind.Start or
             Utf8TreeNodeKind.End or Utf8TreeNodeKind.EndZ or Utf8TreeNodeKind.Eol or Utf8TreeNodeKind.Boundary or
             Utf8TreeNodeKind.NonBoundary or Utf8TreeNodeKind.ECMABoundary or Utf8TreeNodeKind.NonECMABoundary or
