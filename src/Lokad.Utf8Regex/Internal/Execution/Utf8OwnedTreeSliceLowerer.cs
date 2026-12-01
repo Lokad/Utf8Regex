@@ -11,6 +11,14 @@ namespace Lokad.Utf8Regex.Internal.Execution;
 /// lexing the pattern again.</summary>
 internal static class Utf8OwnedTreeSliceLowerer
 {
+    private struct ConversionFrame(Utf8TreeNode node, int childStart)
+    {
+        internal readonly Utf8TreeNode Node = node;
+        internal readonly int ChildStart = childStart;
+        internal int NextChild;
+        internal bool ChildWritesCaptures;
+    }
+
     internal static Utf8SliceProgram? TryLower(Utf8OwnedRegexTree tree, RegexOptions options,
         Utf8BoundedProgramEmitter.Compilation proofCompilation = default)
     {
@@ -57,66 +65,93 @@ internal static class Utf8OwnedTreeSliceLowerer
                 ref hasBalancing, ref hasCaptureWritingLazyRange);
         }
 
-        using var frames = new Utf8ConstructionBuffer<(Utf8TreeNode Node, int Depth, int NextChild, int ChildStart, bool ChildWritesCaptures)>(arena.Budget);
-        using var children = new Utf8ConstructionBuffer<Utf8SliceNode?>(arena.Budget);
-        Utf8SliceNode? singleChild = null;
-        // A unary root and its compound child both suspend before any node
-        // is converted. Keep progressive grants when the caller funds them.
-        if (root.ChildCount == 1 && root.Child(0).ChildCount != 0 && !arena.Budget.HasMemoryAllowance)
-            frames.EnsureCapacity(2);
-        frames.Push((root, 0, 0, 0, false));
-        while (true)
+        // The root wrapper and a flat body can both resume from local frames.
+        // Admit a buffer when a third compound node needs to suspend.
+        var rootFrame = new ConversionFrame(root, 0);
+        ConversionFrame firstChild = default;
+        Utf8ConstructionBuffer<ConversionFrame>? continuations = null;
+        var depth = 0;
+        try
         {
-            Utf8ConstructionScope.Checkpoint();
-            ref var frame = ref frames.Peek();
-            var node = frame.Node;
-            var childCount = node.ChildCount;
-            Utf8SliceNode? lowered;
-            bool captures;
-            if (frame.NextChild < childCount)
+            using var children = new Utf8ConstructionBuffer<Utf8SliceNode?>(arena.Budget);
+            Utf8SliceNode? singleChild = null;
+            while (true)
             {
-                var child = node.Child(frame.NextChild++);
-                var depth = frame.Depth + 1;
-                if (child.ChildCount != 0)
-                {
-                    frames.Push((child, depth, 0, children.Count, false));
-                    continue;
-                }
-
                 Utf8ConstructionScope.Checkpoint();
-                lowered = ConvertNode(child, catalog, depth, [], false, arena, caseBehavior,
-                    ref hasBalancing, ref hasCaptureWritingLazyRange);
-                captures = WritesCapture(child);
-            }
-            else
-            {
-                var childStart = frame.ChildStart;
-                captures = frame.ChildWritesCaptures || WritesCapture(node);
-                var loweredChildren = childCount == 1 ? new ReadOnlySpan<Utf8SliceNode?>(in singleChild) : children.Span[childStart..];
-                lowered = ConvertNode(node, catalog, frame.Depth, loweredChildren, frame.ChildWritesCaptures, arena, caseBehavior,
-                    ref hasBalancing, ref hasCaptureWritingLazyRange);
-                frames.Pop();
-                if (frames.Count == 0) return lowered;
-                if (children.Count != childStart) children.Truncate(childStart);
-            }
-            ref var parent = ref frames.Peek();
-            parent.ChildWritesCaptures |= captures;
-            // A unary parent resumes immediately. Siblings wait in source order.
-            var siblingCount = parent.Node.ChildCount;
-            if (siblingCount == 1) singleChild = lowered;
-            else
-            {
-                singleChild = null;
-                if (parent.NextChild == 1 && !arena.Budget.HasMemoryAllowance)
+                ref var frame = ref CurrentFrame(depth, ref rootFrame, ref firstChild, continuations);
+                var node = frame.Node;
+                var childCount = node.ChildCount;
+                Utf8SliceNode? lowered;
+                bool captures;
+                if (frame.NextChild < childCount)
                 {
-                    // This parent must stage all its children before it can
-                    // resume. Keep progressive admission under a tight cap.
-                    var required = checked(parent.ChildStart + siblingCount);
-                    if (required > children.Capacity && required <= arena.Budget.AvailableArrayCapacity<Utf8SliceNode?>())
-                        children.EnsureCapacity(required);
+                    var child = node.Child(frame.NextChild++);
+                    if (child.ChildCount != 0)
+                    {
+                        var childFrame = new ConversionFrame(child, children.Count);
+                        if (depth == 0) firstChild = childFrame;
+                        else
+                        {
+                            var frames = continuations ??= new(arena.Budget);
+                            if (frames.Count == frames.Capacity)
+                            {
+                                // Double the total frame capacity, including the two
+                                // locals, so growth still occurs at the same depths.
+                                var available = arena.Budget.AvailableArrayCapacity<ConversionFrame>();
+                                var capacity = (int)Math.Min(2L * frames.Capacity + 2, available);
+                                frames.EnsureCapacity(Math.Max(checked(frames.Count + 1), capacity), exact: true);
+                            }
+                            frames.Push(childFrame);
+                        }
+                        depth++;
+                        continue;
+                    }
+
+                    Utf8ConstructionScope.Checkpoint();
+                    lowered = ConvertNode(child, catalog, depth + 1, [], false, arena, caseBehavior,
+                        ref hasBalancing, ref hasCaptureWritingLazyRange);
+                    captures = WritesCapture(child);
                 }
-                children.Add(lowered);
+                else
+                {
+                    var childStart = frame.ChildStart;
+                    captures = frame.ChildWritesCaptures || WritesCapture(node);
+                    var loweredChildren = childCount == 1 ? new ReadOnlySpan<Utf8SliceNode?>(in singleChild) : children.Span[childStart..];
+                    lowered = ConvertNode(node, catalog, depth, loweredChildren, frame.ChildWritesCaptures, arena, caseBehavior,
+                        ref hasBalancing, ref hasCaptureWritingLazyRange);
+                    if (depth == 0) return lowered;
+                    if (depth > 1) continuations!.Pop();
+                    depth--;
+                    if (children.Count != childStart) children.Truncate(childStart);
+                }
+                ref var parent = ref CurrentFrame(depth, ref rootFrame, ref firstChild, continuations);
+                parent.ChildWritesCaptures |= captures;
+                // A unary parent resumes immediately. Siblings wait in source order.
+                var siblingCount = parent.Node.ChildCount;
+                if (siblingCount == 1) singleChild = lowered;
+                else
+                {
+                    singleChild = null;
+                    if (parent.NextChild == 1 && !arena.Budget.HasMemoryAllowance)
+                    {
+                        // This parent must stage all its children before it can
+                        // resume. Keep progressive admission under a tight cap.
+                        var required = checked(parent.ChildStart + siblingCount);
+                        if (required > children.Capacity && required <= arena.Budget.AvailableArrayCapacity<Utf8SliceNode?>())
+                            children.EnsureCapacity(required);
+                    }
+                    children.Add(lowered);
+                }
             }
+        }
+        finally { continuations?.Dispose(); }
+
+        static ref ConversionFrame CurrentFrame(int depth, ref ConversionFrame rootFrame,
+            ref ConversionFrame firstChild, Utf8ConstructionBuffer<ConversionFrame>? continuations)
+        {
+            if (depth == 0) return ref rootFrame;
+            if (depth == 1) return ref firstChild;
+            return ref continuations!.Peek();
         }
 
         static bool WritesCapture(Utf8TreeNode node) => node.Kind == Utf8TreeNodeKind.Capture && (node.M > 0 || node.N >= 0);

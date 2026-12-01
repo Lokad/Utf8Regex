@@ -86,6 +86,42 @@ public sealed class Utf8ScalarIrAdmissionTests
     }
 
     [Theory]
+    [InlineData(2, false)]
+    [InlineData(3, true)]
+    public void ScalarConversionAdmitsContinuationStorageAtTheThirdCompoundNode(int groups, bool needsBuffer)
+    {
+        var catalog = Utf8OwnedTreeParser.TryParse("x", RegexOptions.None)!.CaptureCatalog!;
+        var node = Utf8TreeNode.Create(Utf8TreeNodeKind.One, RegexOptions.None, 'x');
+        for (var index = 0; index < groups; index++)
+        {
+            var group = Utf8TreeNode.Create(Utf8TreeNodeKind.Group, RegexOptions.None);
+            group.Children = node;
+            node = group;
+        }
+
+        using var owner = new Utf8ConstructionScope(Utf8ConstructionScope.DefaultInstructionCapacity, 0);
+        if (needsBuffer)
+        {
+            var failure = Assert.Throws<Utf8ResourceLimitExceededException>(() => Convert());
+            Assert.Equal(Utf8ResourceLimitKind.ConstructionBytes, failure.ResourceKind);
+        }
+        else Assert.Equal(new Utf8SliceNode.LiteralNode('x', false), Convert());
+
+        Assert.Equal(0ul, owner.Budget.PeakBytes);
+        Assert.Equal(0ul, owner.Budget.ReservedBytes);
+        Assert.Equal(0ul, owner.Budget.Depth);
+
+        Utf8SliceNode? Convert()
+        {
+            using var arena = new Utf8ConstructionArena(owner.Budget);
+            var balancing = false;
+            var lazy = false;
+            return Utf8OwnedTreeSliceLowerer.TryConvertRoot(node, catalog, arena,
+                Utf8ScalarCaseBehavior.Invariant, ref balancing, ref lazy);
+        }
+    }
+
+    [Theory]
     [InlineData(0ul)] [InlineData(48ul)]
     public void RejectedCompositePreparationFrameAcquiresNoStorage(ulong maximumBytes)
     {
