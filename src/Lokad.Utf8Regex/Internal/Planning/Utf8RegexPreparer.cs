@@ -6,10 +6,12 @@ namespace Lokad.Utf8Regex.Internal.Planning;
 internal static class Utf8RegexPreparer
 {
     internal static Utf8PreparedRegex Prepare(in Utf8RegexAnalysis analyzedRegex, RegexOptions scalarOptions,
-        Utf8BoundedProgramEmitter.Compilation proofCompilation = default)
+        Utf8BoundedProgramEmitter.Compilation proofCompilation = default, Utf8ConstructionBudget? budget = null)
     {
-        using var scope = Utf8ConstructionScope.Enter();
-        var budget = scope.Budget;
+        // Front-end compilation rolls back the analysis and preparation together.
+        // Standalone preparation owns its rollback so the analysis stays usable.
+        using var scope = budget is null ? Utf8ConstructionScope.Enter() : null;
+        budget ??= scope!.Budget;
         budget.EnterDepth();
         try
         {
@@ -28,7 +30,7 @@ internal static class Utf8RegexPreparer
                 analyzedRegex.LiteralUtf8,
                 anchoredLiteral,
                 budget);
-            scope.Complete();
+            scope?.Complete();
             return result;
         }
         finally { budget.LeaveDepth(); }

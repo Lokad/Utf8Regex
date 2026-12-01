@@ -95,7 +95,7 @@ public sealed partial class Utf8Regex : IDisposable
                 ? sharedBranchTier ? Utf8BoundedProgramEmitter.Compilation.TieredBranches : Utf8BoundedProgramEmitter.Compilation.Tiered
                 : Utf8BoundedProgramEmitter.Compilation.None;
             (_preparedRegex, _compiledEngineKind, _literalRuntime, _captureCatalog) =
-                CompileProgram(pattern, options, prepareRuntime: !HasFiniteExecutionLimits, out var root, proofTier);
+                CompileProgram(pattern, options, construction.Budget, prepareRuntime: !HasFiniteExecutionLimits, out var root, proofTier);
             var preparedRegex = _preparedRegex;
             _asciiLiteralCountAnchorOffset =
                 matchTimeout == Regex.InfiniteMatchTimeout &&

@@ -14,11 +14,9 @@ public sealed partial class Utf8Regex
 
     private static (Utf8PreparedRegex Prepared, Utf8CompiledEngineKind Kind,
         Utf8LiteralCompiledEngineRuntime? Runtime, Utf8CaptureCatalog Captures) CompileProgram(
-        Utf8ConstructionPattern pattern, RegexOptions options, bool prepareRuntime,
+        Utf8ConstructionPattern pattern, RegexOptions options, Utf8ConstructionBudget budget, bool prepareRuntime,
         out Utf8TreeNode? root, Utf8BoundedProgramEmitter.Compilation proofCompilation)
     {
-        using var scope = Utf8ConstructionScope.Enter();
-        var budget = scope.Budget;
         budget.EnterDepth();
         try
         {
@@ -32,7 +30,6 @@ public sealed partial class Utf8Regex
             var captures = prepared.SemanticRegex.CaptureCatalog ??
                 throw new InvalidOperationException("Owned preparation must produce capture metadata.");
             budget.Checkpoint();
-            scope.Complete();
             return (prepared, kind, runtime, captures);
         }
         finally { budget.LeaveDepth(); }

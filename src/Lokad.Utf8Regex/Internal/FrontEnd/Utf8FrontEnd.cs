@@ -20,7 +20,7 @@ internal static class Utf8FrontEnd
     {
         using var owner = Utf8ConstructionScope.Enter();
         var analysis = Analyze(pattern, options);
-        var result = Utf8RegexPreparer.Prepare(analysis, scalarOptions, proofCompilation);
+        var result = Utf8RegexPreparer.Prepare(analysis, scalarOptions, proofCompilation, budget: owner.Budget);
         // The caller may read the root while deriving literal capture facts.
         // Published preparation holds only the results of those analyses.
         root = analysis.SemanticRegex.RuntimeTree?.Root;
