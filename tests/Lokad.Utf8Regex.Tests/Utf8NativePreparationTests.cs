@@ -95,16 +95,45 @@ public sealed class Utf8NativePreparationTests
         Assert.Equal(expected, actual);
     }
 
-    [Fact]
-    public void WholeNativePrefixBorrowsTheParserOwnedLiteral()
+    [Theory]
+    [InlineData(@"Sherlock\s+Holmes", "Sherlock")]
+    [InlineData(@"é😀\s*?x", "é😀")]
+    [InlineData(@"prefix[^\w]suffix", "prefix")]
+    public void StoppedNativePrefixAdmitsOnlyTheReturnedArray(string pattern, string expected)
     {
-        var tree = Parse(@"Sherlock\s+Holmes");
+        var tree = Parse(pattern);
         var literal = tree.Root.Child(0).Child(0).LiteralUtf8;
-        Assert.Equal("Sherlock"u8.ToArray(), literal);
+        Assert.Equal(Encoding.UTF8.GetBytes(expected), literal);
+        var outputBytes = Utf8ConstructionBudget.ArrayBytes<byte[]>(1);
+        using var owner = new Utf8ConstructionScope(ulong.MaxValue, outputBytes, 2);
 
         var prefixes = Utf8OwnedFindOptimizations.FindAlternatePrefixes(tree.Root, tree.Options);
 
         Assert.Same(literal, Assert.Single(Assert.IsType<byte[][]>(prefixes)));
+        Assert.Equal(2ul, owner.Budget.PeakDepth);
+        Assert.Equal(0ul, owner.Budget.Depth);
+        Assert.Equal(outputBytes, owner.Budget.PeakBytes);
+        Assert.Equal(outputBytes, owner.Budget.ReservedBytes);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void StoppedNativePrefixRequiresTwoScalarsAndRejectsAnInvalidTail(bool malformed)
+    {
+        const RegexOptions options = RegexOptions.CultureInvariant;
+        var literal = malformed ? new byte[] { (byte)'a', (byte)'b', 0xC0 } : "é"u8.ToArray();
+        var sequence = Utf8TreeNode.Create(Utf8TreeNodeKind.Concatenate, options);
+        sequence.WithChild(Utf8TreeNode.CreateUtf8Literal(options, literal));
+        sequence.WithChild(Parse(@"\s+").Root.Child(0));
+        var root = Utf8TreeNode.Create(Utf8TreeNodeKind.Capture, options, 0, -1);
+        root.WithChild(sequence);
+        using var owner = new Utf8ConstructionScope(ulong.MaxValue, 0, 2);
+
+        Assert.Null(Utf8OwnedFindOptimizations.FindAlternatePrefixes(root, options));
+        Assert.Equal(2ul, owner.Budget.PeakDepth);
+        Assert.Equal(0ul, owner.Budget.Depth);
+        Assert.Equal(0ul, owner.Budget.PeakBytes);
     }
 
     [Fact]

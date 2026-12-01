@@ -36,18 +36,10 @@ internal static class Utf8OwnedPrefixFamilies
         if (singleCapture && body is { Kind: Utf8TreeNodeKind.Concatenate, ChildCount: > 0 })
         {
             var first = body.Child(0);
-            if ((first.Kind == Utf8TreeNodeKind.Set ||
-                 first.Kind is Utf8TreeNodeKind.Setloop or Utf8TreeNodeKind.Setlazy && (first.M != 0 || first.N != 0)) &&
-                GetPlainClassRanges(first).IsEmpty)
-            {
-                // This first class leaves an empty, incomplete prefix. The
-                // concatenation stops there. Admit the same two live depths.
-                scope.Budget.EnterDepth();
-                scope.Budget.Checkpoint();
-                scope.Budget.EnterDepth();
-                scope.Budget.Checkpoint();
-                return null;
-            }
+            if (IsStoppedClass(first)) return FindStoppedPrefix(scope, null);
+            if (first is { Kind: Utf8TreeNodeKind.Multi, MatchCaseInsensitive: false,
+                    LiteralUtf8: { Length: > 0 } literal } && body.ChildCount > 1 && IsStoppedClass(body.Child(1)))
+                return FindStoppedPrefix(scope, literal);
         }
         using var frames = Utf8ConstructionFrames<Frame>.Create(scope.Budget, new(root, -1, default, 0, null));
         using var parts = Utf8ConstructionBuffer<Part>.Create(scope.Budget);
@@ -501,6 +493,42 @@ internal static class Utf8OwnedPrefixFamilies
             else if (part.Source is string text) _ = Encoding.UTF8.GetBytes(text.AsSpan(0, part.SourceLength), destination);
             else if (part.ScalarLength != 0) _ = new Rune(part.Scalar).EncodeToUtf8(destination);
         }
+    }
+
+    private static bool IsStoppedClass(Utf8TreeNode node) =>
+        (node.Kind == Utf8TreeNodeKind.Set ||
+         node.Kind is Utf8TreeNodeKind.Setloop or Utf8TreeNodeKind.Setlazy && (node.M != 0 || node.N != 0)) &&
+        GetPlainClassRanges(node).IsEmpty;
+
+    private static byte[][]? FindStoppedPrefix(Utf8ConstructionScope scope, byte[]? literal)
+    {
+        // The class has an empty, incomplete prefix. Preserve the two live
+        // traversal depths and the literal's scalar proof without scratch buffers.
+        var budget = scope.Budget;
+        budget.EnterDepth();
+        budget.Checkpoint();
+        budget.EnterDepth();
+        budget.Checkpoint();
+        if (literal is null) return null;
+
+        var scalars = 0;
+        for (var offset = 0; offset < literal.Length; scalars++)
+        {
+            budget.Checkpoint();
+            if (Rune.DecodeFromUtf8(literal.AsSpan(offset), out _, out var consumed) != System.Buffers.OperationStatus.Done)
+                return null;
+            offset += consumed;
+        }
+        budget.LeaveDepth();
+        budget.LeaveDepth();
+        budget.Checkpoint();
+        if (scalars < 2) return null;
+
+        var output = budget.AllocateArray<byte[]>(1, false);
+        budget.Checkpoint();
+        output[0] = literal;
+        scope.Complete();
+        return output;
     }
 
     private static ReadOnlySpan<int> GetPlainClassRanges(Utf8TreeNode node)
