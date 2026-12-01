@@ -113,6 +113,13 @@ whole-match byte range and .NET returns the first value from
 compiled modes before timing. Timed lanes consume lengths in their native
 coordinate units.
 
+`common/split-words` counts the ranges from `EnumerateSplits` on both
+sides. `common/replace-words` materializes UTF-8 output on both sides,
+so the .NET lane includes output encoding even with predecoded input.
+For `structural/ordered-keyword-window`, the equal-count check applies
+to the measured corpus. Within its bounded `.` expression, Core counts
+scalars and .NET counts UTF-16 code units.
+
 Core and PCRE2 refresh lanes calibrate independently. Core's six-lane protocol
 targets 75 ms batches with one calibration confirmation. Samples below 20 ms
 prevent Core qualification. Python comparison batches consume the result
@@ -123,8 +130,11 @@ selected kernels alongside public operations. These timings are independent.
 
 Python uses a long-lived official CPython worker over `str`, with startup and
 compilation outside timing. This is the only timed comparator in the paired
-pass. The pass creates the PythonRe catalog from a fresh checkout and saves
-each completed case for resumption. Use
+pass. CPython's Count lane counts the match objects yielded by `finditer`.
+The paired timings include output materialization and the conversion each
+operation needs to return strings, UTF-8 or byte ranges. The pass creates
+the PythonRe catalog from a fresh checkout and saves each completed case
+for resumption. Use
 `--measure-pythonre-case` for focused .NET and decode-inclusive controls.
 The canonical PCRE2 comparison uses the interpreted UTF-mode matcher
 through benchmark-only PCRE.NET, with `NO_UTF_CHECK` on caller-valid text.
