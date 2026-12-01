@@ -1,3 +1,4 @@
+using System.Text;
 using Lokad.Utf8Regex.Internal.Input;
 using Lokad.Utf8Regex.Internal.Planning;
 
@@ -48,8 +49,10 @@ internal ref partial struct Utf8OperationMatchCursor
         var equal = false;
         if (start >= _consumed && end <= _input.Length)
         {
-            breach = Utf8SearchExecutor.TryCompareLiteral(_input.Slice(start, literal.Length), literal, folded,
-                ref _sliceInvocation, out equal);
+            var candidate = _input.Slice(start, literal.Length);
+            breach = folded
+                ? TryCompareAnchoredFoldedLiteral(candidate, literal, out equal)
+                : Utf8SearchExecutor.TryCompareLiteral(candidate, literal, false, ref _sliceInvocation, out equal);
             if (breach != Utf8ExecutionLimitKind.None) return breach;
         }
         if (!equal)
@@ -70,6 +73,24 @@ internal ref partial struct Utf8OperationMatchCursor
         _consumed = consumed;
         _anchoredExhausted = true;
         found = true;
+        return Utf8ExecutionLimitKind.None;
+    }
+
+    private Utf8ExecutionLimitKind TryCompareAnchoredFoldedLiteral(
+        ReadOnlySpan<byte> candidate, ReadOnlySpan<byte> literal, out bool equal)
+    {
+        // The anchored plan proves every needle byte is ASCII with a complete case fiber.
+        equal = false;
+        for (var offset = 0; offset < literal.Length;)
+        {
+            var breach = _sliceInvocation.CheckInput();
+            if (breach != Utf8ExecutionLimitKind.None) return breach;
+            var count = Math.Min(Utf8SearchExecutor.LiteralComparisonWindowBytes, literal.Length - offset);
+            if (!Ascii.EqualsIgnoreCase(candidate.Slice(offset, count), literal.Slice(offset, count)))
+                return Utf8ExecutionLimitKind.None;
+            offset += count;
+        }
+        equal = true;
         return Utf8ExecutionLimitKind.None;
     }
 }

@@ -34,7 +34,7 @@ public ref struct Utf8ValueMatchEnumerator
     /// <summary>Advances to the next non-overlapping match.</summary>
     /// <returns><see langword="true"/> when another match is available.</returns>
     /// <exception cref="RegexMatchTimeoutException">The configured matching timeout elapsed.</exception>
-    /// <exception cref="Utf8ResourceLimitExceededException">The cumulative execution work or result-capacity allowance was exhausted.</exception>
+    /// <exception cref="Utf8ResourceLimitExceededException">The execution depth, working storage or result capacity limit was exceeded.</exception>
     public bool MoveNext()
     {
         if (_programMemory is null) return MoveNextCore();

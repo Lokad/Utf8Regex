@@ -6,6 +6,8 @@ namespace Lokad.Utf8Regex.Internal.Execution;
 
 internal static partial class Utf8SearchExecutor
 {
+    internal const int LiteralComparisonWindowBytes = 2048;
+
     internal static Utf8ExecutionLimitKind TryFindNativeLiteralMatch(
         in Utf8SearchPlan plan, ReadOnlySpan<byte> input, int start, int end,
         bool reverse, ref Utf8SliceInvocation invocation, out PreparedSearchMatch match,
@@ -185,7 +187,7 @@ internal static partial class Utf8SearchExecutor
         {
             var breach = invocation.CheckInput();
             if (breach != Utf8ExecutionLimitKind.None) return breach;
-            var count = Math.Min(2048, literal.Length - offset);
+            var count = Math.Min(LiteralComparisonWindowBytes, literal.Length - offset);
             var start = reverse ? literal.Length - offset - count : offset;
             var actual = input.Slice(start, count);
             var expected = literal.Slice(start, count);
