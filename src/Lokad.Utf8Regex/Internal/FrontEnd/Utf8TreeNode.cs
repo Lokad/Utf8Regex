@@ -72,6 +72,7 @@ internal sealed class Utf8TreeNode
     // Execution retains the lexical fold flag even when structural analysis
     // consumes a partially expanded set and clears IgnoreCase on that node.
     internal bool MatchCaseInsensitive { get; set; }
+    internal bool IsCompactFoldedUtf8Run { get; set; }
 
     private object? _payload;
     internal Utf8ScalarClass? ScalarClass => _payload as Utf8ScalarClass;

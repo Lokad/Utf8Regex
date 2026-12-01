@@ -205,7 +205,8 @@ internal static class Utf8OwnedTreeSliceLowerer
                         if (utf8.Length <= MaxAsciiLiteralProbe && Ascii.IsValid(utf8))
                         {
                             Utf8ConstructionScope.Checkpoint();
-                            return LiteralRun(utf8, utf8.Length, utf8.Length, utf8.Length, foldCase, rightToLeft);
+                            return LiteralRun(utf8, utf8.Length, utf8.Length, utf8.Length, foldCase, rightToLeft,
+                                node.IsCompactFoldedUtf8Run);
                         }
 
                         var nativeCount = 0;
@@ -217,7 +218,8 @@ internal static class Utf8OwnedTreeSliceLowerer
                                 return null;
                             offset += consumed;
                         }
-                        return LiteralRun(utf8, nativeCount, nativeCount, utf8.Length, foldCase, rightToLeft);
+                        return LiteralRun(utf8, nativeCount, nativeCount, utf8.Length, foldCase, rightToLeft,
+                            node.IsCompactFoldedUtf8Run);
                     }
                     if (node.Str is not { } text) return null;
                     if (text.Length <= MaxAsciiLiteralProbe && Ascii.IsValid(text))
@@ -344,9 +346,10 @@ internal static class Utf8OwnedTreeSliceLowerer
         }
 
         static Utf8SliceNode.LiteralRunNode LiteralRun(object source, int count, int validCount, long exactBytes,
-            bool foldCase, bool rightToLeft) =>
+            bool foldCase, bool rightToLeft, bool useInvariantAsciiSets = false) =>
             new(source, count, foldCase ? validCount : (int)Math.Min(int.MaxValue, exactBytes),
-                (int)Math.Min(int.MaxValue, foldCase ? (long)validCount * 4 : exactBytes), foldCase, rightToLeft);
+                (int)Math.Min(int.MaxValue, foldCase ? (long)validCount * 4 : exactBytes),
+                foldCase, rightToLeft, useInvariantAsciiSets);
 
         static Utf8SliceNode? DecodeClass(Utf8ScalarClass scalarClass, bool foldCase,
             Utf8ScalarCaseBehavior caseBehavior, Utf8ConstructionArena arena)

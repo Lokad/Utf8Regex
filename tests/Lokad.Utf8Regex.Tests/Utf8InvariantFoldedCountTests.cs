@@ -28,9 +28,11 @@ public sealed class Utf8InvariantFoldedCountTests
     }
 
     [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public void WideFoldedAlternationKeepsBranchOrderWithKelvin(bool longerFirst)
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public void WideFoldedAlternationKeepsBranchOrderWithKelvin(bool longerFirst, bool bytePattern)
     {
         var prefix = new string('a', 64);
         var shortArm = prefix + "k";
@@ -40,7 +42,10 @@ public sealed class Utf8InvariantFoldedCountTests
 
         foreach (var limits in new[] { default(Utf8ResourcePolicy), new Utf8ResourcePolicy { MaxDepth = 32 } })
         {
-            using var regex = new Utf8Regex(pattern, Invariant, new Utf8RegexPolicy { ResourcePolicy = limits });
+            var policy = new Utf8RegexPolicy { ResourcePolicy = limits };
+            using var regex = bytePattern
+                ? Utf8Regex.Compile(Encoding.UTF8.GetBytes(pattern), Invariant, policy)
+                : new Utf8Regex(pattern, Invariant, policy);
 
             var match = regex.Match(subject);
             Assert.True(match.Success);

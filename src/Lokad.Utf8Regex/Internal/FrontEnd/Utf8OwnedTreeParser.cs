@@ -38,8 +38,8 @@ internal static class Utf8OwnedTreeParser
         var context = new OwnedParseContext(new ParserState(pattern, options, storage))
         {
             CompactFoldedAlternation = options == (RegexOptions.IgnoreCase | RegexOptions.CultureInvariant) &&
-                !pattern.IsUtf8 && pattern.Length >= AsciiLiteralRunLength + 2 &&
-                HasWidePlainAsciiAlternation(pattern.Text, budget),
+                pattern.Length >= AsciiLiteralRunLength + 2 &&
+                HasWidePlainAsciiAlternation(pattern, budget),
         };
         try
         {
@@ -661,7 +661,7 @@ internal static class Utf8OwnedTreeParser
                 AddConcatenationChild(state.Storage, ref frame, atom);
             }
 
-            FlushRun(state, ref frame, run);
+            FlushRun(state, ref frame, run, context.CompactFoldedAlternation);
             var node = frame.Nodes is { } children
                 ? Concatenate(frame.EntryOptions, children)
                 : frame.FirstNode ?? Utf8TreeNode.Create(Utf8TreeNodeKind.Concatenate, frame.EntryOptions);
@@ -708,7 +708,7 @@ internal static class Utf8OwnedTreeParser
             return true;
         }
 
-        static bool HasWidePlainAsciiAlternation(ReadOnlySpan<char> source, Utf8ConstructionBudget budget)
+        static bool HasWidePlainAsciiAlternation(Utf8ConstructionPattern source, Utf8ConstructionBudget budget)
         {
             // Guard the compact representation with the whole raw grammar.
             // Scoped options, escapes and quantifiable operands stay on the
@@ -716,12 +716,14 @@ internal static class Utf8OwnedTreeParser
             var armLength = 0;
             var hasLongArm = false;
             var hasAlternative = false;
-            for (var offset = 0; offset < source.Length;)
+            var length = source.Length;
+            for (var offset = 0; offset < length;)
             {
                 budget.Checkpoint();
-                var block = source.Slice(offset, Math.Min(2048, source.Length - offset));
-                foreach (var value in block)
+                var end = offset + Math.Min(2048, length - offset);
+                for (; offset < end; offset++)
                 {
+                    var value = source[offset];
                     if (value == '|')
                     {
                         if (armLength == 0) return false;
@@ -731,12 +733,12 @@ internal static class Utf8OwnedTreeParser
                     else if (!char.IsAsciiLetterOrDigit(value)) return false;
                     else if (++armLength == AsciiLiteralRunLength) hasLongArm = true;
                 }
-                offset += block.Length;
             }
             return hasLongArm && hasAlternative && armLength != 0;
         }
 
-        static void FlushRun(in ParserState state, ref OwnedParseFrame frame, OwnedLiteralRun run)
+        static void FlushRun(in ParserState state, ref OwnedParseFrame frame, OwnedLiteralRun run,
+            bool compactFoldedAlternation = false)
         {
             if (run.Length == 0)
             {
@@ -744,9 +746,13 @@ internal static class Utf8OwnedTreeParser
             }
 
             Utf8ConstructionScope.Checkpoint();
-            AddConcatenationChild(state.Storage, ref frame,
-                run.IsUtf8 ? Utf8TreeNode.CreateUtf8Literal(state.Options, run.ToUtf8(state.Storage))
-                : run.Length == 1 ? One(state, run[0]) : Multi(state, run.ToText()));
+            var literal = run.IsUtf8 ? Utf8TreeNode.CreateUtf8Literal(state.Options, run.ToUtf8(state.Storage))
+                : run.Length == 1 ? One(state, run[0]) : Multi(state, run.ToText());
+            // Only the final flush of a certified arm can have compacted
+            // the invariant ASCII case classes into one native byte run.
+            if (compactFoldedAlternation && run.IsUtf8 && run.Length >= AsciiLiteralRunLength)
+                literal.IsCompactFoldedUtf8Run = true;
+            AddConcatenationChild(state.Storage, ref frame, literal);
             run.Clear();
         }
 

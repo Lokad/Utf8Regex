@@ -66,6 +66,12 @@ internal sealed class Utf8ScalarClass
         return ReferenceEquals(this, entry.Definition) ? entry.Set : null;
     }
 
+    internal static Utf8SliceNode.SetNode? GetInvariantAsciiLiteralSet(byte value)
+    {
+        var index = (value | 0x20) - 'a';
+        return (uint)index < 26 ? InvariantAsciiLiterals.Entries[index].Set : null;
+    }
+
     // The invariant table owns both shapes. The node's mask is read-only
     // throughout emission and matching. Each pattern admits its references.
     private static class InvariantAsciiLiterals

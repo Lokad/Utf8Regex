@@ -49,7 +49,7 @@ internal abstract record Utf8SliceNode
 
     // Borrow the parser's admitted string or UTF-8 bytes through emission.
     internal sealed record LiteralRunNode(object Source, int ScalarCount, int MinimumBytes, int MaximumBytes,
-        bool FoldCase, bool RightToLeft) : Utf8SliceNode;
+        bool FoldCase, bool RightToLeft, bool UseInvariantAsciiSets = false) : Utf8SliceNode;
 
     internal sealed record SetNode(byte[] Mask16, bool Negated, Utf8SliceShorthand[] Members, bool FoldCase) : Utf8SliceNode;
 
@@ -1867,6 +1867,37 @@ internal static class Utf8SliceLowerer
             Emit(new Utf8SliceInstruction(Utf8SliceInstructionKind.Literal, scalar.Value,
                 foldCase && Utf8SliceCaseEquivalences.HasAlternateScalar(scalar, CaseBehavior) ? 1 : 0, 0, 0));
 
+        private void EmitSet(Utf8SliceNode.SetNode node)
+        {
+            if (node.Mask16.Length != 16)
+            {
+                throw new ArgumentException("Slice set masks cover 16 bytes (128 ASCII bits).", nameof(node));
+            }
+
+            var masks = SetMasks ??= new(Budget);
+            var maskIndex = masks.Count;
+            masks.Add(node.Mask16);
+            if (node.Members.Length == 0)
+            {
+                var range = !node.Negated && !node.FoldCase ? GetAsciiRange(node.Mask16) : 0;
+                Emit(new Utf8SliceInstruction(Utf8SliceInstructionKind.Set, maskIndex, node.Negated ? 1 : 0, node.FoldCase ? 1 : 0, range));
+            }
+            else
+            {
+                // Mixed classes keep shorthand members alongside the
+                // ASCII mask: the mask (with shorthand ASCII parts
+                // folded in) decides ASCII bytes, the members decide
+                // non-ASCII scalars with full Unicode categories.
+                var memberMask = 0;
+                foreach (var member in node.Members)
+                {
+                    memberMask |= 1 << (int)member;
+                }
+
+                Emit(new Utf8SliceInstruction(Utf8SliceInstructionKind.Hybrid, maskIndex, node.Negated ? 1 : 0, memberMask, node.FoldCase ? 1 : 0));
+            }
+        }
+
         private void EmitLiteralRun(Utf8SliceNode.LiteralRunNode run)
         {
             Instructions.EnsureCapacity(checked(Instructions.Count + run.ScalarCount));
@@ -1874,6 +1905,7 @@ internal static class Utf8SliceLowerer
             var foldCase = run.FoldCase;
             if (run.Source is byte[] utf8)
             {
+                var useInvariantAsciiSets = run.UseInvariantAsciiSets;
                 ReadOnlySpan<byte> remaining = utf8;
                 while (!remaining.IsEmpty)
                 {
@@ -1881,7 +1913,9 @@ internal static class Utf8SliceLowerer
                     var value = rightToLeft ? remaining[^1] : remaining[0];
                     if (value < 128)
                     {
-                        EmitLiteral(value, foldCase);
+                        if (useInvariantAsciiSets && Utf8ScalarClass.GetInvariantAsciiLiteralSet(value) is { } asciiSet)
+                            EmitSet(asciiSet);
+                        else EmitLiteral(value, foldCase);
                         remaining = rightToLeft ? remaining[..^1] : remaining[1..];
                         continue;
                     }
@@ -1933,34 +1967,7 @@ internal static class Utf8SliceLowerer
                     EmitLiteralRun(run);
                     break;
                 case Utf8SliceNode.SetNode set:
-                    if (set.Mask16.Length != 16)
-                    {
-                        throw new ArgumentException("Slice set masks cover 16 bytes (128 ASCII bits).", nameof(node));
-                    }
-
-                    var masks = SetMasks ??= new(Budget);
-                    var maskIndex = masks.Count;
-                    masks.Add(set.Mask16);
-                    if (set.Members.Length == 0)
-                    {
-                        var range = !set.Negated && !set.FoldCase ? GetAsciiRange(set.Mask16) : 0;
-                        Emit(new Utf8SliceInstruction(Utf8SliceInstructionKind.Set, maskIndex, set.Negated ? 1 : 0, set.FoldCase ? 1 : 0, range));
-                    }
-                    else
-                    {
-                        // Mixed classes keep shorthand members alongside the
-                        // ASCII mask: the mask (with shorthand ASCII parts
-                        // folded in) decides ASCII bytes, the members decide
-                        // non-ASCII scalars with full Unicode categories.
-                        var memberMask = 0;
-                        foreach (var member in set.Members)
-                        {
-                            memberMask |= 1 << (int)member;
-                        }
-
-                        Emit(new Utf8SliceInstruction(Utf8SliceInstructionKind.Hybrid, maskIndex, set.Negated ? 1 : 0, memberMask, set.FoldCase ? 1 : 0));
-                    }
-
+                    EmitSet(set);
                     break;
                 case Utf8SliceNode.ConcatNode concat:
                     while (frame.Index < concat.Children.Length)
