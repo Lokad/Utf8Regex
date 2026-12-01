@@ -1703,6 +1703,20 @@ internal static partial class Utf8SliceRunner
         return rewindBreach;
     }
 
+    private static Utf8SliceSearchOutcome FindFirstAlignedDecimalWindow(Utf8SliceProgram program,
+        ReadOnlySpan<byte> input, int position, scoped Span<AttemptWorkspace> workspace,
+        ref Utf8SliceInvocation invocation, bool existenceOnly)
+    {
+        if (invocation.Ledger.ReservedBytes != 0)
+        {
+            var admission = invocation.TryReserveWorking(0);
+            if (admission != Utf8ExecutionLimitKind.None) return new(false, -1, -1, admission);
+        }
+        var window = program.LeadingClassDelimiter;
+        return ScanAlignedDecimalWindows(program, input, position, (byte)window.Literal, window.LiteralIndex,
+            workspace, ref invocation, countAll: false, existenceOnly, out _);
+    }
+
     private static Utf8SliceCountOutcome CountAlignedDecimalWindows(Utf8SliceProgram program,
         ReadOnlySpan<byte> input, int position, byte delimiter, int delimiterInstruction,
         ref Utf8SliceInvocation invocation)
@@ -1711,7 +1725,7 @@ internal static partial class Utf8SliceRunner
         try
         {
             var outcome = ScanAlignedDecimalWindows(program, input, position, delimiter, delimiterInstruction,
-                ref workspace, ref invocation, countAll: true, existenceOnly: false, out var count);
+                new Span<AttemptWorkspace>(ref workspace), ref invocation, countAll: true, existenceOnly: false, out var count);
             return new(count, outcome.Breach);
         }
         finally { workspace.Release(ref invocation); }
@@ -1719,7 +1733,7 @@ internal static partial class Utf8SliceRunner
 
     private static Utf8SliceSearchOutcome ScanAlignedDecimalWindows(Utf8SliceProgram program,
         ReadOnlySpan<byte> input, int position, byte delimiter, int delimiterInstruction,
-        ref AttemptWorkspace workspace, ref Utf8SliceInvocation invocation,
+        scoped Span<AttemptWorkspace> workspace, ref Utf8SliceInvocation invocation,
         bool countAll, bool existenceOnly, out int count)
     {
         count = 0;
@@ -1777,10 +1791,13 @@ internal static partial class Utf8SliceRunner
                 continue;
             }
 
+            if (provedEnd < 0 && workspace.IsEmpty)
+                return ResumeAlignedDecimalWindows(program, input, position, windowEnd, delimiter, delimiterInstruction,
+                    ref invocation, existenceOnly);
             var outcome = provedEnd >= 0
                 ? new Utf8SliceMatchOutcome(true, provedEnd,
                     countAll ? invocation.TryReserveWorking(0) : invocation.CheckInput())
-                : TryMatchAt(program, input, position, [], [], false, false, true, ref workspace, ref invocation, existenceOnly);
+                : TryMatchAt(program, input, position, [], [], false, false, true, ref workspace[0], ref invocation, existenceOnly);
             if (outcome.Breach != Utf8ExecutionLimitKind.None) return new(false, -1, -1, outcome.Breach);
             invocation.Budget.ThrowIfCancellationRequested();
             if (!outcome.IsMatch) { position = windowEnd + 1; continue; }
@@ -1788,6 +1805,30 @@ internal static partial class Utf8SliceRunner
             count++;
             position = outcome.EndIndex;
             invocation.AnchorOriginByte = position;
+        }
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static Utf8SliceSearchOutcome ResumeAlignedDecimalWindows(Utf8SliceProgram program,
+        ReadOnlySpan<byte> input, int position, int windowEnd, byte delimiter, int delimiterInstruction,
+        ref Utf8SliceInvocation invocation, bool existenceOnly)
+    {
+        // This position has already passed window and boundary admission.
+        // Keep one workspace from the first scalar attempt through later starts.
+        var workspace = new AttemptWorkspace();
+        try
+        {
+            var outcome = TryMatchAt(program, input, position, [], [], false, false, true, ref workspace, ref invocation, existenceOnly);
+            if (outcome.Breach != Utf8ExecutionLimitKind.None) return new(false, -1, -1, outcome.Breach);
+            invocation.Budget.ThrowIfCancellationRequested();
+            return outcome.IsMatch
+                ? new(true, position, outcome.EndIndex, Utf8ExecutionLimitKind.None)
+                : ScanAlignedDecimalWindows(program, input, windowEnd + 1, delimiter, delimiterInstruction,
+                    new Span<AttemptWorkspace>(ref workspace), ref invocation, countAll: false, existenceOnly, out _);
+        }
+        finally
+        {
+            if (workspace.NeedsRelease) workspace.Release(ref invocation);
         }
     }
 

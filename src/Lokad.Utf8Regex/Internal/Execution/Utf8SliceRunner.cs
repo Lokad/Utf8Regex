@@ -501,6 +501,19 @@ internal static partial class Utf8SliceRunner
                 !existenceOnly && !collectHistory, ref invocation, out var shortMatch))
             return shortMatch;
 
+        // Below 64 remaining bytes the ordered finder cannot take precedence.
+        // The aligned terminal proof needs scratch only for an unresolved start.
+        if (existenceOnly && program.FollowingDecimalContinuation is { Aligned: true, TerminalMax: > 0 } &&
+            !program.IsNonBacktracking && root == Utf8SliceTerminalRootKind.None && !collectHistory &&
+            captureStarts.IsEmpty && captureEnds.IsEmpty && screenedLiteral < fromByte &&
+            (uint)fromByte <= (uint)input.Length && input.Length - fromByte < 64)
+        {
+            invocation.Budget.ThrowIfCancellationRequested();
+            if (!Utf8BytePosition.IsScalarBoundary(input, fromByte))
+                return new(false, -1, -1, Utf8ExecutionLimitKind.None);
+            return FindFirstAlignedDecimalWindow(program, input, fromByte, default, ref invocation, existenceOnly);
+        }
+
         // A complete single-origin proof can finish without initializing
         // an attempt workspace. The unresolved case keeps the same origin.
         var singleOrigin = false;
@@ -640,18 +653,10 @@ internal static partial class Utf8SliceRunner
                     replay.Breach)
                 : new(false, -1, -1, replay.Breach);
         }
-        if (program.FollowingDecimalContinuation.Aligned &&
-            !collectHistory && captureStarts.IsEmpty && captureEnds.IsEmpty &&
-            screenedLiteral < fromByte && program.LeadingClassDelimiter is var window)
-        {
-            if (invocation.Ledger.ReservedBytes != 0)
-            {
-                var admission = invocation.TryReserveWorking(0);
-                if (admission != Utf8ExecutionLimitKind.None) return new(false, -1, -1, admission);
-            }
-            return ScanAlignedDecimalWindows(program, input, fromByte, (byte)window.Literal, window.LiteralIndex,
-                ref workspace, ref invocation, countAll: false, existenceOnly, out _);
-        }
+        if (program.FollowingDecimalContinuation.Aligned && !collectHistory && captureStarts.IsEmpty &&
+            captureEnds.IsEmpty && screenedLiteral < fromByte)
+            return FindFirstAlignedDecimalWindow(program, input, fromByte, new Span<AttemptWorkspace>(ref workspace),
+                ref invocation, existenceOnly);
 
         if (program.TerminalRoot == Utf8SliceTerminalRootKind.AsciiSetThenRepeat &&
             TryFindFirstShortAsciiRepeat(program, input, fromByte, candidatePlan.MinRequiredLength,
