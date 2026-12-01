@@ -28,6 +28,29 @@ public sealed class Utf8InvariantFoldedCountTests
     }
 
     [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void WideFoldedAlternationKeepsBranchOrderWithKelvin(bool longerFirst)
+    {
+        var prefix = new string('a', 64);
+        var shortArm = prefix + "k";
+        var longArm = shortArm + "9";
+        var pattern = longerFirst ? longArm + "|" + shortArm : shortArm + "|" + longArm;
+        var subject = Encoding.UTF8.GetBytes("😀" + prefix.ToUpperInvariant() + "K9");
+
+        foreach (var limits in new[] { default(Utf8ResourcePolicy), new Utf8ResourcePolicy { MaxDepth = 32 } })
+        {
+            using var regex = new Utf8Regex(pattern, Invariant, new Utf8RegexPolicy { ResourcePolicy = limits });
+
+            var match = regex.Match(subject);
+            Assert.True(match.Success);
+            Assert.Equal(4, match.StartOffsetInBytes);
+            Assert.Equal(4 + prefix.Length + 3 + (longerFirst ? 1 : 0), match.EndOffsetInBytes);
+            Assert.Equal(1, regex.Count(subject));
+        }
+    }
+
+    [Theory]
     [InlineData("kit")] [InlineData("k")]
     [InlineData("Sherlock Holmes")] [InlineData("John Watson")]
     public void MixedTextFoldedLiteralPublicResultsKeepScalarByteAndInteropCoordinates(string pattern)

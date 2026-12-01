@@ -14,6 +14,7 @@ namespace Lokad.Utf8Regex.Internal.FrontEnd;
 internal static class Utf8OwnedTreeParser
 {
     private const int Infinite = 2147483647;
+    private const int AsciiLiteralRunLength = 64;
 
     public static Utf8OwnedRegexTree? TryParse(string pattern, RegexOptions options)
         => TryParse(pattern, options, out _);
@@ -34,7 +35,12 @@ internal static class Utf8OwnedTreeParser
         pattern.ValidateUtf8();
         budget ??= construction!.Budget;
         using var storage = Utf8ConstructionSession.Create(budget);
-        var context = new OwnedParseContext(new ParserState(pattern, options, storage));
+        var context = new OwnedParseContext(new ParserState(pattern, options, storage))
+        {
+            CompactFoldedAlternation = options == (RegexOptions.IgnoreCase | RegexOptions.CultureInvariant) &&
+                !pattern.IsUtf8 && pattern.Length >= AsciiLiteralRunLength + 2 &&
+                HasWidePlainAsciiAlternation(pattern.Text, budget),
+        };
         try
         {
             const int localFrameCount = 2;
@@ -447,12 +453,16 @@ internal static class Utf8OwnedTreeParser
 
                     if (IsLiteralChar(character))
                     {
-                        if (char.IsAsciiLetterOrDigit(character) && (state.Options & RegexOptions.IgnoreCase) == 0 &&
-                            state.Position + 1 < state.Pattern.Length && char.IsAsciiLetterOrDigit(state.Pattern[state.Position + 1]))
-                        {
-                            AppendAsciiRun(ref run, ref state);
+                        if (char.IsAsciiLetterOrDigit(character) &&
+                            ((state.Options & RegexOptions.IgnoreCase) == 0
+                                ? state.Position + 1 < state.Pattern.Length &&
+                                  char.IsAsciiLetterOrDigit(state.Pattern[state.Position + 1]) &&
+                                  TryAppendAsciiRun(ref run, ref state, 2)
+                                : context.CompactFoldedAlternation &&
+                                  (state.Depth0Atom == 0 || run.Length >= AsciiLiteralRunLength) &&
+                                  TryAppendAsciiRun(ref run, ref state,
+                                      run.Length >= AsciiLiteralRunLength ? 1 : AsciiLiteralRunLength)))
                             continue;
-                        }
 
                         var nextPosition = state.Position;
                         var scalar = state.Pattern.ReadScalar(ref nextPosition);
@@ -680,19 +690,50 @@ internal static class Utf8OwnedTreeParser
             frame.Nodes = children;
         }
 
-        static void AppendAsciiRun(ref OwnedLiteralRun run, ref ParserState state)
+        static bool TryAppendAsciiRun(ref OwnedLiteralRun run, ref ParserState state, int minimum)
         {
-            // These bytes cannot open grammar or change lexical options.
-            // The caller has already checked interruption and two letters or digits.
+            // These units cannot open grammar or change lexical options. The
+            // caller checked interruption and the first unit (two when minimum is 2).
             var start = state.Position;
-            var limit = Math.Min(64, state.Pattern.Length - start);
-            var length = 2;
+            var limit = Math.Min(AsciiLiteralRunLength, state.Pattern.Length - start);
+            if (limit < minimum) return false;
+            var length = minimum == 2 ? 2 : 1;
             while (length < limit && char.IsAsciiLetterOrDigit(state.Pattern[start + length])) length++;
+            if (length < minimum) return false;
 
             var target = OwnedLiteralRun.ForAppend(ref run, state);
             if (state.Pattern.IsUtf8) target.AppendUtf8(state.Pattern.Utf8.Slice(start, length));
             else target.AppendText(state.Pattern.Text.AsSpan(start, length));
             state.Position += length;
+            return true;
+        }
+
+        static bool HasWidePlainAsciiAlternation(ReadOnlySpan<char> source, Utf8ConstructionBudget budget)
+        {
+            // Guard the compact representation with the whole raw grammar.
+            // Scoped options, escapes and quantifiable operands stay on the
+            // original parser path.
+            var armLength = 0;
+            var hasLongArm = false;
+            var hasAlternative = false;
+            for (var offset = 0; offset < source.Length;)
+            {
+                budget.Checkpoint();
+                var block = source.Slice(offset, Math.Min(2048, source.Length - offset));
+                foreach (var value in block)
+                {
+                    if (value == '|')
+                    {
+                        if (armLength == 0) return false;
+                        hasAlternative = true;
+                        armLength = 0;
+                    }
+                    else if (!char.IsAsciiLetterOrDigit(value)) return false;
+                    else if (++armLength == AsciiLiteralRunLength) hasLongArm = true;
+                }
+                offset += block.Length;
+            }
+            return hasLongArm && hasAlternative && armLength != 0;
         }
 
         static void FlushRun(in ParserState state, ref OwnedParseFrame frame, OwnedLiteralRun run)
@@ -3576,6 +3617,7 @@ internal static class Utf8OwnedTreeParser
         internal OwnedLiteralRun Run;
         internal Utf8TreeNode? Node;
         internal bool Failed;
+        internal bool CompactFoldedAlternation;
 
         internal OwnedParseContext(ParserState state) => State = state;
 

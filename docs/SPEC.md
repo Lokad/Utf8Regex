@@ -343,10 +343,10 @@ or an empty pattern for byte source diagnostics.
 
 Admission precedes major buffers, instruction expansion and growth overlap.
 Parsing, lowering and emission check cancellation and deadlines.
-Covered byte charges and live frame counts can change with compiler
-algorithms and storage layouts. Prefix rendering admits a live frame when
-it defers a compound fragment. Literal leaves write directly into the
-admitted output buffer.
+Covered byte charges, live frame counts and instruction-array capacity can
+change with compiler algorithms and storage layouts. Prefix rendering admits
+a live frame when it defers a compound fragment. Literal leaves write directly
+into the admitted output buffer.
 Ordinary, option-scoped and named groups share one parser frame with their
 alternation. Lookarounds and atomic groups use the same structure. A conditional
 reuses the header frame for its own branch parser.
