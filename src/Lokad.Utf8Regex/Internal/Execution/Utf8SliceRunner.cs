@@ -3886,33 +3886,14 @@ internal static partial class Utf8SliceRunner
             return new(equal, equal ? end : -1, breach);
         }
 
-        var capIndex = reverse ? referEnd : referStart;
-        var backIndex = inputIndex;
         // Diagnostic hooks retain their scalar checkpoints.
         if (instruction.D == 0 && program.CaseBehavior != Utf8ScalarCaseBehavior.Turkic &&
             invocation.CheckpointHook is null)
-        {
-            var remaining = referLength;
-            while (remaining != 0)
-            {
-                var bytes = Math.Min(2048, remaining);
-                if (bytes > (reverse ? backIndex : input.Length - backIndex)) break;
-                var breach = remaining == referLength ? invocation.CheckProgress() : invocation.CheckInput();
-                if (breach != Utf8ExecutionLimitKind.None) return new(false, -1, breach);
+            return RunBuiltInFoldedBackreference(input, referStart, referEnd, inputIndex, reverse,
+                program.CaseBehavior, ref invocation);
 
-                var capturedBlock = input.Slice(reverse ? capIndex - bytes : capIndex, bytes);
-                var subjectBlock = input.Slice(reverse ? backIndex - bytes : backIndex, bytes);
-                var accepted = Ascii.EqualsIgnoreCase(capturedBlock, subjectBlock) ? bytes
-                    : CompareAsciiBackreferenceEdge(capturedBlock, subjectBlock, reverse);
-                if (accepted < 0) return new(false, -1, Utf8ExecutionLimitKind.None);
-                var step = reverse ? -accepted : accepted;
-                capIndex += step;
-                backIndex += step;
-                remaining -= accepted;
-                if (accepted != bytes) break;
-            }
-        }
-
+        var capIndex = reverse ? referEnd : referStart;
+        var backIndex = inputIndex;
         if (reverse)
         {
             // Mirrored captures record their right edge at opening and left
@@ -3951,6 +3932,68 @@ internal static partial class Utf8SliceRunner
             }
             return new(true, backIndex, Utf8ExecutionLimitKind.None);
         }
+    }
+
+    private static Utf8SliceMatchOutcome RunBuiltInFoldedBackreference(ReadOnlySpan<byte> input,
+        int referStart, int referEnd, int subjectIndex, bool reverse, Utf8ScalarCaseBehavior behavior,
+        ref Utf8SliceInvocation invocation)
+    {
+        const int blockSize = 2048;
+        var captureIndex = reverse ? referEnd : referStart;
+        var remaining = referEnd - referStart;
+        var direction = reverse ? -1 : 1;
+        var scalarOffset = reverse ? -1 : 0;
+        var asciiBudget = blockSize;
+        while (remaining != 0)
+        {
+            // Bound bulk progress even when wide scalars break up ASCII runs.
+            var breach = asciiBudget == 0 ? invocation.CheckInput() : invocation.CheckProgress();
+            if (breach != Utf8ExecutionLimitKind.None) return new(false, -1, breach);
+            if (asciiBudget == 0) asciiBudget = blockSize;
+            var available = reverse ? subjectIndex : input.Length - subjectIndex;
+            if (available == 0) return new(false, -1, Utf8ExecutionLimitKind.None);
+            var capturedByte = input[captureIndex + scalarOffset];
+            var subjectByte = input[subjectIndex + scalarOffset];
+            if ((capturedByte | subjectByte) < 128)
+            {
+                var bytes = Math.Min(asciiBudget, Math.Min(remaining, available));
+                var capturedBlock = input.Slice(reverse ? captureIndex - bytes : captureIndex, bytes);
+                var subjectBlock = input.Slice(reverse ? subjectIndex - bytes : subjectIndex, bytes);
+                // A short ASCII island amid wide scalars costs less to decode
+                // directly than to probe the whole comparison window.
+                if (bytes < sizeof(uint) ||
+                    ((BinaryPrimitives.ReadUInt32LittleEndian(reverse ? capturedBlock[^sizeof(uint)..] : capturedBlock) |
+                      BinaryPrimitives.ReadUInt32LittleEndian(reverse ? subjectBlock[^sizeof(uint)..] : subjectBlock)) &
+                        0x80808080u) == 0)
+                {
+                    var accepted = Ascii.EqualsIgnoreCase(capturedBlock, subjectBlock) ? bytes
+                        : CompareAsciiBackreferenceEdge(capturedBlock, subjectBlock, reverse);
+                    if (accepted < 0) return new(false, -1, Utf8ExecutionLimitKind.None);
+                    var step = direction * accepted;
+                    captureIndex += step;
+                    subjectIndex += step;
+                    remaining -= accepted;
+                    asciiBudget -= bytes;
+                    continue;
+                }
+                if (AsciiSearch.FoldCase(capturedByte) != AsciiSearch.FoldCase(subjectByte))
+                    return new(false, -1, Utf8ExecutionLimitKind.None);
+                captureIndex += direction;
+                subjectIndex += direction;
+                remaining--;
+                continue;
+            }
+
+            if (!TryReadScalar(input, captureIndex, reverse, out var captured, out var capturedWidth) ||
+                capturedWidth > remaining ||
+                !TryReadScalar(input, subjectIndex, reverse, out var subject, out var subjectWidth) ||
+                !Utf8SliceCaseEquivalences.ScalarsEquivalent(captured, subject, behavior))
+                return new(false, -1, Utf8ExecutionLimitKind.None);
+            captureIndex += direction * capturedWidth;
+            subjectIndex += direction * subjectWidth;
+            remaining -= capturedWidth;
+        }
+        return new(true, subjectIndex, Utf8ExecutionLimitKind.None);
     }
 
     // A failed ASCII comparison may contain a wide scalar. Keep the proved

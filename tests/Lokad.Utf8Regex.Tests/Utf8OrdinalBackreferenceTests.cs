@@ -170,6 +170,23 @@ public sealed class Utf8OrdinalBackreferenceTests
 
     [Theory]
     [InlineData(false)] [InlineData(true)]
+    public void FoldedReferencesKeepByteRangesAcrossRepeatedChangesInScalarWidth(bool rtl)
+    {
+        var captured = "é" + new string('a', 2047) + "k" + new string('b', 64) + "É";
+        var reference = "É" + new string('A', 2047) + "K" + new string('B', 64) + "é";
+        using var regex = new Utf8Regex(Pattern(captured.EnumerateRunes().Count(), rtl),
+            RegexOptions.CultureInvariant | RegexOptions.IgnoreCase | (rtl ? RegexOptions.RightToLeft : 0));
+        Span<Utf8CaptureRange> slots = stackalloc Utf8CaptureRange[2];
+        var input = Encoding.UTF8.GetBytes(rtl ? reference + captured : captured + reference);
+        Assert.Equal(new Utf8CaptureRange(0, input.Length), regex.Match(input, captures: slots));
+        var start = rtl ? Encoding.UTF8.GetByteCount(reference) : 0;
+        Assert.Equal(new Utf8CaptureRange(start, start + Encoding.UTF8.GetByteCount(captured)), slots[1]);
+        var rejected = reference.Replace("K", "X");
+        Assert.False(regex.IsMatch(Encoding.UTF8.GetBytes(rtl ? rejected + captured : captured + rejected)));
+    }
+
+    [Theory]
+    [InlineData(false)] [InlineData(true)]
     public void FoldedReferencesKeepDifferentScalarWidths(bool rtl)
     {
         var captured = new string('k', 2049);
