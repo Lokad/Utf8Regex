@@ -3553,45 +3553,45 @@ internal static class Utf8OwnedTreeParser
     // Owns mutable scratch. Materialized literals own their text or bytes.
     private readonly struct OwnedLiteralRun : IDisposable
     {
-        private readonly Utf8ConstructionText? _text;
+        private readonly Utf8ConstructionText _text;
         private readonly Utf8ConstructionBuffer<byte>? _utf8;
 
         internal OwnedLiteralRun(Utf8ConstructionBudget budget, bool native)
         {
-            _text = native ? null : Utf8ConstructionText.Create();
+            _text = native ? default : Utf8ConstructionText.Create();
             _utf8 = native ? Utf8ConstructionBuffer<byte>.Create(budget) : null;
         }
         internal bool IsUtf8 => _utf8 is not null;
         // The default run is empty and needs no scratch until it receives text.
         internal static OwnedLiteralRun ForAppend(ref OwnedLiteralRun run, in ParserState state)
         {
-            if (run._text is null && run._utf8 is null)
+            if (!run._text.HasBuffer && run._utf8 is null)
                 run = new(state.Storage.Budget, state.Pattern.IsUtf8);
             return run;
         }
 
-        internal int Length => _utf8?.Count ?? _text?.Length ?? 0;
-        internal char this[int index] => _text![index];
-        internal void Clear() { if (_utf8 is not null) _utf8.Clear(); else _text!.Clear(); }
-        internal void Truncate(int length) => _text!.Truncate(length);
-        internal string ToText() => _text!.ToText();
-        internal string ToText(int start, int length) => _text!.ToText(start, length);
+        internal int Length => _utf8?.Count ?? _text.Length;
+        internal char this[int index] => _text[index];
+        internal void Clear() { if (_utf8 is not null) _utf8.Clear(); else _text.Clear(); }
+        internal void Truncate(int length) => _text.Truncate(length);
+        internal string ToText() => _text.ToText();
+        internal string ToText(int start, int length) => _text.ToText(start, length);
         internal byte[] ToUtf8(Utf8ConstructionSession storage) => storage.Copy(_utf8!);
         internal void Append(char character)
         {
-            if (_utf8 is null) _text!.Append(character);
+            if (_utf8 is null) _text.Append(character);
             else AppendScalar(character);
         }
         internal void AppendScalar(int scalar)
         {
-            if (_utf8 is null) { _text!.AppendScalar(scalar); return; }
+            if (_utf8 is null) { _text.AppendScalar(scalar); return; }
             Span<byte> bytes = stackalloc byte[4];
             var count = new Rune(scalar).EncodeToUtf8(bytes);
             _utf8.AddRange(bytes[..count]);
         }
         internal void Append(string text)
         {
-            if (_utf8 is null) { _text!.Append(text); return; }
+            if (_utf8 is null) { _text.Append(text); return; }
             for (var position = 0; position < text.Length;)
             {
                 Utf8ConstructionScope.Checkpoint();
@@ -3600,7 +3600,7 @@ internal static class Utf8OwnedTreeParser
                 AppendScalar(scalar.Value); position += consumed;
             }
         }
-        internal void AppendText(ReadOnlySpan<char> text) => _text!.Append(text);
+        internal void AppendText(ReadOnlySpan<char> text) => _text.Append(text);
         internal void AppendUtf8(ReadOnlySpan<byte> bytes) => _utf8!.AddRange(bytes);
         internal int TakeLastScalar()
         {
@@ -3612,7 +3612,7 @@ internal static class Utf8OwnedTreeParser
 
         public void Dispose()
         {
-            _text?.Dispose();
+            _text.Dispose();
             _utf8?.Dispose();
         }
     }

@@ -35,7 +35,7 @@ internal sealed class Utf8ConstructionSession(
     }
 
     internal Utf8ConstructionBuffer<T> Buffer<T>() => Track(Utf8ConstructionBuffer<T>.Create(budget));
-    internal Utf8ConstructionText Text() => Track(Utf8ConstructionText.Create());
+    internal Utf8ConstructionText Text() => new(Buffer<char>());
 
     private T Track<T>(T value) where T : class, IDisposable
     {

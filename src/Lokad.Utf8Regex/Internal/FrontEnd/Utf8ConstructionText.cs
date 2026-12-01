@@ -2,23 +2,20 @@ using System.Globalization;
 
 namespace Lokad.Utf8Regex.Internal.FrontEnd;
 
-/// <summary>Admitted construction text. Growth includes old/new array overlap;
-/// materialized strings and their retaining descriptors share the active owner.</summary>
-internal sealed class Utf8ConstructionText(Utf8ConstructionBudget budget, Utf8ConstructionBuffer<char> characters) : IDisposable
+/// <summary>Construction text backed by an admitted character buffer.
+/// Growth includes old/new array overlap. Strings use the buffer's owner.</summary>
+internal readonly struct Utf8ConstructionText(Utf8ConstructionBuffer<char> characters) : IDisposable
 {
-    internal static Utf8ConstructionText Create()
-    {
-        var owner = Utf8ConstructionScope.CurrentBudget;
-        var buffer = Utf8ConstructionBuffer<char>.Create(owner);
-        return owner.AllocateObject((owner, buffer), static state => new Utf8ConstructionText(state.owner, state.buffer));
-    }
-    internal int Length => characters.Count;
+    internal static Utf8ConstructionText Create() => new(Utf8ConstructionBuffer<char>.Create(Utf8ConstructionScope.CurrentBudget));
+    private Utf8ConstructionBudget Budget => characters.Budget;
+    internal bool HasBuffer => characters is not null;
+    internal int Length => characters?.Count ?? 0;
     internal ReadOnlySpan<char> Span => characters.Span;
     internal char this[int index] => characters[index];
     internal void Truncate(int length) => characters.Truncate(length);
     internal Utf8ConstructionText Append(char value)
     {
-        budget.Checkpoint();
+        Budget.Checkpoint();
         characters.Add(value);
         return this;
     }
@@ -30,21 +27,21 @@ internal sealed class Utf8ConstructionText(Utf8ConstructionBudget budget, Utf8Co
     internal Utf8ConstructionText Append(int value)
     {
         Span<char> formatted = stackalloc char[11];
-        budget.Checkpoint();
+        Budget.Checkpoint();
         value.TryFormat(formatted, out var written, provider: CultureInfo.InvariantCulture);
         return Append(formatted[..written]);
     }
     internal Utf8ConstructionText Append(uint value)
     {
         Span<char> formatted = stackalloc char[11];
-        budget.Checkpoint();
+        Budget.Checkpoint();
         value.TryFormat(formatted, out var written, provider: CultureInfo.InvariantCulture);
         return Append(formatted[..written]);
     }
     internal Utf8ConstructionText AppendHex(int value)
     {
         Span<char> formatted = stackalloc char[8];
-        budget.Checkpoint();
+        Budget.Checkpoint();
         value.TryFormat(formatted, out var written, "X4", CultureInfo.InvariantCulture);
         return Append(formatted[..written]);
     }
@@ -75,8 +72,8 @@ internal sealed class Utf8ConstructionText(Utf8ConstructionBudget budget, Utf8Co
         target[0] = value;
         return 1;
     }
-    internal string ToText() => budget.CopyText(characters.Span);
-    internal string ToText(int start, int length) => budget.CopyText(characters.Span.Slice(start, length));
+    internal string ToText() => Budget.CopyText(characters.Span);
+    internal string ToText(int start, int length) => Budget.CopyText(characters.Span.Slice(start, length));
     internal void Clear() => characters.Clear();
     internal static string EscapeScalar(int scalar)
     {
@@ -115,5 +112,5 @@ internal sealed class Utf8ConstructionText(Utf8ConstructionBudget budget, Utf8Co
         return text.ToText();
     }
     /// <summary>Releases only scratch character storage; created strings stay with their construction owner.</summary>
-    public void Dispose() => characters.Dispose();
+    public void Dispose() => characters?.Dispose();
 }

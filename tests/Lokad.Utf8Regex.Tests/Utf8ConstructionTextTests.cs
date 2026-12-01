@@ -77,6 +77,28 @@ public sealed class Utf8ConstructionTextTests
     }
 
     [Fact]
+    public void TextCopiesShareScratchThatTheSessionReleases()
+    {
+        using var owner = Utf8ConstructionScope.Enter();
+        var budget = owner.Budget;
+        ulong held;
+        string retained;
+        using (var storage = Utf8ConstructionSession.Create(budget))
+        {
+            var text = storage.Text();
+            held = budget.ReservedBytes;
+            var copy = text;
+            copy.Append('a').AppendScalar(0x1f600);
+            retained = text.ToText();
+            Assert.True(budget.ReservedBytes > held + Utf8ConstructionBudget.StringBytes(retained.Length));
+        }
+
+        Assert.Equal("a😀", retained);
+        Assert.Equal(held + Utf8ConstructionBudget.StringBytes(retained.Length), budget.ReservedBytes);
+        Assert.Equal(0ul, budget.Depth);
+    }
+
+    [Fact]
     public void OrdinalReplacementBorrowsUnchangedTextAndAdmitsChangedText()
     {
         using var owner = Utf8ConstructionScope.Enter();
