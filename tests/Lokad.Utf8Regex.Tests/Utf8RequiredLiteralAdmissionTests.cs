@@ -228,6 +228,20 @@ public sealed class Utf8RequiredLiteralAdmissionTests
     }
 
     [Fact]
+    public void RequiredTextLiteralSelectionFitsWithoutEncodingLosingCandidates()
+    {
+        var pattern = string.Join(@"\s+", Enumerable.Range(0, 192).Select(index => $"lit{index:D3}")) + @"\s+longest";
+        var tree = Utf8OwnedTreeParser.TryParse(pattern, RegexOptions.CultureInvariant)!.Root;
+        using var owner = new Utf8ConstructionScope(0, 512, ulong.MaxValue);
+
+        var (literal, alternatives) = Utf8OwnedRequiredLiterals.FindBestRequiredLiterals(tree);
+
+        Assert.Equal("longest"u8.ToArray(), literal);
+        Assert.Null(alternatives);
+        Assert.Equal(0ul, owner.Budget.Depth);
+    }
+
+    [Fact]
     public void DeclinedFamiliesReleaseScratch()
     {
         using var checkpointObservation = global::Lokad.Utf8Regex.Internal.Diagnostics.Utf8SearchDiagnosticsSession.Start();

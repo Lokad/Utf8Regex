@@ -72,9 +72,14 @@ internal static class Utf8OwnedRequiredLiterals
                 budget.Checkpoint();
                 score += member.Length;
             }
-            // For equal one-byte exact filters, the rarer byte is more likely
-            // to reject the subject before candidate discovery.
             byte? ascii = candidate is [[< 128 and var single]] ? single : null;
+            return PreferScore(score, ascii, ref bestScore, ref bestAscii);
+        }
+
+        // For equal one-byte exact filters, the rarer byte is more likely
+        // to reject the subject before candidate discovery.
+        static bool PreferScore(long score, byte? ascii, ref long bestScore, ref byte? bestAscii)
+        {
             if (score > bestScore || score == bestScore && ascii is byte value && bestAscii is byte prior &&
                 AsciiSearch.GetAsciiFrequencyRank(value) < AsciiSearch.GetAsciiFrequencyRank(prior))
             {
@@ -89,14 +94,15 @@ internal static class Utf8OwnedRequiredLiterals
         (byte[]? Literal, byte[][]? Family) Collect(Utf8TreeNode node,
             Utf8ConstructionBuffer<byte[][]>? branchFamilies = null)
         {
-            (byte[]? Literal, byte[][]? Family) best = default;
+            Utf8TreeNode? bestLiteral = null;
+            byte[][]? bestFamily = null;
             long bestScore = -1;
             byte? bestAscii = null;
             var childCount = RequiredChildCount(node);
             if (childCount == 0)
             {
                 CollectTerminal(node);
-                return best;
+                return Finish();
             }
 
             // Structural nodes delegate to their children. Only those nodes
@@ -117,16 +123,29 @@ internal static class Utf8OwnedRequiredLiterals
                 if (childCount == 0) CollectTerminal(child);
                 else frames.Push(new(child, childCount));
             }
-            return best;
+            return Finish();
+
+            (byte[]? Literal, byte[][]? Family) Finish()
+            {
+                if (bestLiteral is not { } literal) return (null, bestFamily);
+                if (literal.LiteralUtf8 is { } utf8) return (utf8, null);
+                ReadOnlySpan<char> text = literal.Kind == Utf8TreeNodeKind.One ? [literal.Ch] : literal.Str;
+                return (budget.EncodeUtf8(text, checked((int)bestScore)), null);
+            }
 
             void RecordFamily(byte[][] candidate)
             {
                 if (branchFamilies is not null) branchFamilies.Add(candidate);
-                else if (PreferFamily(candidate, budget, ref bestScore, ref bestAscii)) best = (null, candidate);
+                else if (PreferFamily(candidate, budget, ref bestScore, ref bestAscii))
+                {
+                    bestLiteral = null;
+                    bestFamily = candidate;
+                }
             }
 
-            void RecordLiteral(byte[]? utf8, ReadOnlySpan<char> text)
+            void RecordLiteral(Utf8TreeNode node, ReadOnlySpan<char> text)
             {
+                var utf8 = node.LiteralUtf8;
                 if (branchFamilies is not null)
                 {
                     var member = BranchArena().Allocate<byte[]>(1, false);
@@ -134,9 +153,19 @@ internal static class Utf8OwnedRequiredLiterals
                     branchFamilies.Add(member);
                     return;
                 }
-                var candidate = utf8 ?? budget.EncodeUtf8(text);
-                if (PreferFamily(new ReadOnlySpan<byte[]>(in candidate), budget, ref bestScore, ref bestAscii))
-                    best = (candidate, null);
+                var length = utf8?.Length ?? budget.GetUtf8ByteCount(text);
+                budget.Checkpoint();
+                byte? ascii = null;
+                if (length == 1)
+                {
+                    var value = utf8 is null ? (byte)text[0] : utf8[0];
+                    if (value < 128) ascii = value;
+                }
+                if (PreferScore(length, ascii, ref bestScore, ref bestAscii))
+                {
+                    bestLiteral = node;
+                    bestFamily = null;
+                }
             }
 
             void CollectTerminal(Utf8TreeNode terminal)
@@ -148,10 +177,10 @@ internal static class Utf8OwnedRequiredLiterals
                     switch (terminal.Kind)
                     {
                         case Utf8TreeNodeKind.One when Utf8OwnedFindOptimizations.IsExactLiteral(terminal):
-                            RecordLiteral(null, [terminal.Ch]);
+                            RecordLiteral(terminal, [terminal.Ch]);
                             break;
                         case Utf8TreeNodeKind.Multi when Utf8OwnedFindOptimizations.IsExactLiteral(terminal):
-                            RecordLiteral(terminal.LiteralUtf8, terminal.Str);
+                            RecordLiteral(terminal, terminal.Str);
                             break;
                         case Utf8TreeNodeKind.Alternate:
                             var union = UnionCleanBranches(terminal);
@@ -163,7 +192,8 @@ internal static class Utf8OwnedRequiredLiterals
                         case Utf8TreeNodeKind.Setlazy:
                             if (branchFamilies is null && terminal.N > 1 && (!terminal.IsUnboundedRepeat || terminal.M > 1))
                             {
-                                best = default;
+                                bestLiteral = null;
+                                bestFamily = null;
                                 bestScore = -1;
                                 bestAscii = null;
                             }

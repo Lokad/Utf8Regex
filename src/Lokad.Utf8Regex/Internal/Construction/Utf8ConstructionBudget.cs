@@ -118,6 +118,9 @@ internal sealed class Utf8ConstructionBudget
     }
 
     internal byte[] EncodeUtf8(ReadOnlySpan<char> input)
+        => EncodeUtf8(input, GetUtf8ByteCount(input));
+
+    internal int GetUtf8ByteCount(ReadOnlySpan<char> input)
     {
         // Pattern strings are interoperability input. Validate complete scalars
         // before acquiring bytes; an impossible surrogate atom must never become
@@ -137,6 +140,12 @@ internal sealed class Utf8ConstructionBudget
                 offset += width;
             } while (offset < end);
         }
+        return byteCount;
+    }
+
+    // The byte count comes from the same immutable text via GetUtf8ByteCount.
+    internal byte[] EncodeUtf8(ReadOnlySpan<char> input, int byteCount)
+    {
         var result = AllocateArray<byte>(byteCount, false);
         try
         {
@@ -153,6 +162,7 @@ internal sealed class Utf8ConstructionBudget
                     offset += width;
                 } while (offset < end);
             }
+            if (position != byteCount) throw new InvalidOperationException("The literal byte count changed before encoding.");
             return result;
         }
         catch { ReleaseArray(result, false); throw; }
