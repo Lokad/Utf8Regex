@@ -41,8 +41,9 @@ internal static class Utf8FrontEndSearchAnalyzer
 
         if (fixedLiteral is { Node.Str: { Length: > 1 } fixedText })
         {
-            // Share the short needle when the two independently selected literals agree.
-            if (requiredLiteral is { Length: <= 64 } && Ascii.Equals(requiredLiteral, fixedText))
+            // Share the bytes when both selections agree. Bound the comparison
+            // to one construction block before the next checkpoint.
+            if (requiredLiteral is { Length: <= 2048 } && Ascii.Equals(requiredLiteral, fixedText))
             {
                 budget.Checkpoint();
                 return facts with { Kind = Utf8SearchKind.FixedDistanceAsciiLiteral, LiteralUtf8 = requiredLiteral };
