@@ -152,6 +152,23 @@ public sealed class Utf8OrdinalBackreferenceTests
     }
 
     [Theory]
+    [InlineData("", true)]
+    [InlineData("|", false)]
+    public void ReverseCaptureBeforeAnExcludedLiteralKeepsTheNearestDelimiter(string delimiter, bool expected)
+    {
+        var value = new string('a', 2047) + "😀";
+        var input = Encoding.UTF8.GetBytes(value + ":" + delimiter + value);
+        var valueLength = Encoding.UTF8.GetByteCount(value);
+        using var regex = new Utf8Regex(@"\A\1:([^:|]+)\z",
+            RegexOptions.RightToLeft | RegexOptions.CultureInvariant);
+        Span<Utf8CaptureRange> slots = stackalloc Utf8CaptureRange[2];
+        var match = regex.Match(input, captures: slots);
+        Assert.Equal(expected, match.Success);
+        if (expected) Assert.Equal(new Utf8CaptureRange(valueLength + 1, input.Length), slots[1]);
+        Assert.Equal(expected ? 1 : 0, regex.Count(input));
+    }
+
+    [Theory]
     [InlineData(false)] [InlineData(true)]
     public void FoldedReferencesKeepDifferentScalarWidths(bool rtl)
     {

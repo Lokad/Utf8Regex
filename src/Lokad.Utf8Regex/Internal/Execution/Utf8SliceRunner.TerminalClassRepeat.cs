@@ -1505,6 +1505,27 @@ internal static partial class Utf8SliceRunner
         return breach == Utf8ExecutionLimitKind.None && possible;
     }
 
+    internal static void PrepareReverseDelimitedRepeat(Span<Utf8SliceInstruction> code, byte[][] setMasks,
+        int repeatIndex, Utf8ConstructionBudget budget)
+    {
+        var repeat = code[repeatIndex];
+        if (repeat is not { Kind: Utf8SliceInstructionKind.RepeatGreedy, HasSingleAtomBody: true,
+                RepeatMinimum: <= 1, RepeatMaximum: long.MaxValue } ||
+            code[repeatIndex + 1] is not { Kind: Utf8SliceInstructionKind.Set, B: 1, C: 0 } atom)
+            return;
+
+        budget.Checkpoint();
+        if (!TryGetOneOrTwoAsciiBytes(setMasks[atom.A], out var first, out var second) ||
+            !Utf8SliceInstruction.TryGetLiteralAfterCaptureMarkers(code, repeat.A + 1, out var separator) ||
+            separator != first && separator != second)
+            return;
+
+        // A shorter reverse run would face an included scalar in the
+        // mandatory literal. Keep the existing capture-marker continuation.
+        var exit = code[repeat.A];
+        code[repeat.A] = new(exit.Kind, exit.A, exit.B, exit.C | Utf8SliceInstruction.RepeatExitRejectsShorterFlag, exit.D);
+    }
+
     internal static void PrepareScalarRepeatContinuation(Span<Utf8SliceInstruction> code, byte[][] setMasks,
         Utf8SliceNode.CategorySetMember[][] categories, int repeatIndex, Utf8ConstructionBudget budget)
     {
@@ -2588,8 +2609,11 @@ internal static partial class Utf8SliceRunner
         var dot = atom.Kind == Utf8SliceInstructionKind.Dot;
         var unbounded = minimum <= 1 && maximum == long.MaxValue;
         if (unbounded && TryGetAsciiRepeatStops(program, atom, out var first, out var second))
-            return RunUnboundedByteStops(input, start, minimum != 0, dot && atom.A != 0, first, second,
-                ref invocation, out minimumEnd, checkExitDeadline);
+            return program.RightToLeft
+                ? RunUnboundedReverseByteStops(input, start, minimum != 0, first, second,
+                    ref invocation, out minimumEnd, checkExitDeadline)
+                : RunUnboundedByteStops(input, start, minimum != 0, dot && atom.A != 0, first, second,
+                    ref invocation, out minimumEnd, checkExitDeadline);
 
         if (maximum is >= 2 and <= 16 && atom is { B: 0, C: 0 } &&
             (atom.Kind == Utf8SliceInstructionKind.Set || maximum <= 4 && atom.Kind == Utf8SliceInstructionKind.CategorySet))
@@ -2829,6 +2853,29 @@ internal static partial class Utf8SliceRunner
         var terminal = ChargeRepeatBoundary(ref invocation, checkExitDeadline);
         if (terminal != Utf8ExecutionLimitKind.None || requiresScalar && position == start) return (-1, terminal);
         if (requiresScalar) minimumEnd = AdvancePastScalar(input, start, reverse: false);
+        return (position, Utf8ExecutionLimitKind.None);
+    }
+
+    private static (int EndIndex, Utf8ExecutionLimitKind Breach) RunUnboundedReverseByteStops(ReadOnlySpan<byte> input,
+        int start, bool requiresScalar, byte first, byte second, ref Utf8SliceInvocation invocation,
+        out int minimumEnd, bool checkExitDeadline)
+    {
+        minimumEnd = start;
+        var position = start;
+        while (position > 0)
+        {
+            var breach = invocation.CheckInput();
+            if (breach != Utf8ExecutionLimitKind.None) return (-1, breach);
+            var length = Math.Min(2048, position);
+            var block = input.Slice(position - length, length);
+            // An ASCII delimiter cannot occur inside a multibyte scalar.
+            var stop = first == second ? block.LastIndexOf(first) : block.LastIndexOfAny(first, second);
+            position -= length;
+            if (stop >= 0) { position += stop + 1; break; }
+        }
+        var terminal = ChargeRepeatBoundary(ref invocation, checkExitDeadline);
+        if (terminal != Utf8ExecutionLimitKind.None || requiresScalar && position == start) return (-1, terminal);
+        if (requiresScalar) minimumEnd = AdvancePastScalar(input, start, reverse: true);
         return (position, Utf8ExecutionLimitKind.None);
     }
 

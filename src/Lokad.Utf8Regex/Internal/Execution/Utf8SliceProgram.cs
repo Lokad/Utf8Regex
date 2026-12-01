@@ -704,7 +704,9 @@ internal sealed class Utf8SliceProgram
             {
                 // Record the final repeat layout once for runtime verification.
                 instructions[pc] = instruction with { HasSingleAtomBody = Utf8SliceRunner.IsSingleAtomRepeat(instructions, pc, instruction) };
-                if (!rightToLeft && !isNonBacktracking)
+                if (rightToLeft)
+                    Utf8SliceRunner.PrepareReverseDelimitedRepeat(instructions, setMasks, pc, budget);
+                else if (!isNonBacktracking)
                 {
                     Utf8SliceRunner.PrepareScalarRepeatContinuation(instructions, setMasks, categorySetMembers, pc, budget);
                     if (!hasBalancing && terminalDotTail.Bytes is null &&

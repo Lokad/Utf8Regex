@@ -2454,7 +2454,9 @@ internal static partial class Utf8SliceRunner
                             // run. Boolean calls can still stop at the minimum.
                             var exit = instructions[instruction.A];
                             var unobservedDecimal = exit.RepeatExitUnobservedDecimal && captureStarts.Length == 0;
-                            if (exit.RepeatExitRejectsShorterEndpoints || unobservedDecimal ||
+                            var rejectsShorter = exit.RepeatExitRejectsShorterEndpoints &&
+                                (!program.RightToLeft || invocation.CheckpointHook is null);
+                            if (rejectsShorter || unobservedDecimal ||
                                 cursor.RequiredEnd is null && (program.SkipsTerminalRewind(programIndex) ||
                                     !existenceOnly && exit.RepeatExitAcceptsEmptyTail))
                             {
