@@ -3490,15 +3490,15 @@ internal static class Utf8OwnedTreeParser
         for (var offset = 0; offset < text.Length;)
         {
             budget.Checkpoint();
-            var length = Math.Min(2048, text.Length - offset);
-            var first = text.AsSpan(offset, length).IndexOfAnyInRange('\u0080', '\uffff');
-            if (first < 0)
+            var chunk = text.AsSpan(offset, Math.Min(2048, text.Length - offset));
+            if (Ascii.IsValid(chunk))
             {
-                offset += length;
+                offset += chunk.Length;
                 continue;
             }
 
             supportsFiniteLiteral = false;
+            var first = chunk.IndexOfAnyInRange('\u0080', '\uffff');
             for (offset += first; offset < text.Length;)
             {
                 if (Rune.DecodeFromUtf16(text.AsSpan(offset), out _, out var width) != OperationStatus.Done)
