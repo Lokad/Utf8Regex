@@ -12,6 +12,22 @@ public sealed class Utf8InvariantFoldedCountTests
     private const RegexOptions Invariant = RegexOptions.IgnoreCase | RegexOptions.CultureInvariant;
 
     [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void FoldedPrefixCountKeepsKelvinAndUnicodeWhitespace(bool bytePattern)
+    {
+        const string pattern = @"Sherlock\s+Holmes";
+        ReadOnlySpan<byte> subject = "😀 Sherloc! Holmes SherlocK\u2003HoLmEs Sherlock Nope SHERLOCK  HOLMES"u8;
+        using var regex = bytePattern
+            ? Utf8Regex.Compile("Sherlock\\s+Holmes"u8, Invariant)
+            : new Utf8Regex(pattern, Invariant);
+        using var cancellation = new CancellationTokenSource();
+
+        Assert.Equal(2, regex.Count(subject));
+        Assert.Equal(2, regex.Count(subject, cancellation.Token));
+    }
+
+    [Theory]
     [InlineData("kit")] [InlineData("k")]
     [InlineData("Sherlock Holmes")] [InlineData("John Watson")]
     public void MixedTextFoldedLiteralPublicResultsKeepScalarByteAndInteropCoordinates(string pattern)

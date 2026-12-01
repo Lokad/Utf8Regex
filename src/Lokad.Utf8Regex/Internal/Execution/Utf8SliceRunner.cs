@@ -1904,6 +1904,9 @@ internal static partial class Utf8SliceRunner
         // Keep the existing proof routes for controlled invocations.
         proveDecimalMatch |= shortDecimalHead && (interpretedVisits >= 0 || emitted is not null &&
             invocation.CheckpointHook is null && invocation.IsUnmetered);
+        var reuseStraightPrefix = leadingScalarIndex == 0 && straightPrefixStart == 0 &&
+            !program.RightToLeft && !seekLiteral && !seekBeginning && whitespaceLiteral < 0 &&
+            program.Assertions.Length == 0 && invocation.CheckpointHook is null && invocation.IsUnmetered;
         var rejectedSuffix = NoBranchSuffixCheck;
         var workspace = new AttemptWorkspace();
         try
@@ -1911,6 +1914,7 @@ internal static partial class Utf8SliceRunner
             while (true)
             {
                 var provedEnd = -1;
+                var straightBytes = 0;
                 if (leadingFirst >= 0)
                 {
                     var seekBreach = vectorBranchWindow
@@ -1930,7 +1934,7 @@ internal static partial class Utf8SliceRunner
                             proveBranchedMatch ? 0 : leadingScalarIndex, proveBranchedMatch, ref rejectedSuffix, out provedEnd,
                             emitted, ref interpretedVisits) :
                             MatchesStraightAsciiPrefix(program, input, position + straightPrefixBytes,
-                                straightPrefixStart, 64 - straightPrefixStart))))
+                                straightPrefixStart, 64 - straightPrefixStart, out straightBytes, out _))))
                     {
                         // The delimiter window retains wider decimals. Each
                         // rejection here is at an admitted ASCII scalar.
@@ -2147,8 +2151,14 @@ internal static partial class Utf8SliceRunner
                         input, position + verifiedPrefix.Item2, ref invocation);
                 }
                 else
+                {
+                    // This proof covers only consecutive one-byte instructions.
+                    // Keep the original attempt and resume after the proved bytes.
+                    if (reuseStraightPrefix && verifiedPrefix == (0, 0))
+                        verifiedPrefix = (straightBytes, straightBytes);
                     outcome = TryMatchAt(program, input, position, captureStarts, captureEnds, false, false, true,
                         ref workspace, ref invocation, verifiedPrefix: verifiedPrefix, dotTailChecked: dotTailChecked);
+                }
                 if (outcome.Breach != Utf8ExecutionLimitKind.None)
                     return new Utf8SliceCountOutcome(count, outcome.Breach);
                 invocation.Budget.ThrowIfCancellationRequested();
