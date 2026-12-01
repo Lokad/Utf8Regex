@@ -11,6 +11,8 @@ namespace Lokad.Utf8Regex.Internal.Execution;
 /// lexing the pattern again.</summary>
 internal static class Utf8OwnedTreeSliceLowerer
 {
+    private const int MaxAsciiLiteralProbe = 2048;
+
     private struct ConversionFrame(Utf8TreeNode node)
     {
         internal readonly Utf8TreeNode Node = node;
@@ -169,8 +171,16 @@ internal static class Utf8OwnedTreeSliceLowerer
                 case Utf8TreeNodeKind.Set:
                     return node.ScalarClass is { } set ? DecodeClass(set, foldCase, caseBehavior, arena) : null;
                 case Utf8TreeNodeKind.Multi:
+                    // The conversion checks interruption before visiting the
+                    // node. Keep the ASCII probe bounded like other literal scans.
                     if (node.LiteralUtf8 is { } utf8)
                     {
+                        if (utf8.Length <= MaxAsciiLiteralProbe && Ascii.IsValid(utf8))
+                        {
+                            Utf8ConstructionScope.Checkpoint();
+                            return LiteralRun(utf8, utf8.Length, utf8.Length, utf8.Length, foldCase, rightToLeft);
+                        }
+
                         var nativeCount = 0;
                         for (var offset = 0; offset < utf8.Length; nativeCount++)
                         {
@@ -183,6 +193,12 @@ internal static class Utf8OwnedTreeSliceLowerer
                         return LiteralRun(utf8, nativeCount, nativeCount, utf8.Length, foldCase, rightToLeft);
                     }
                     if (node.Str is not { } text) return null;
+                    if (text.Length <= MaxAsciiLiteralProbe && Ascii.IsValid(text))
+                    {
+                        Utf8ConstructionScope.Checkpoint();
+                        return LiteralRun(text, text.Length, text.Length, text.Length, foldCase, rightToLeft);
+                    }
+
                     var count = 0;
                     var validCount = 0;
                     long exactBytes = 0;
