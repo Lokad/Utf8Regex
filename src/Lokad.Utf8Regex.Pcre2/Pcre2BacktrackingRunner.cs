@@ -2519,12 +2519,18 @@ internal static class Pcre2BacktrackingRunner
         while (captureIndex < captureEnd)
         {
             if (captureIndex != captureStart) budget.CheckWorkspace();
-            if (captureEnd - captureIndex >= blockScalars && input.Length - subjectIndex >= blockScalars &&
-                Ascii.EqualsIgnoreCase(input.Slice(captureIndex, blockScalars), input.Slice(subjectIndex, blockScalars)))
+            var bytes = Math.Min(blockScalars, captureEnd - captureIndex);
+            if (input.Length - subjectIndex >= bytes)
             {
-                captureIndex += blockScalars;
-                subjectIndex += blockScalars;
-                continue;
+                var capturedBlock = input.Slice(captureIndex, bytes);
+                var subjectBlock = input.Slice(subjectIndex, bytes);
+                if (Ascii.EqualsIgnoreCase(capturedBlock, subjectBlock))
+                {
+                    captureIndex += bytes;
+                    subjectIndex += bytes;
+                    continue;
+                }
+                if (Ascii.IsValid(capturedBlock) && Ascii.IsValid(subjectBlock)) return false;
             }
             // An ASCII comparison can decline wider equivalent scalars.
             for (var compared = 0; compared < blockScalars && captureIndex < captureEnd; compared++)

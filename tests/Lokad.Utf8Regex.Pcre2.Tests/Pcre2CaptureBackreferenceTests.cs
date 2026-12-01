@@ -229,6 +229,29 @@ public sealed class Pcre2CaptureBackreferenceTests
         Assert.True(regex.IsMatch(Encoding.UTF8.GetBytes("Éé")));
     }
 
+    [Theory]
+    [InlineData(62)]
+    [InlineData(63)]
+    [InlineData(64)]
+    public void CaselessBackreferencePreservesRangesAtAsciiBlockBoundary(int prefixLength)
+    {
+        using var regex = new Utf8Pcre2Regex(@"\A([^:]+):(?i:\1)\z");
+        var captured = new string('a', prefixLength) + "k";
+        var subjectPrefix = new string('A', prefixLength);
+        Span<Utf8Pcre2CaptureRange> slots = stackalloc Utf8Pcre2CaptureRange[2];
+        foreach (var (tail, success) in new[] { ("K", true), ("K", true), ("Z", false), ("", false) })
+        {
+            var input = Encoding.UTF8.GetBytes(captured + ":" + subjectPrefix + tail);
+            var match = regex.Match(input, captures: slots);
+            Assert.Equal(success, match.Success);
+            if (success)
+            {
+                Assert.Equal((0, input.Length), (match.StartOffsetInBytes, match.EndOffsetInBytes));
+                AssertGroup(slots[1], input, captured, 0, captured.Length);
+            }
+        }
+    }
+
     [Fact]
     public void NamedCaptureMetadataComesFromTheGenericCompiler()
     {
