@@ -441,38 +441,47 @@ internal static class Utf8OwnedFindOptimizations
         return true;
     }
 
-    public static string? TryExtractLeadingLiteral(Utf8TreeNode node)
+    public static string? TryExtractLeadingLiteral(Utf8TreeNode node, Utf8ConstructionBudget? budget = null)
     {
-        using var construction = Utf8ConstructionScope.Enter();
-        var budget = construction.Budget;
+        using var construction = budget is null ? Utf8ConstructionScope.Enter() : null;
+        budget ??= construction!.Budget;
+        var slots = budget.Reserved;
+        var bytes = budget.ReservedBytes;
         var depth = budget.Depth;
-        budget.EnterDepth();
-        while (node.Kind is Utf8TreeNodeKind.Capture or Utf8TreeNodeKind.Group)
+        string? literal = null;
+        try
         {
-            budget.Checkpoint();
-            if (node.ChildCount != 1) return null;
-            node = node.Child(0);
             budget.EnterDepth();
+            while (node.Kind is Utf8TreeNodeKind.Capture or Utf8TreeNodeKind.Group)
+            {
+                budget.Checkpoint();
+                if (node.ChildCount != 1) return null;
+                node = node.Child(0);
+                budget.EnterDepth();
+            }
+            budget.Checkpoint();
+            literal = node.Kind switch
+            {
+                Utf8TreeNodeKind.One when IsExactLiteral(node) => budget.CopyText([node.Ch]),
+                Utf8TreeNodeKind.Multi when IsExactLiteral(node) => node.Str,
+                Utf8TreeNodeKind.Concatenate => LeadingRun(node, budget),
+                _ => null,
+            };
+            return literal;
         }
-        budget.Checkpoint();
-        var result = node.Kind switch
+        finally
         {
-            Utf8TreeNodeKind.One when IsExactLiteral(node) => budget.CopyText([node.Ch]),
-            Utf8TreeNodeKind.Multi when IsExactLiteral(node) => node.Str,
-            Utf8TreeNodeKind.Concatenate => LeadingRun(node),
-            _ => null,
-        };
-        if (result is not null)
-        {
-            // Keep the returned literal and release the depth of the linear walk.
-            budget.Rollback(budget.Reserved, budget.ReservedBytes, depth);
-            construction.Complete();
+            if (literal is not null)
+            {
+                budget.Rollback(budget.Reserved, budget.ReservedBytes, depth);
+                construction?.Complete();
+            }
+            // Match scope rollback ordering on failed extraction.
+            else if (construction is null) budget.Rollback(slots, bytes, depth);
         }
-        return result;
 
-        static string? LeadingRun(Utf8TreeNode parent)
+        static string? LeadingRun(Utf8TreeNode parent, Utf8ConstructionBudget budget)
         {
-            var budget = Utf8ConstructionScope.CurrentBudget;
             var first = -1;
             var last = -1;
             for (var i = 0; i < parent.ChildCount; i++)
@@ -494,12 +503,14 @@ internal static class Utf8OwnedFindOptimizations
         }
     }
 
-    public static string? TryExtractLongestLiteral(Utf8TreeNode node)
+    public static string? TryExtractLongestLiteral(Utf8TreeNode node, Utf8ConstructionBudget? budget = null)
     {
-        using var construction = Utf8ConstructionScope.Enter();
-        var budget = construction.Budget;
+        using var construction = budget is null ? Utf8ConstructionScope.Enter() : null;
+        budget ??= construction!.Budget;
+        var slots = budget.Reserved;
+        var bytes = budget.ReservedBytes;
         var enclosingDepth = budget.Depth;
-        string? literal;
+        string? literal = null;
         try
         {
             // These wrappers return their child's proof unchanged. Keep their
@@ -520,13 +531,14 @@ internal static class Utf8OwnedFindOptimizations
                 budget.Checkpoint();
                 literal = ReadLiteral(node, budget);
             }
+            return literal;
         }
         finally
         {
             while (budget.Depth > enclosingDepth) budget.LeaveDepth();
+            if (literal is not null) construction?.Complete();
+            else if (construction is null) budget.Rollback(slots, bytes, enclosingDepth);
         }
-        if (literal is not null) construction.Complete();
-        return literal;
 
         static bool IsSingleChildWrapper(Utf8TreeNode current) =>
             current.Kind is Utf8TreeNodeKind.Capture or Utf8TreeNodeKind.Group && current.ChildCount == 1;

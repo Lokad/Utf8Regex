@@ -61,7 +61,7 @@ internal static class Utf8FrontEndSearchAnalyzer
             return facts with { Kind = kind, AlternateLiteralsUtf8 = prefixes, CanGuideFallbackStarts = CanGuideFallbackStarts(options) };
         }
 
-        var leadingLiteral = Utf8OwnedFindOptimizations.TryExtractLeadingLiteral(root);
+        var leadingLiteral = Utf8OwnedFindOptimizations.TryExtractLeadingLiteral(root, budget);
         var hasAsciiLeadingLiteral = leadingLiteral is { Length: > 0 } && IsAscii(leadingLiteral);
         var candidate = hasAsciiLeadingLiteral ? budget.EncodeUtf8(leadingLiteral!)
             : SelectAsciiCandidateLiteral(root, prefixes, budget);
@@ -118,7 +118,7 @@ internal static class Utf8FrontEndSearchAnalyzer
 
         // Leading literals were already screened. Check the interior fragment
         // before allocating UTF-8 for an ASCII-only candidate.
-        return Utf8OwnedFindOptimizations.TryExtractLongestLiteral(root) is { Length: > 0 } literal && IsAscii(literal)
+        return Utf8OwnedFindOptimizations.TryExtractLongestLiteral(root, budget) is { Length: > 0 } literal && IsAscii(literal)
             ? budget.EncodeUtf8(literal)
             : [];
     }
