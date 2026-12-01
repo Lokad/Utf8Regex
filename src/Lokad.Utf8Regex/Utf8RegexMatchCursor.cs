@@ -136,11 +136,12 @@ public sealed class Utf8RegexMatchCursor : IDisposable
             {
                 var input = _input.Span;
                 var fromByte = _position;
-                // The proof meters candidate search on the cursor's invocation.
-                // Its undecided case leaves the first unresolved candidate.
+                // The proof checks candidate search on this invocation. Its
+                // undecided case leaves the first unresolved candidate. A
+                // proved hit checks again when admitting its group-zero range.
                 if (program.GroupCount != 0 || program.Instructions[0].Kind != Utf8SliceInstructionKind.Lookbehind ||
                     _invocation.CheckpointHook is not null ||
-                    !Utf8SliceRunner.TryFindGuardedRepeat(program, input, ref fromByte, ref _invocation, out outcome))
+                    !Utf8SliceRunner.TrySearchGuardedRepeat(program, input, ref fromByte, ref _invocation, out outcome))
                     outcome = Utf8SliceRunner.TryFindFirst(program, input, fromByte, _slots.Starts, _slots.Ends,
                         collectHistory, ref _workspace, ref _invocation, in _regex!.SearchPlan,
                         requiredLiteralContinuation: _regex.RequiredLiteralContinuation,

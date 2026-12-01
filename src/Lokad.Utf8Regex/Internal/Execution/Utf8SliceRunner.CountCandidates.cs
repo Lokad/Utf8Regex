@@ -1043,6 +1043,21 @@ internal static partial class Utf8SliceRunner
     internal static bool TryFindGuardedRepeat(Utf8SliceProgram program, ReadOnlySpan<byte> input,
         ref int position, ref Utf8SliceInvocation invocation, out Utf8SliceSearchOutcome outcome)
     {
+        if (!TrySearchGuardedRepeat(program, input, ref position, ref invocation, out outcome)) return false;
+        if (outcome.Found)
+        {
+            var breach = invocation.CheckInput();
+            invocation.Budget.ThrowIfCancellationRequested();
+            if (breach != Utf8ExecutionLimitKind.None) outcome = new(false, -1, -1, breach);
+        }
+        return true;
+    }
+
+    // On a hit, the caller must check interruption before producing a result.
+    // A group-zero cursor can use its immediately following array admission.
+    internal static bool TrySearchGuardedRepeat(Utf8SliceProgram program, ReadOnlySpan<byte> input,
+        ref int position, ref Utf8SliceInvocation invocation, out Utf8SliceSearchOutcome outcome)
+    {
         outcome = default;
         if (invocation.Budget.Limits.MaxDepth is > 0 and < BranchedPrefixInstructionLimit ||
             !Utf8BytePosition.IsScalarBoundary(input, position) ||
@@ -1090,10 +1105,7 @@ internal static partial class Utf8SliceRunner
                     invocation.Budget.CheckDeadline();
                     return false;
                 }
-                breach = invocation.CheckInput();
-                invocation.Budget.ThrowIfCancellationRequested();
-                outcome = breach == Utf8ExecutionLimitKind.None
-                    ? new(true, position, end, breach) : new(false, -1, -1, breach);
+                outcome = new(true, position, end, Utf8ExecutionLimitKind.None);
                 return true;
             }
             position++;

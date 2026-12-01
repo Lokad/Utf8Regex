@@ -577,20 +577,23 @@ public sealed class Utf8MemoryCursorTests
     }
 
     [Theory]
-    [InlineData(false, false)] [InlineData(false, true)]
-    [InlineData(true, false)] [InlineData(true, true)]
-    public void ResultRefundObservesInterruptionBeforePublication(bool deadline, bool retain)
+    [InlineData(false, false, false)] [InlineData(false, true, false)]
+    [InlineData(true, false, false)] [InlineData(true, true, false)]
+    [InlineData(false, false, true)] [InlineData(false, true, true)]
+    [InlineData(true, false, true)] [InlineData(true, true, true)]
+    public void ResultRefundObservesInterruptionBeforePublication(bool deadline, bool retain, bool guardedRepeat)
     {
         var root = new Root();
         var working = new Account(root);
         var results = new Account(root);
         using var clock = Utf8DeadlineTestClock.Start();
         using var source = new CancellationTokenSource();
-        using var regex = new Utf8Regex("x", policy: new()
+        using var regex = new Utf8Regex(guardedRepeat ? @"(?<=\s)[A-Z][a-z]+(?=\s)" : "x", policy: new()
         {
             MatchTimeout = deadline ? TimeSpan.FromMilliseconds(200) : Timeout.InfiniteTimeSpan
         });
-        using var cursor = regex.CreateMatchCursor("xx"u8.ToArray(), cancellationToken: source.Token,
+        var input = guardedRepeat ? " Word Other "u8.ToArray() : "xx"u8.ToArray();
+        using var cursor = regex.CreateMatchCursor(input, cancellationToken: source.Token,
             workingMemoryAllowance: working);
         Assert.True(cursor.MoveNext(out var first));
 
@@ -608,7 +611,7 @@ public sealed class Utf8MemoryCursorTests
         Assert.False(match.Success);
         Assert.Null(receipt);
         Assert.Equal(0UL, root.Used);
-        Assert.Equal(new Utf8CaptureRange(0, 1), first.Value);
+        Assert.Equal(guardedRepeat ? new Utf8CaptureRange(1, 5) : new Utf8CaptureRange(0, 1), first.Value);
         Assert.Throws<InvalidOperationException>(() => cursor.MoveNext(out _));
     }
 
