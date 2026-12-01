@@ -21,7 +21,7 @@ internal sealed class Utf8ConstructionBuffer<T>(Utf8ConstructionBudget budget, b
 
     internal void Add(T value)
     {
-        EnsureCapacity(checked(Count + 1));
+        if (Count == _items.Length) EnsureCapacity(checked(Count + 1));
         _items[Count++] = value;
     }
 
