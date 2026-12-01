@@ -20,8 +20,7 @@ internal static class Utf8OwnedFindOptimizations
         Utf8TreeNode node, bool selectFixedLiteral = true)
     {
         var leaf = node.ChildCount == 0;
-        // A leaf has no continuation or retained storage to roll back.
-        using var construction = leaf && Utf8ConstructionScope.IsActive ? null : Utf8ConstructionScope.Enter();
+        using var construction = Utf8ConstructionScope.IsActive ? null : Utf8ConstructionScope.Enter();
         var budget = Utf8ConstructionScope.CurrentBudget;
         if (leaf)
         {
@@ -48,6 +47,9 @@ internal static class Utf8OwnedFindOptimizations
         // as a sequence. Use one completed width for an alternative, assertion
         // or repeat, without treating its children as mandatory literals.
         var prefixAtom = selectFixedLiteral && IsPrefixAtom(node) ? 0 : -1;
+        var slots = budget.Reserved;
+        var bytes = budget.ReservedBytes;
+        var depth = budget.Depth;
         budget.EnterDepth();
         try
         {
@@ -102,9 +104,16 @@ internal static class Utf8OwnedFindOptimizations
         }
         finally
         {
-            continuations?.Dispose();
-            if (index != 0) budget.LeaveDepth();
-            budget.LeaveDepth();
+            try { continuations?.Dispose(); }
+            finally
+            {
+                if (index != 0) budget.LeaveDepth();
+                budget.LeaveDepth();
+                // The result borrows the tree. Restore the spill descriptor's
+                // loan after leaving both local frames.
+                if (construction is null && continuations.HasValue)
+                    budget.Rollback(slots, bytes, depth);
+            }
         }
 
         void ObservePrefixAtom(Utf8TreeNode atom, ByteWidth width)
