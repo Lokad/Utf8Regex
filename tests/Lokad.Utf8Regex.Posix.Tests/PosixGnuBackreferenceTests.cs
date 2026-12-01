@@ -34,6 +34,26 @@ public sealed class PosixGnuBackreferenceTests
         Assert.Equal((start, captureEnd), (slots[1].StartOffsetInBytes, slots[1].EndOffsetInBytes));
     }
 
+    [Theory]
+    [InlineData(63, "K", 127)]
+    [InlineData(64, "K", 131)]
+    [InlineData(65, "Z", -1)]
+    public void FoldedReferencePreservesByteOffsetsAtBlockEdges(int width, string tail, int end)
+    {
+        using var regex = new Utf8PosixRegex(@"^([^:]+):\1$",
+            PosixCompileOptions.GnuExtended | PosixCompileOptions.IgnoreCase);
+        var input = Encoding.UTF8.GetBytes(new string('a', width - 1) + "k:" + new string('A', width - 1) + tail);
+        Span<Utf8CaptureRange> slots = stackalloc Utf8CaptureRange[2];
+        using var cursor = regex.CreateMatchCursor(input);
+        Assert.Equal(end >= 0, cursor.MoveNext(out var match, slots));
+        if (end >= 0)
+        {
+            Assert.Equal((0, end), (match.StartOffsetInBytes, match.EndOffsetInBytes));
+            Assert.Equal((0, width), (slots[1].StartOffsetInBytes, slots[1].EndOffsetInBytes));
+        }
+        Assert.False(cursor.MoveNext(out _));
+    }
+
     [Fact]
     public void UnsetGroupsAndFailedBranchesDoNotLeaveACaptureForReferences()
     {

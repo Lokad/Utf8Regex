@@ -21,18 +21,37 @@ internal partial struct PosixWorkspace
             return equal;
         }
 
-        var consumed = 0;
+        const int blockLimit = 64;
         while (!capture.IsEmpty)
         {
             Charge(ref invocation);
-            if (Rune.DecodeFromUtf8(capture, out var left, out var leftWidth) != OperationStatus.Done ||
-                Rune.DecodeFromUtf8(remaining[consumed..], out var right, out var rightWidth) != OperationStatus.Done ||
-                !Utf8SliceCaseEquivalences.ScalarsEquivalent(left, right, _program.Scalar.CaseBehavior))
-                return false;
-            capture = capture[leftWidth..];
-            consumed += rightWidth;
+            var bytes = Math.Min(blockLimit, capture.Length);
+            if (remaining.Length >= bytes)
+            {
+                var capturedBlock = capture[..bytes];
+                var subjectBlock = remaining[..bytes];
+                if (Ascii.EqualsIgnoreCase(capturedBlock, subjectBlock))
+                {
+                    capture = capture[bytes..];
+                    remaining = remaining[bytes..];
+                    continue;
+                }
+                if (Ascii.IsValid(capturedBlock) && Ascii.IsValid(subjectBlock)) return false;
+            }
+
+            // Wider equivalent scalars can consume different numbers of bytes.
+            for (var index = 0; index < blockLimit && !capture.IsEmpty; index++)
+            {
+                if (index != 0) Charge(ref invocation);
+                if (Rune.DecodeFromUtf8(capture, out var left, out var leftWidth) != OperationStatus.Done ||
+                    Rune.DecodeFromUtf8(remaining, out var right, out var rightWidth) != OperationStatus.Done ||
+                    !Utf8SliceCaseEquivalences.ScalarsEquivalent(left, right, _program.Scalar.CaseBehavior))
+                    return false;
+                capture = capture[leftWidth..];
+                remaining = remaining[rightWidth..];
+            }
         }
-        at += consumed;
+        at = input.Length - remaining.Length;
         return true;
     }
 
