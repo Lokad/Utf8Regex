@@ -135,12 +135,15 @@ internal static partial class Utf8SearchExecutor
         bool reverse, ref Utf8SliceInvocation invocation, out PreparedSearchMatch match, out bool found,
         in AsciiExactLiteralSearchData prepared = default)
         // The caller verifies the full regex. No boundary or suffix checks
-        // apply during discovery.
+        // apply during discovery. Larger prepared exact families can screen
+        // the subject once with their shared first-byte search.
         => !folded && !reverse && literals.Length is >= 3 and <= 8
             ? TryFindSmallExactFamilyCandidate(literals, input, start, end, ref invocation, out match, out found, prepared)
-            : TryFindLiteralFamilyCore(literals, folded, false, null,
-            Utf8BoundaryRequirement.None, Utf8BoundaryRequirement.None, null,
-            input, start, end, reverse, ref invocation, out match, out found);
+            : TryFindLiteralFamilyCore(literals, folded, false,
+                !folded && !reverse && literals.Length > 8 && prepared.ShortestLength is > 0 and < int.MaxValue
+                    ? prepared.FirstByteSearch : null,
+                Utf8BoundaryRequirement.None, Utf8BoundaryRequirement.None, null,
+                input, start, end, reverse, ref invocation, out match, out found);
 
     // Keep the qualified pair/confirmed loops intact. Small raw exact families
     // can search complete needles in bounded spans without prepared storage or
