@@ -27,11 +27,11 @@ internal sealed class Utf8OwnedRegexTree
         Utf8RegexFeatures features,
         (bool HasImpossibleAtom, bool SupportsFiniteLiteral) literalEligibility)
     {
-        using var scope = Utf8ConstructionScope.Enter();
-        var tree = scope.Budget.AllocateObject(new ConstructionState(root, captureCount, culture, captureNames,
+        using var scope = Utf8ConstructionScope.IsActive ? null : Utf8ConstructionScope.Enter();
+        var tree = Utf8ConstructionScope.CurrentBudget.AllocateObject(new ConstructionState(root, captureCount, culture, captureNames,
             captureNameToNumberMapping, captureNumberSparseMapping, options, captureCatalog,
             usesLiteralClassBracketSyntax, usesIgnoreCase, features, literalEligibility), static state => new Utf8OwnedRegexTree(state));
-        scope.Complete();
+        scope?.Complete();
         return tree;
     }
 
