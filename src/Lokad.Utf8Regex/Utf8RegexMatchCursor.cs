@@ -266,11 +266,11 @@ public sealed class Utf8RegexMatchCursor : IDisposable
         var numbers = _catalog!.GroupNumbers;
         if (numbers.Length == 1)
         {
-            // The one-element result is ready for the publication checkpoint
-            // after a single write. Hosted and retained output keeps its
-            // allocation checkpoint and refund ordering.
+            // After a single write, ordinary output refunds staging and
+            // checks interruption before publication. Retained output has
+            // further allocations and keeps its post-allocation check.
             var range = results.AllocateArray<Utf8CaptureRange>(1, ref _invocation,
-                checkAfterAllocation: retain || _invocation.Ledger.HasMemoryAllowance || _invocation.CheckpointHook is not null);
+                checkAfterAllocation: retain || _invocation.CheckpointHook is not null);
             range[0] = new(outcome.StartByte, outcome.EndByte);
             return new(_input, range, null, numbers);
         }
