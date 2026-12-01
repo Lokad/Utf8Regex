@@ -351,9 +351,10 @@ Ordinary, option-scoped and named groups share one parser frame with their
 alternation. Lookarounds and atomic groups use the same structure. A conditional
 reuses the header frame for its own branch parser.
 Built-in dot, Unicode shorthand and invariant ASCII case-class definitions
-use fixed process-wide storage. Invariant ASCII classes also share their
-lowered scalar nodes and masks. Each construction admits its pattern-owned
-nodes and storage.
+use fixed process-wide storage. Invariant ASCII classes and complete classes
+consisting of a single Unicode whitespace or non-whitespace predicate also
+share fixed lowered nodes and masks. Construction admits pattern-owned
+storage, including the program's vectors of references to shared masks.
 Dense catalogs containing only the whole match or one unnamed capture can
 also use fixed storage. Live depth admission still covers the catalog step,
 and result publication keeps its own controls.

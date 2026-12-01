@@ -13,6 +13,33 @@ internal static class Utf8OwnedTreeSliceLowerer
 {
     private const int MaxAsciiLiteralProbe = 2048;
 
+    // These fixed payloads are read-only through emission and matching.
+    // Each program still admits the reference vector that publishes its masks.
+    private static class UnicodeWhitespaceSets
+    {
+        private static readonly Utf8SliceNode.SetNode s_space = Create(Utf8SliceShorthand.Space);
+        private static readonly Utf8SliceNode.SetNode s_nonSpace = Create(Utf8SliceShorthand.NonSpace);
+        private static readonly Utf8SliceNode.SetNode s_notSpace = s_space with { Negated = true };
+        private static readonly Utf8SliceNode.SetNode s_notNonSpace = s_nonSpace with { Negated = true };
+
+        internal static Utf8SliceNode.SetNode Get(bool categoryNegated, bool negated) =>
+            categoryNegated ? (negated ? s_notNonSpace : s_nonSpace) : (negated ? s_notSpace : s_space);
+
+        private static Utf8SliceNode.SetNode Create(Utf8SliceShorthand member)
+        {
+            var mask = new byte[16];
+            var (low, high) = WhitespaceBits(member);
+            BinaryPrimitives.WriteUInt64LittleEndian(mask, low);
+            BinaryPrimitives.WriteUInt64LittleEndian(mask.AsSpan(8), high);
+            // Whitespace and its complement are invariant under case folding.
+            return new(mask, false, [member], FoldCase: false);
+        }
+    }
+
+    private static (ulong Low, ulong High) WhitespaceBits(Utf8SliceShorthand member) => member == Utf8SliceShorthand.Space
+        ? (Utf8AsciiBytePredicates.WhitespaceMask, 0UL)
+        : (~Utf8AsciiBytePredicates.WhitespaceMask, ulong.MaxValue);
+
     private struct ConversionFrame(Utf8TreeNode node)
     {
         internal readonly Utf8TreeNode Node = node;
@@ -337,17 +364,7 @@ internal static class Utf8OwnedTreeSliceLowerer
             {
                 var negated = data[0] != 0;
                 if (shorthand == Utf8ScalarAsciiProjector.Shorthand.Whitespace)
-                {
-                    var member = categoryNegated ? Utf8SliceShorthand.NonSpace : Utf8SliceShorthand.Space;
-                    var members = arena.Allocate<Utf8SliceShorthand>(1, false);
-                    members[0] = member;
-                    var mask = arena.Allocate<byte>(16, true);
-                    var (low, high) = WhitespaceBits(member);
-                    BinaryPrimitives.WriteUInt64LittleEndian(mask, low);
-                    BinaryPrimitives.WriteUInt64LittleEndian(mask.AsSpan(8), high);
-                    // Whitespace and its complement are invariant under case folding.
-                    return new Utf8SliceNode.SetNode(mask, negated, members, FoldCase: false);
-                }
+                    return UnicodeWhitespaceSets.Get(categoryNegated, negated);
 
                 var categoryMask = shorthand == Utf8ScalarAsciiProjector.Shorthand.Word
                     ? Utf8SliceScalarClasses.WordCategories
@@ -383,10 +400,6 @@ internal static class Utf8OwnedTreeSliceLowerer
             }
             while (position < data.Length);
             return Utf8SliceClassProgram.Subtract(segments, arena);
-
-            static (ulong Low, ulong High) WhitespaceBits(Utf8SliceShorthand member) => member == Utf8SliceShorthand.Space
-                ? (Utf8AsciiBytePredicates.WhitespaceMask, 0UL)
-                : (~Utf8AsciiBytePredicates.WhitespaceMask, ulong.MaxValue);
 
             static Utf8SliceNode? DecodeSegment(ReadOnlySpan<int> data, ref int position, bool foldCase,
                 Utf8ScalarCaseBehavior caseBehavior, Utf8ConstructionArena arena)
