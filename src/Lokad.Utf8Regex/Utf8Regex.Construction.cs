@@ -21,7 +21,7 @@ public sealed partial class Utf8Regex
         try
         {
             var effectiveOptions = Utf8RegexSyntax.NormalizeNonSemanticOptions(options);
-            var prepared = Utf8FrontEnd.Compile(pattern, effectiveOptions, options, out root, proofCompilation);
+            var prepared = Utf8FrontEnd.Compile(pattern, effectiveOptions, options, out root, proofCompilation, budget);
             var kind = Utf8CompiledEngineSelector.Select(prepared);
             // The scalar program owns any compiled anchored verifier. Fixed
             // numeric policies can use it without a separate literal runtime.

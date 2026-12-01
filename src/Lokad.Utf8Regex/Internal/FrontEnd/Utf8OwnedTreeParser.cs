@@ -24,12 +24,15 @@ internal static class Utf8OwnedTreeParser
     internal static Utf8OwnedRegexTree? TryParse(ReadOnlySpan<byte> pattern, RegexOptions options, out Utf8PatternDiagnostic diagnostic)
         => TryParse(new Utf8ConstructionPattern(pattern), options, out diagnostic);
 
-    private static Utf8OwnedRegexTree? TryParse(Utf8ConstructionPattern pattern, RegexOptions options, out Utf8PatternDiagnostic diagnostic)
+    internal static Utf8OwnedRegexTree? TryParse(Utf8ConstructionPattern pattern, RegexOptions options,
+        out Utf8PatternDiagnostic diagnostic, Utf8ConstructionBudget? budget = null)
     {
         diagnostic = default;
-        using var construction = Utf8ConstructionScope.Enter();
+        // Front-end analysis aborts on a syntax failure. Standalone callers
+        // can recover from a failed parse, so they keep their own rollback.
+        using var construction = budget is null ? Utf8ConstructionScope.Enter() : null;
         pattern.ValidateUtf8();
-        var budget = construction.Budget;
+        budget ??= construction!.Budget;
         using var storage = Utf8ConstructionSession.Create(budget);
         var context = new OwnedParseContext(new ParserState(pattern, options, storage));
         try
@@ -165,7 +168,7 @@ internal static class Utf8OwnedTreeParser
                 captureSparseMapping, treeOptions, culture, state.CaptureCatalog,
                 state.UsesLiteralClassBracketSyntax, state.UsesIgnoreCase, features, literalEligibility);
             storage.Complete();
-            construction.Complete();
+            construction?.Complete();
             return result;
 
         }

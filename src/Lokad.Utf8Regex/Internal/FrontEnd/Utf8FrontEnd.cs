@@ -16,33 +16,33 @@ internal static class Utf8FrontEnd
         => Compile(new Utf8ConstructionPattern(pattern), options, scalarOptions, out _);
 
     internal static Utf8PreparedRegex Compile(Utf8ConstructionPattern pattern, RegexOptions options,
-        RegexOptions scalarOptions, out Utf8TreeNode? root, Utf8BoundedProgramEmitter.Compilation proofCompilation = default)
+        RegexOptions scalarOptions, out Utf8TreeNode? root, Utf8BoundedProgramEmitter.Compilation proofCompilation = default,
+        Utf8ConstructionBudget? budget = null)
     {
-        using var owner = Utf8ConstructionScope.Enter();
-        var analysis = Analyze(pattern, options);
-        var result = Utf8RegexPreparer.Prepare(analysis, scalarOptions, proofCompilation, budget: owner.Budget);
+        using var owner = budget is null ? Utf8ConstructionScope.Enter() : null;
+        budget ??= owner!.Budget;
+        var analysis = Analyze(pattern, options, budget);
+        var result = Utf8RegexPreparer.Prepare(analysis, scalarOptions, proofCompilation, budget);
         // The caller may read the root while deriving literal capture facts.
         // Published preparation holds only the results of those analyses.
         root = analysis.SemanticRegex.RuntimeTree?.Root;
-        owner.Complete();
+        owner?.Complete();
         return result;
     }
 
     internal static Utf8RegexAnalysis Analyze(string pattern, RegexOptions options)
     {
         using var owner = Utf8ConstructionScope.Enter();
-        var analysis = Analyze(new Utf8ConstructionPattern(pattern), options);
+        var analysis = Analyze(new Utf8ConstructionPattern(pattern), options, owner.Budget);
         owner.Complete();
         return analysis;
     }
 
-    private static Utf8RegexAnalysis Analyze(Utf8ConstructionPattern pattern, RegexOptions options)
+    private static Utf8RegexAnalysis Analyze(Utf8ConstructionPattern pattern, RegexOptions options, Utf8ConstructionBudget budget)
     {
         var effectiveOptions = options;
         var consumedOptions = Utf8OwnedOptionPrelude.ConsumeLeadingGlobalOptions(pattern, ref effectiveOptions);
-        Utf8PatternDiagnostic diagnostic;
-        var runtimeTree = pattern.IsUtf8 ? Utf8OwnedTreeParser.TryParse(pattern.Utf8, options, out diagnostic)
-            : Utf8OwnedTreeParser.TryParse(pattern.Text, options, out diagnostic);
+        var runtimeTree = Utf8OwnedTreeParser.TryParse(pattern, options, out var diagnostic, budget);
         if (diagnostic.IsSyntaxError) throw diagnostic.ToException();
         if ((options & RegexOptions.NonBacktracking) != 0 && runtimeTree is not null &&
             Utf8NonBacktrackingGrammar.FindUnsupportedConstruct(runtimeTree.Root) is { } unsupported)
