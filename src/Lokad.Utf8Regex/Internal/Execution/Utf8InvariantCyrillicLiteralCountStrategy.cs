@@ -132,10 +132,24 @@ internal sealed class Utf8InvariantCyrillicLiteralCountStrategy
         var budget = scope.Budget; budget.EnterDepth();
         try
         {
-            budget.Checkpoint();
             var count = 1;
-            for (var i = 0; i < pattern.Length; i++) if (pattern[i] == '|') count++;
-            if (count > MaximumAlternatives) return false;
+            var hasNonAscii = false;
+            for (var i = 0; i < pattern.Length; i++)
+            {
+                if ((i & 2047) == 0) budget.Checkpoint();
+                var value = pattern[i];
+                if (value >= 128) hasNonAscii = true;
+                else if (value == '|')
+                {
+                    // A supported alternative contains at least one pair.
+                    if (!hasNonAscii || count == MaximumAlternatives) return false;
+                    count++;
+                    hasNonAscii = false;
+                }
+                else if (char.IsAsciiLetter(value) || Utf8RegexSyntax.IsRegexMetaCharacter(value)) return false;
+            }
+            if (!hasNonAscii) return false;
+
             var literals = budget.AllocateArray<Literal>(count, false);
             var start = 0;
             for (var index = 0; index < count; index++)
@@ -187,12 +201,6 @@ internal sealed class Utf8InvariantCyrillicLiteralCountStrategy
             previousValue = value;
             if (value <= 0x7F)
             {
-                if (char.IsAsciiLetter((char)value) || Utf8RegexSyntax.IsRegexMetaCharacter((char)value))
-                {
-                    prepared = default;
-                    return false;
-                }
-
                 units[i] = Unit.CreateAscii(byteOffset, (byte)value);
                 byteOffset++;
                 continue;
