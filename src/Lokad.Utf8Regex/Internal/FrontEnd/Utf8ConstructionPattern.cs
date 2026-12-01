@@ -1,5 +1,6 @@
 using System.Buffers;
 using System.Text;
+using Lokad.Utf8Regex.Internal.Execution;
 using Lokad.Utf8Regex.Internal.Input;
 
 namespace Lokad.Utf8Regex.Internal.FrontEnd;
@@ -36,12 +37,15 @@ internal readonly ref struct Utf8ConstructionPattern
     {
         if (!IsUtf8) return;
         var budget = Utf8ConstructionScope.CurrentBudget;
-        for (var position = 0; position < Utf8.Length;)
+        // Validate the complete pattern or template before the grammar can
+        // report an earlier syntax error. Keep scalar boundaries and offsets
+        // while checking interruption between bounded blocks.
+        for (var offset = 0; offset < Utf8.Length;)
         {
             budget.Checkpoint();
-            if (Rune.DecodeFromUtf8(Utf8[position..], out _, out var consumed) != OperationStatus.Done)
-                throw Utf8Validation.CreateInvalidUtf8Exception(position);
-            position += consumed;
+            var count = Utf8SliceBufferWork.Utf8BlockLength(Utf8[offset..]);
+            Utf8Validation.ThrowIfInvalidOnly(Utf8.Slice(offset, count), offset);
+            offset += count;
         }
         budget.Checkpoint();
     }

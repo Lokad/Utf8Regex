@@ -54,11 +54,17 @@ public sealed class PythonReNativeReplacementParserTests
     [InlineData(new byte[] { 0xc0, 0x80 })]
     public void StrictValidationIncludesTheTailBeforeTemplateGrammar(byte[] malformed)
     {
-        byte[] template = [.. "é😀\\q"u8, .. malformed];
         using var owner = Utf8ConstructionScope.Enter();
         var before = owner.Budget.ReservedBytes;
-        Assert.Throws<ArgumentException>(() => PythonReReplacementParser.Parse(template.AsSpan(), 2, Names));
-        Assert.Equal(before, owner.Budget.ReservedBytes);
+        foreach (var padding in new[] { 0, 4087 })
+        {
+            byte[] template = [.. Encoding.UTF8.GetBytes(new string('x', padding)), .. "é😀\\q"u8, .. malformed];
+            var failure = Assert.Throws<ArgumentException>(() =>
+                PythonReReplacementParser.Parse(template.AsSpan(), 2, Names));
+            Assert.Equal("byteOffset", failure.ParamName);
+            Assert.Contains($"byte offset {template.Length - malformed.Length}.", failure.Message, StringComparison.Ordinal);
+            Assert.Equal(before, owner.Budget.ReservedBytes);
+        }
     }
 
     [Fact]

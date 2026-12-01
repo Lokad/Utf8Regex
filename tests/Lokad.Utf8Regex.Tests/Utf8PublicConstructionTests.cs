@@ -178,6 +178,25 @@ public sealed class Utf8PublicConstructionTests
         Assert.False(Utf8ConstructionScope.IsActive);
     }
 
+    [Theory]
+    [InlineData(4093)] [InlineData(4094)] [InlineData(4095)] [InlineData(4096)]
+    public void NativePatternReportsMalformedScalarBeforeSyntaxErrors(int offset)
+    {
+        var pattern = new byte[offset + 4];
+        pattern.AsSpan(0, offset).Fill((byte)'a');
+        pattern[0] = (byte)'*';
+        "😀"u8.CopyTo(pattern.AsSpan(offset));
+
+        var syntax = Assert.ThrowsAny<ArgumentException>(() => Utf8Regex.Compile(pattern));
+        Assert.NotEqual("byteOffset", syntax.ParamName);
+
+        pattern[^1] = (byte)'a';
+        var malformed = Assert.Throws<ArgumentException>(() => Utf8Regex.Compile(pattern));
+        Assert.Equal("byteOffset", malformed.ParamName);
+        Assert.Contains($"byte offset {offset}.", malformed.Message, StringComparison.Ordinal);
+        Assert.False(Utf8ConstructionScope.IsActive);
+    }
+
     [Fact]
     public void DeadlineSpansConstructionAndDoesNotPublishAnExpiredExpression()
     {
