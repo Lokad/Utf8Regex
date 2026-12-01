@@ -232,7 +232,7 @@ internal static partial class Utf8SliceRunner
     }
 
     private static Utf8SliceSearchOutcome FindTerminalDecimalWithOptionalFraction(ReadOnlySpan<byte> input,
-        int start, ref Utf8SliceInvocation invocation, bool existenceOnly)
+        int start, ref Utf8SliceInvocation invocation, bool existenceOnly, bool admitCursorRange)
     {
         var breach = TrySeekDecimalStart(input, ref start, ref invocation);
         if (breach != Utf8ExecutionLimitKind.None) return new(false, -1, -1, breach);
@@ -253,7 +253,10 @@ internal static partial class Utf8SliceRunner
             }
         }
 
-        breach = invocation.CheckInput();
+        // A complete cursor hit checks the deadline again when acquiring
+        // its group-zero result range. Search completion still checks misses.
+        breach = start >= 0 && admitCursorRange && invocation.CheckpointHook is null
+            ? invocation.CheckBoundedProgress() : invocation.CheckInput();
         invocation.Budget.ThrowIfCancellationRequested();
         return start >= 0 && breach == Utf8ExecutionLimitKind.None
             ? new(true, start, end, breach) : new(false, -1, -1, breach);

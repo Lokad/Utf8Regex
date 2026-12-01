@@ -146,7 +146,7 @@ public sealed class Utf8RegexMatchCursor : IDisposable
                         collectHistory, ref _workspace, ref _invocation, in _regex!.SearchPlan,
                         requiredLiteralContinuation: _regex.RequiredLiteralContinuation,
                         requiredLiteralTerminalSuffix: _regex.RequiredLiteralTerminalSuffix,
-                        requiredLiteralOptionalRun: _regex.RequiredLiteralOptionalRun);
+                        requiredLiteralOptionalRun: _regex.RequiredLiteralOptionalRun, admitCursorRange: true);
             }
             if (outcome.Breach != Utf8ExecutionLimitKind.None) throw _invocation.Budget.CreateResourceFailure();
             if (!outcome.Found)
