@@ -438,6 +438,13 @@ internal static class Utf8OwnedTreeParser
 
                     if (IsLiteralChar(character))
                     {
+                        if (char.IsAsciiLetterOrDigit(character) && (state.Options & RegexOptions.IgnoreCase) == 0 &&
+                            state.Position + 1 < state.Pattern.Length && char.IsAsciiLetterOrDigit(state.Pattern[state.Position + 1]))
+                        {
+                            AppendAsciiRun(ref run, ref state);
+                            continue;
+                        }
+
                         var nextPosition = state.Position;
                         var scalar = state.Pattern.ReadScalar(ref nextPosition);
                         if (scalar > 0xffff)
@@ -662,6 +669,21 @@ internal static class Utf8OwnedTreeParser
             children.Add(child);
             frame.FirstNode = null;
             frame.Nodes = children;
+        }
+
+        static void AppendAsciiRun(ref OwnedLiteralRun run, ref ParserState state)
+        {
+            // These bytes cannot open grammar or change lexical options.
+            // The caller has already checked interruption and two letters or digits.
+            var start = state.Position;
+            var limit = Math.Min(64, state.Pattern.Length - start);
+            var length = 2;
+            while (length < limit && char.IsAsciiLetterOrDigit(state.Pattern[start + length])) length++;
+
+            var target = OwnedLiteralRun.ForAppend(ref run, state);
+            if (state.Pattern.IsUtf8) target.AppendUtf8(state.Pattern.Utf8.Slice(start, length));
+            else target.AppendText(state.Pattern.Text.AsSpan(start, length));
+            state.Position += length;
         }
 
         static void FlushRun(in ParserState state, ref OwnedParseFrame frame, OwnedLiteralRun run)
@@ -3578,6 +3600,7 @@ internal static class Utf8OwnedTreeParser
                 AppendScalar(scalar.Value); position += consumed;
             }
         }
+        internal void AppendText(ReadOnlySpan<char> text) => _text!.Append(text);
         internal void AppendUtf8(ReadOnlySpan<byte> bytes) => _utf8!.AddRange(bytes);
         internal int TakeLastScalar()
         {

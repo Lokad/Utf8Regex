@@ -16,6 +16,26 @@ public sealed class Utf8ScopedPatternBehaviorTests
     };
 
     [Theory]
+    [InlineData(63)] [InlineData(64)] [InlineData(65)]
+    public void AsciiRunKeepsItsLastAtomAndFollowingLexicalOptions(int runLength)
+    {
+        var prefix = new string('a', runLength - 1);
+        var pattern = prefix + @"x{2}\x23(?i:yz)(?-i:cd)";
+        var subject = Encoding.UTF8.GetBytes("é" + prefix + "xx#YZcd");
+        var single = Encoding.UTF8.GetBytes(prefix + "x#YZcd");
+        var wrongCase = Encoding.UTF8.GetBytes(prefix + "xx#YZCD");
+
+        using var text = Utf8Regex.Compile(pattern, RegexOptions.CultureInvariant);
+        using var bytes = Utf8Regex.Compile(Encoding.UTF8.GetBytes(pattern), RegexOptions.CultureInvariant);
+        foreach (var regex in new[] { text, bytes })
+        {
+            Assert.Equal(new Utf8CaptureRange(2, subject.Length), regex.Match(subject));
+            Assert.False(regex.IsMatch(single));
+            Assert.False(regex.IsMatch(wrongCase));
+        }
+    }
+
+    [Theory]
     [InlineData("(?i:[ab]){2}|(?:a.)", RegexOptions.CultureInvariant)]
     [InlineData("(?m:\\d){2}|(?:a.)", RegexOptions.CultureInvariant)]
     [InlineData("(?n:a){2}|(?:a.)", RegexOptions.CultureInvariant)]
