@@ -198,8 +198,7 @@ internal static class Utf8OwnedTreeSliceLowerer
             }
             if (node is { M: 0, N: 1 } && body.Kind is Utf8TreeNodeKind.Concatenate or Utf8TreeNodeKind.Alternate)
             {
-                // The staged optional uses the existing fork and, for lazy
-                // priority, one jump. The surrounding sequence can stream.
+                // An optional group uses a fork and, for lazy priority, a jump.
                 instructions += node.Kind == Utf8TreeNodeKind.Lazyloop ? 2 : 1;
             }
             else if (node is { Kind: Utf8TreeNodeKind.Loop, M: 2 or 3 } && node.M == node.N)

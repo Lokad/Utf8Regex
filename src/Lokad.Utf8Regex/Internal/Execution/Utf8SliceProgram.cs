@@ -1908,7 +1908,12 @@ internal static class Utf8SliceLowerer
             if (measureWidth) byteFacts.Enter(node, depth);
             if (node.ChildCount == 0 || node.Kind is Utf8TreeNodeKind.Loop or Utf8TreeNodeKind.Lazyloop)
             {
-                if (!EmitOwnedTerm(node, catalog, arena, measureWidth, out nodeWidth, out empty)) return false;
+                if (node is { Kind: Utf8TreeNodeKind.Loop or Utf8TreeNodeKind.Lazyloop, M: 0, N: 1, ChildCount: 1 })
+                {
+                    empty = true;
+                    if (!EmitOwnedOptional(node, catalog, arena, depth, measureWidth, out nodeWidth)) return false;
+                }
+                else if (!EmitOwnedTerm(node, catalog, arena, measureWidth, out nodeWidth, out empty)) return false;
                 if (measureWidth) byteFacts.Observe(node, depth, nodeWidth);
                 return true;
             }
@@ -1972,6 +1977,16 @@ internal static class Utf8SliceLowerer
             var fork = Instructions.Count;
             Emit(new(Utf8SliceInstructionKind.Fork, 0, 0, 0, 0));
             return fork;
+        }
+
+        private int StartOptionalBranch(bool lazy)
+        {
+            var fork = StartBranch(hasNext: true);
+            if (!lazy) return fork;
+            var skip = Instructions.Count;
+            Emit(new(Utf8SliceInstructionKind.Jump, 0, 0, 0, 0));
+            Patch(fork, Instructions.Count);
+            return skip;
         }
 
         private void CloseBranch(int fork, ref int jump)
@@ -2056,6 +2071,33 @@ internal static class Utf8SliceLowerer
             if (measureSubtree) width = subtreeFacts.Width;
             canMatchEmpty = node.Facts.CanMatchEmpty;
             return EmitBoundedNode(node);
+        }
+
+        private bool EmitOwnedOptional(Utf8TreeNode term, Utf8CaptureCatalog catalog, Utf8ConstructionArena arena,
+            int depth, bool measureWidth, out Utf8OwnedFindOptimizations.ByteWidth nodeWidth)
+        {
+            var body = term.Child(0);
+            if (body.Kind == Utf8TreeNodeKind.Group) body = body.Child(0);
+            // A skipped branch contributes no fixed prefix or required leaf.
+            var facts = measureWidth ? new Utf8OwnedFindOptimizations.ByteFacts(selectFixedLiteral: false) : default;
+            nodeWidth = default;
+            Budget.EnterDepth();
+            try
+            {
+                Budget.Checkpoint();
+                var exit = StartOptionalBranch(term.Kind == Utf8TreeNodeKind.Lazyloop);
+                if (!EmitOwnedNode(body, catalog, arena, depth + 1, ref facts, out var bodyWidth, out _)) return false;
+                Budget.Checkpoint();
+                Patch(exit, Instructions.Count);
+                if (measureWidth)
+                {
+                    var width = new Utf8OwnedFindOptimizations.WidthAccumulator(term.Kind);
+                    width.AddChild(term.Kind, 1, bodyWidth);
+                    nodeWidth = width.Complete(term);
+                }
+                return true;
+            }
+            finally { Budget.LeaveDepth(); }
         }
 
         private bool EmitOwnedCounterRepeat(Utf8TreeNode term, Utf8SliceNode atom)
@@ -2366,19 +2408,12 @@ internal static class Utf8SliceLowerer
                     {
                         if (frame.Stage == 0)
                         {
-                            frame.Mark = Instructions.Count;
-                            Emit(new(Utf8SliceInstructionKind.Fork, 0, 0, 0, 0));
-                            if (repeat.Lazy)
-                            {
-                                frame.Jump = Instructions.Count;
-                                Emit(new(Utf8SliceInstructionKind.Jump, 0, 0, 0, 0));
-                                Patch(frame.Mark, Instructions.Count);
-                            }
+                            frame.Mark = StartOptionalBranch(repeat.Lazy);
                             frame.Stage = 1;
                             request = new(repeat.Body, false, MirrorExecute);
                             return true;
                         }
-                        Patch(repeat.Lazy ? frame.Jump : frame.Mark, Instructions.Count);
+                        Patch(frame.Mark, Instructions.Count);
                         break;
                     }
                     if (frame.Stage == 0)
