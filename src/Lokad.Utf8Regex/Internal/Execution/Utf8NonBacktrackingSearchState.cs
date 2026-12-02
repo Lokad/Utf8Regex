@@ -38,13 +38,12 @@ internal sealed class Utf8NonBacktrackingSearchState
         Utf8SliceInstructionKind.CaptureStart or Utf8SliceInstructionKind.CaptureEnd or
         Utf8SliceInstructionKind.Anchor or Utf8SliceInstructionKind.Boundary;
 
-    internal static int[] BuildEpsilonOrder(Span<Utf8SliceInstruction> instructions, out ulong[] ancestors,
+    internal static int[] BuildEpsilonOrder(Span<Utf8SliceInstruction> instructions, Utf8ConstructionBudget budget, out ulong[] ancestors,
         out (ulong[] Closures, byte[] Leaves, uint Conditions) ordered)
     {
         ancestors = [];
         ordered = ([], [], 0);
-        using var construction = Utf8ConstructionScope.Enter();
-        var budget = construction.Budget;
+        // The enclosing lowering owns rollback for all published tables.
         var wide = instructions.Length > 64;
         var colorStorage = wide ? budget.AllocateArray<byte>(instructions.Length, false) : [];
         Span<byte> colors = wide ? colorStorage : stackalloc byte[instructions.Length];
@@ -149,7 +148,6 @@ internal sealed class Utf8NonBacktrackingSearchState
                 result = kept == 0 ? [] : budget.AllocateArray<int>(kept, false);
                 order[..kept].CopyTo(result);
             }
-            construction.Complete();
             return result;
         }
         finally

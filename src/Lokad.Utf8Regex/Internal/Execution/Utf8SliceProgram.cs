@@ -1628,7 +1628,7 @@ internal static class Utf8SliceLowerer
             isRoot && lowerer.HasCounterlessAlternationLoop && lowerer.RepeatCount == 0 &&
             Utf8SliceRunner.CanPrepareOrdinaryOrderedSearch(instructions, lowerer.Budget);
         var epsilonOrder = prepareEpsilon
-            ? Utf8NonBacktrackingSearchState.BuildEpsilonOrder(instructions, out epsilonAncestors, out ordered)
+            ? Utf8NonBacktrackingSearchState.BuildEpsilonOrder(instructions, lowerer.Budget, out epsilonAncestors, out ordered)
             : isRoot && lowerer.RepeatCount != 0 && (lowerer.HasAlternation || prepareUnbranchedSearch)
                 ? Utf8SliceRunner.BuildOrdinaryRepeatClosures(instructions, lowerer.HasAlternation,
                     lowerer.Budget, out epsilonAncestors, out ordered)

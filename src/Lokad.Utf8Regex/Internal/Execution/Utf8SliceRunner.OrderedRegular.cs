@@ -102,7 +102,7 @@ internal static partial class Utf8SliceRunner
             if (single) pc = exit;
         }
         return CanPrepareOrdinaryOrderedSearch(projected, budget)
-            ? Utf8NonBacktrackingSearchState.BuildEpsilonOrder(projected, out ancestors, out ordered) : [];
+            ? Utf8NonBacktrackingSearchState.BuildEpsilonOrder(projected, budget, out ancestors, out ordered) : [];
     }
 
     private static bool HasLeadingUnboundedRepeatBeforeClass(ReadOnlySpan<Utf8SliceInstruction> code, Utf8ConstructionBudget budget)
