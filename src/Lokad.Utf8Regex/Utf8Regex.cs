@@ -320,7 +320,21 @@ public sealed partial class Utf8Regex : IDisposable
     private bool IsMatchCore(ReadOnlySpan<byte> input, CancellationToken cancellationToken)
     {
         if (HasFiniteExecutionLimits || !_preparedRegex.HasLiteralPlan)
-            return OwnedSliceIsMatch(input, _ownedSliceProgram, cancellationToken);
+        {
+            var program = _ownedSliceProgram;
+            // An eager proof at absolute byte zero already resolves this short
+            // Boolean operation. Controlled calls still use their invocation.
+            if (program.EmittedMatch is { } emitted &&
+                input.Length <= Utf8SliceRunner.ShortSingleOriginProofInputLimit &&
+                !HasFiniteExecutionLimits && !cancellationToken.CanBeCanceled &&
+                MatchTimeout == Regex.InfiniteMatchTimeout &&
+                program.Instructions[0] is { Kind: Utf8SliceInstructionKind.Anchor,
+                    A: (int)Utf8SliceAnchorKind.Beginning, B: 0, C: 0, D: 1 } &&
+                Utf8SearchDiagnosticsSession.Current is null &&
+                emitted(input) is var end && end != Utf8BoundedProgramEmitter.Incomplete)
+                return end >= 0;
+            return OwnedSliceIsMatch(input, program, cancellationToken);
+        }
         return IsMatchLiteral(input, cancellationToken);
     }
 
