@@ -164,6 +164,14 @@ internal static class Utf8OwnedTreeSliceLowerer
         if (depth == 0) return false;
         if (node is { Kind: Utf8TreeNodeKind.Capture, M: > 0, N: < 0, ChildCount: 1 })
             return CanStream(node.Child(0), budget, depth - 1, ref remaining);
+        if (node is { Kind: Utf8TreeNodeKind.Loop, M: 2 or 3, ChildCount: 1 } && node.M == node.N)
+        {
+            // The converted repeat retains its original concatenation shortcuts.
+            var body = node.Child(0);
+            return body is { Kind: Utf8TreeNodeKind.Group, ChildCount: 1 }
+                ? depth > 1 && remaining-- != 0 && CanStream(body.Child(0), budget, depth - 2, ref remaining)
+                : CanStream(body, budget, depth - 1, ref remaining);
+        }
         if (node.Kind is not (Utf8TreeNodeKind.Concatenate or Utf8TreeNodeKind.Alternate) ||
             node.ChildCount is < 2 or > 8) return false;
         // The general emitter can replace these alternatives with a set.
@@ -196,7 +204,7 @@ internal static class Utf8OwnedTreeSliceLowerer
         return TryConvertRoot(root, catalog, arena, caseBehavior, ref hasBalancing, ref hasCaptureWritingLazyRange, ref byteFacts);
     }
 
-    private static Utf8SliceNode? TryConvertRoot(Utf8TreeNode root, Utf8CaptureCatalog catalog,
+    internal static Utf8SliceNode? TryConvertRoot(Utf8TreeNode root, Utf8CaptureCatalog catalog,
         Utf8ConstructionArena arena, Utf8ScalarCaseBehavior caseBehavior, ref bool hasBalancing,
         ref bool hasCaptureWritingLazyRange, ref Utf8OwnedFindOptimizations.ByteFacts byteFacts)
     {

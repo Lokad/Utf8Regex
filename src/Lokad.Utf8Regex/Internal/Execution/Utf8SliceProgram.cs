@@ -1880,7 +1880,7 @@ internal static class Utf8SliceLowerer
         }
 
         // Eligibility bounds recursion and admits only forward ordinary
-        // sequences, choices, captures, and their scalar leaves.
+        // sequences, choices, captures, and small fixed repeat subtrees.
         internal bool EmitOwnedNode(Utf8TreeNode node, Utf8CaptureCatalog catalog, Utf8ConstructionArena arena,
             int depth, ref Utf8OwnedFindOptimizations.ByteFacts byteFacts,
             out Utf8OwnedFindOptimizations.ByteWidth nodeWidth, out bool empty)
@@ -1889,7 +1889,7 @@ internal static class Utf8SliceLowerer
             var width = new Utf8OwnedFindOptimizations.WidthAccumulator(node.Kind);
             nodeWidth = default;
             if (measureWidth) byteFacts.Enter(node, depth);
-            if (node.ChildCount == 0)
+            if (node.ChildCount == 0 || node.Kind == Utf8TreeNodeKind.Loop)
             {
                 if (!EmitOwnedTerm(node, catalog, arena, measureWidth, out nodeWidth, out empty)) return false;
                 if (measureWidth) byteFacts.Observe(node, depth, nodeWidth);
@@ -2012,7 +2012,9 @@ internal static class Utf8SliceLowerer
                 }
             }
 
-            if (measureWidth) width = new Utf8OwnedFindOptimizations.WidthAccumulator(term.Kind).Complete(term);
+            var measureSubtree = measureWidth && term.ChildCount != 0;
+            if (measureWidth && !measureSubtree)
+                width = new Utf8OwnedFindOptimizations.WidthAccumulator(term.Kind).Complete(term);
             if (term.Kind == Utf8TreeNodeKind.One)
             {
                 EmitLiteral(term.Ch, term.MatchCaseInsensitive);
@@ -2021,10 +2023,19 @@ internal static class Utf8SliceLowerer
 
             var hasBalancing = false;
             var hasCaptureWritingLazyRange = false;
+            // A repeat is one prefix atom. Only its total width escapes the
+            // staged subtree, which keeps its own conversion depth.
+            var subtreeFacts = measureSubtree ? new Utf8OwnedFindOptimizations.ByteFacts(selectFixedLiteral: false) : default;
             var node = Utf8OwnedTreeSliceLowerer.TryConvertRoot(term, catalog, arena, CaseBehavior,
-                ref hasBalancing, ref hasCaptureWritingLazyRange);
+                ref hasBalancing, ref hasCaptureWritingLazyRange, ref subtreeFacts);
             if (node is null) return false;
+            if (measureSubtree) width = subtreeFacts.Width;
             canMatchEmpty = node.Facts.CanMatchEmpty;
+            return EmitBoundedNode(node);
+        }
+
+        private bool EmitBoundedNode(Utf8SliceNode node)
+        {
             var frame = new EmissionFrame(node, false, false, this, null);
             Budget.EnterDepth();
             try
@@ -2033,19 +2044,15 @@ internal static class Utf8SliceLowerer
                 {
                     Budget.Checkpoint();
                     if (!Advance(ref frame, out var request)) return !Failed;
-                    // A supported repeat has one consuming scalar atom.
-                    Budget.EnterDepth();
-                    try
-                    {
-                        Budget.Checkpoint();
-                        var atom = new EmissionFrame(request.Node, false, false, this, null);
-                        if (Advance(ref atom, out _))
-                            throw new InvalidOperationException("A flat repeat must emit one atom.");
-                    }
-                    finally { Budget.LeaveDepth(); }
+                    // Shape admission bounds recursion and excludes assertions.
+                    if (!EmitBoundedNode(request.Node)) return false;
                 }
             }
-            finally { Budget.LeaveDepth(); }
+            finally
+            {
+                frame.Scratch?.Dispose();
+                Budget.LeaveDepth();
+            }
         }
 
         private void EmitUnfoldedAsciiRun(object source, int count)
