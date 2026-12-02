@@ -1995,8 +1995,13 @@ internal static class Utf8SliceLowerer
             Emit(new(Utf8SliceInstructionKind.Set, maskIndex, negated ? 1 : 0, folded ? 1 : 0, range));
         }
 
-        private byte[] PrepareOwnedAsciiMask(AsciiCharClass ascii, Utf8ConstructionArena arena)
+        private byte[]? PrepareOwnedAsciiMask(Utf8ScalarClass scalar, Utf8ConstructionArena arena)
         {
+            var sharedMask = scalar.TryGetFixedAsciiSet()?.Mask16;
+            AsciiCharClass ascii = default;
+            if (sharedMask is null && !Utf8ScalarAsciiProjector.TryProjectPositiveAsciiDefinition(scalar, out ascii))
+                return null;
+
             // The most recent table is already owned and immutable. This
             // also keeps the existing consecutive-ordinal reuse in effect.
             Budget.Checkpoint();
@@ -2006,10 +2011,13 @@ internal static class Utf8SliceLowerer
                 Utf8ConstructionBuffer<byte[]> { Count: > 0 } tables => tables[tables.Count - 1],
                 _ => null,
             };
-            if (previous is not null && BinaryPrimitives.ReadUInt64LittleEndian(previous) == ascii.LowMask &&
-                BinaryPrimitives.ReadUInt64LittleEndian(previous.AsSpan(8)) == ascii.HighMask)
+            if (previous is not null && (sharedMask is not null
+                ? previous.AsSpan().SequenceEqual(sharedMask)
+                : BinaryPrimitives.ReadUInt64LittleEndian(previous) == ascii.LowMask &&
+                  BinaryPrimitives.ReadUInt64LittleEndian(previous.AsSpan(8)) == ascii.HighMask))
                 return previous;
 
+            if (sharedMask is not null) return sharedMask;
             var mask = arena.Allocate<byte>(16, true);
             BinaryPrimitives.WriteUInt64LittleEndian(mask, ascii.LowMask);
             BinaryPrimitives.WriteUInt64LittleEndian(mask.AsSpan(8), ascii.HighMask);
@@ -2253,9 +2261,8 @@ internal static class Utf8SliceLowerer
             {
                 var data = scalar.Data;
                 if (!term.MatchCaseInsensitive && data is [0, > 0, 0, .., <= 128] &&
-                    Utf8ScalarAsciiProjector.TryProjectPositiveAsciiDefinition(scalar, out var ascii))
+                    PrepareOwnedAsciiMask(scalar, arena) is { } mask)
                 {
-                    var mask = PrepareOwnedAsciiMask(ascii, arena);
                     if (term.Kind == Utf8TreeNodeKind.Set)
                     {
                         EmitBoundedAsciiSet(mask);

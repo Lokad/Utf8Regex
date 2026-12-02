@@ -72,6 +72,39 @@ internal sealed class Utf8ScalarClass
         return (uint)index < 26 ? InvariantAsciiLiterals.Entries[index].Set : null;
     }
 
+    internal Utf8SliceNode.SetNode? TryGetFixedAsciiSet() => GetFixedAscii(_data).Set;
+
+    private static (Utf8ScalarClass? Definition, Utf8SliceNode.SetNode? Set) GetFixedAscii(ReadOnlySpan<int> data) =>
+        data switch
+        {
+            [0, 2, 0, '0', '9' + 1] => FixedAsciiClasses.Decimal,
+            [0, 2, 0, 'A', 'Z' + 1] => FixedAsciiClasses.Upper,
+            [0, 2, 0, 'a', 'z' + 1] => FixedAsciiClasses.Lower,
+            [0, 4, 0, 'A', 'Z' + 1, 'a', 'z' + 1] => FixedAsciiClasses.Letters,
+            [0, 6, 0, '0', '9' + 1, 'A', 'Z' + 1, 'a', 'z' + 1] => FixedAsciiClasses.Alphanumeric,
+            _ => default,
+        };
+
+    // Both representations are immutable. Only the emitted table of references
+    // belongs to the individual program.
+    private static class FixedAsciiClasses
+    {
+        internal static readonly (Utf8ScalarClass, Utf8SliceNode.SetNode) Decimal = Create([0, 2, 0, '0', '9' + 1]);
+        internal static readonly (Utf8ScalarClass, Utf8SliceNode.SetNode) Upper = Create([0, 2, 0, 'A', 'Z' + 1]);
+        internal static readonly (Utf8ScalarClass, Utf8SliceNode.SetNode) Lower = Create([0, 2, 0, 'a', 'z' + 1]);
+        internal static readonly (Utf8ScalarClass, Utf8SliceNode.SetNode) Letters = Create([0, 4, 0, 'A', 'Z' + 1, 'a', 'z' + 1]);
+        internal static readonly (Utf8ScalarClass, Utf8SliceNode.SetNode) Alphanumeric = Create([0, 6, 0, '0', '9' + 1, 'A', 'Z' + 1, 'a', 'z' + 1]);
+
+        private static (Utf8ScalarClass, Utf8SliceNode.SetNode) Create(int[] data)
+        {
+            var mask = new byte[16];
+            for (var range = 3; range < data.Length; range += 2)
+            for (var value = data[range]; value < data[range + 1]; value++)
+                mask[value >> 3] |= (byte)(1 << (value & 7));
+            return (new(data), new(mask, false, [], false));
+        }
+    }
+
     // The invariant table owns both shapes. The node's mask is read-only
     // throughout emission and matching. Each pattern admits its references.
     private static class InvariantAsciiLiterals
@@ -118,6 +151,11 @@ internal sealed class Utf8ScalarClass
     internal static Utf8ScalarClass Create(ReadOnlySpan<int> data)
     {
         var budget = Utf8ConstructionScope.CurrentBudget;
+        if (GetFixedAscii(data).Definition is { } definition)
+        {
+            budget.Checkpoint();
+            return definition;
+        }
         var payload = budget.AllocateArray<int>(data.Length, false);
         try
         {

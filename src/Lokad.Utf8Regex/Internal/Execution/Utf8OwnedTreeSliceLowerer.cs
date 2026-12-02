@@ -617,6 +617,11 @@ internal static class Utf8OwnedTreeSliceLowerer
             if (foldCase && caseBehavior == Utf8ScalarCaseBehavior.Invariant &&
                 scalarClass.TryGetInvariantLiteralSet() is { } literalSet)
                 return literalSet;
+            if (!foldCase && scalarClass.TryGetFixedAsciiSet() is { } fixedSet)
+            {
+                arena.Budget.Checkpoint();
+                return fixedSet;
+            }
 
             var data = scalarClass.Data;
             if (data.SequenceEqual([0, 2, 0, 0, 0x110000])) return new Utf8SliceNode.DotNode(true);
