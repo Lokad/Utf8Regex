@@ -103,7 +103,7 @@ public sealed class Utf8SliceLoweringContinuationTests
     [Theory]
     [InlineData(0)]
     [InlineData(2)]
-    public void DeepFactWrappersObserveCancellationBeforeAllocatingLoweringFrames(int shape)
+    public void CanceledDeepLoweringRestoresDepthWithoutAllocatingFrameStorage(int shape)
     {
         var root = Deep(128, shape, new Utf8SliceNode.LiteralNode('é', false));
         using var source = new CancellationTokenSource();
@@ -112,11 +112,7 @@ public sealed class Utf8SliceLoweringContinuationTests
         var parent = budget.AllocateArray<byte>(1, false);
         var held = budget.ReservedBytes;
         budget.CancellationToken = source.Token;
-        var checkpoints = 0;
-        budget.CheckpointHook = () =>
-        {
-            if (budget.ReservedBytes == held && ++checkpoints == 8) source.Cancel();
-        };
+        source.Cancel();
 
         var error = Assert.Throws<OperationCanceledException>(() => Utf8SliceLowerer.Lower(root, null, false, false, false));
 
@@ -125,6 +121,29 @@ public sealed class Utf8SliceLoweringContinuationTests
         Assert.Equal(held, budget.ReservedBytes);
         Assert.Equal(0UL, budget.Depth);
         budget.ReleaseArray(parent, false);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void WideCompositeFactsObserveConstructionCancellation(bool alternate)
+    {
+        var children = new Utf8SliceNode[1024];
+        Array.Fill(children, new Utf8SliceNode.LiteralNode('é', false));
+        using var source = new CancellationTokenSource();
+        using var owner = Utf8ConstructionScope.Enter();
+        var budget = owner.Budget;
+        budget.CancellationToken = source.Token;
+        var checkpoints = 0;
+        budget.CheckpointHook = () => { if (++checkpoints == 8) source.Cancel(); };
+
+        var error = Assert.Throws<OperationCanceledException>(() => alternate
+            ? (Utf8SliceNode)new Utf8SliceNode.AlternationNode(children)
+            : new Utf8SliceNode.ConcatNode(children));
+
+        Assert.Equal(source.Token, error.CancellationToken);
+        Assert.Equal(0UL, budget.ReservedBytes);
+        Assert.Equal(0UL, budget.Depth);
     }
 
     [Theory]

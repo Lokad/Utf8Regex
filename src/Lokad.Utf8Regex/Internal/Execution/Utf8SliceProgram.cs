@@ -42,6 +42,125 @@ internal enum Utf8SliceAnchorKind : byte
 /// <summary>Immutable scalar node lowered into a slice program.</summary>
 internal abstract record Utf8SliceNode
 {
+    internal enum EmissionShape : byte
+    {
+        Other,
+        Atom,
+        AtomRepeat,
+        ShortSequence,
+        ShortRepeatSequence,
+        NestedRepeatSequence,
+    }
+
+    // IsZeroWidth is used by NonBacktracking expansion. The other facts are
+    // identical across modes. Composite nodes take ownership of filled arrays.
+    internal readonly record struct NodeFacts(bool CanMatchEmpty, bool IsZeroWidth, EmissionShape Shape,
+        int Minimum, int Maximum);
+
+    internal virtual NodeFacts Facts => this switch
+    {
+        LiteralNode literal => LiteralFacts(literal),
+        LiteralRunNode run => new(run.ScalarCount == 0, run.MaximumBytes == 0, EmissionShape.Atom,
+            run.MinimumBytes, run.MaximumBytes),
+        EmptyNode or AnchorNode or BoundaryNode => new(true, true, EmissionShape.Atom, 0, 0),
+        FailNode => new(false, true, EmissionShape.Atom, 0, int.MaxValue),
+        SetNode set => new(false, false, EmissionShape.Atom, 1,
+            set.Negated || set.FoldCase || set.Members.Length != 0 ? 4 : 1),
+        DotNode or ShorthandNode or CategorySetNode => new(false, false, EmissionShape.Atom, 1, 4),
+        BackrefNode => new(true, false, EmissionShape.Atom, 0, int.MaxValue),
+        LookaheadNode or LookbehindNode => new(true, true, EmissionShape.Other, 0, 0),
+        _ => new(false, false, EmissionShape.Other, 0, int.MaxValue),
+    };
+
+    private static NodeFacts LiteralFacts(LiteralNode literal)
+    {
+        if (!Rune.IsValid(literal.Value)) return new(false, true, EmissionShape.Atom, 0, 0);
+        var width = literal.Value < 0x80 ? 1 : literal.Value < 0x800 ? 2 : literal.Value < 0x10000 ? 3 : 4;
+        return literal.FoldCase ? new(false, false, EmissionShape.Atom, 1, 4)
+            : new(false, false, EmissionShape.Atom, width, width);
+    }
+
+    private static NodeFacts RepeatFacts(Utf8SliceNode body, long minimum, long maximum)
+    {
+        var fact = body.Facts;
+        var shape = fact.Shape == EmissionShape.Atom && body is not (CaptureNode or AtomicNode)
+            ? EmissionShape.AtomRepeat : EmissionShape.Other;
+        return new(minimum == 0 || fact.CanMatchEmpty, maximum == 0 || fact.IsZeroWidth, shape,
+            SaturateWidth((long)fact.Minimum * minimum), maximum == long.MaxValue || fact.Maximum == int.MaxValue
+                ? int.MaxValue : SaturateWidth((long)fact.Maximum * maximum));
+    }
+
+    private static NodeFacts SequenceFacts(Utf8SliceNode[] children)
+    {
+        var empty = true;
+        var zero = true;
+        var shallow = true;
+        var bounded = children.Length <= 8;
+        var atomRepeat = false;
+        var wrappedRepeat = false;
+        long minimum = 0, maximum = 0;
+        foreach (var child in children)
+        {
+            Utf8ConstructionScope.Checkpoint();
+            var fact = child.Facts;
+            empty &= fact.CanMatchEmpty;
+            zero &= fact.IsZeroWidth;
+            minimum += fact.Minimum;
+            maximum += fact.Maximum;
+
+            // Preserve the emitter's pre-existing three-frame spill hint for
+            // a small sequence with one nested capture or atomic sequence.
+            switch (fact.Shape)
+            {
+                case EmissionShape.Atom:
+                    break;
+                case EmissionShape.AtomRepeat:
+                    atomRepeat = true;
+                    break;
+                case EmissionShape.ShortRepeatSequence:
+                    wrappedRepeat |= child is CaptureNode or AtomicNode;
+                    goto case EmissionShape.ShortSequence;
+                case EmissionShape.ShortSequence:
+                    shallow = false;
+                    break;
+                default:
+                    bounded = false;
+                    break;
+            }
+        }
+        var shape = EmissionShape.Other;
+        if (bounded)
+        {
+            if (shallow) shape = atomRepeat ? EmissionShape.ShortRepeatSequence : EmissionShape.ShortSequence;
+            else if (wrappedRepeat) shape = EmissionShape.NestedRepeatSequence;
+        }
+        return new(empty, zero, shape, SaturateWidth(minimum), SaturateWidth(maximum));
+    }
+
+    private static NodeFacts AlternativeFacts(Utf8SliceNode[] branches)
+    {
+        var empty = false;
+        var zero = true;
+        var minimum = int.MaxValue;
+        var maximum = 0;
+        foreach (var branch in branches)
+        {
+            Utf8ConstructionScope.Checkpoint();
+            var fact = branch.Facts;
+            empty |= fact.CanMatchEmpty;
+            zero &= fact.IsZeroWidth;
+            minimum = Math.Min(minimum, fact.Minimum);
+            maximum = Math.Max(maximum, fact.Maximum);
+        }
+        return new(empty, zero, EmissionShape.Other, branches.Length == 0 ? 0 : minimum, maximum);
+    }
+
+    private static NodeFacts ConditionalFacts(NodeFacts yes, NodeFacts no) =>
+        new(yes.CanMatchEmpty || no.CanMatchEmpty, yes.IsZeroWidth && no.IsZeroWidth, EmissionShape.Other,
+            Math.Min(yes.Minimum, no.Minimum), Math.Max(yes.Maximum, no.Maximum));
+
+    private static int SaturateWidth(long value) => value > int.MaxValue ? int.MaxValue : (int)value;
+
     internal sealed record EmptyNode() : Utf8SliceNode;
     internal sealed record FailNode() : Utf8SliceNode;
 
@@ -53,19 +172,36 @@ internal abstract record Utf8SliceNode
 
     internal sealed record SetNode(byte[] Mask16, bool Negated, Utf8SliceShorthand[] Members, bool FoldCase) : Utf8SliceNode;
 
-    internal sealed record ConcatNode(Utf8SliceNode[] Children) : Utf8SliceNode;
+    internal sealed record ConcatNode(Utf8SliceNode[] Children) : Utf8SliceNode
+    {
+        public Utf8SliceNode[] Children { get; } = Children;
+        internal override NodeFacts Facts { get; } = SequenceFacts(Children);
+    }
 
-    internal sealed record AlternationNode(Utf8SliceNode[] Branches) : Utf8SliceNode;
+    internal sealed record AlternationNode(Utf8SliceNode[] Branches) : Utf8SliceNode
+    {
+        public Utf8SliceNode[] Branches { get; } = Branches;
+        internal override NodeFacts Facts { get; } = AlternativeFacts(Branches);
+    }
 
     // Finite bounds fit uint below UINT_MAX; long.MaxValue alone means unbounded.
     internal sealed record RepeatNode(Utf8SliceNode Body, long Minimum, long Maximum, bool Lazy) : Utf8SliceNode
     {
+        public Utf8SliceNode Body { get; } = Body;
+        public long Minimum { get; } = Minimum;
+        public long Maximum { get; } = Maximum;
+        internal override NodeFacts Facts { get; } = RepeatFacts(Body, Minimum, Maximum);
+
         // Mandatory iterations need not participate in the optional loop's
         // zero-progress guard. Python's REPEAT/UNTIL distinction requires this.
         internal bool GuardEmptyAfterMinimum { get; init; }
     }
 
-    internal sealed record CaptureNode(int Slot, Utf8SliceNode Body) : Utf8SliceNode;
+    internal sealed record CaptureNode(int Slot, Utf8SliceNode Body) : Utf8SliceNode
+    {
+        public Utf8SliceNode Body { get; } = Body;
+        internal override NodeFacts Facts { get; } = Body.Facts;
+    }
 
     internal sealed record DotNode(bool MatchNewline) : Utf8SliceNode;
 
@@ -107,9 +243,24 @@ internal abstract record Utf8SliceNode
     {
         internal uint? ForwardScalarCount { get; init; }
     }
-    internal sealed record BalanceNode(int PopSlot, int CaptureSlot, Utf8SliceNode Body) : Utf8SliceNode;
-    internal sealed record AtomicNode(Utf8SliceNode Body) : Utf8SliceNode;
-    internal sealed record ConditionalNode(int TestSlot, Utf8SliceNode YesBody, Utf8SliceNode NoBody, Utf8SliceNode? TestBody) : Utf8SliceNode;
+    internal sealed record BalanceNode(int PopSlot, int CaptureSlot, Utf8SliceNode Body) : Utf8SliceNode
+    {
+        public Utf8SliceNode Body { get; } = Body;
+        internal override NodeFacts Facts { get; } = Body.Facts with { CanMatchEmpty = true, Shape = EmissionShape.Other };
+    }
+
+    internal sealed record AtomicNode(Utf8SliceNode Body) : Utf8SliceNode
+    {
+        public Utf8SliceNode Body { get; } = Body;
+        internal override NodeFacts Facts { get; } = Body.Facts;
+    }
+
+    internal sealed record ConditionalNode(int TestSlot, Utf8SliceNode YesBody, Utf8SliceNode NoBody, Utf8SliceNode? TestBody) : Utf8SliceNode
+    {
+        public Utf8SliceNode YesBody { get; } = YesBody;
+        public Utf8SliceNode NoBody { get; } = NoBody;
+        internal override NodeFacts Facts { get; } = ConditionalFacts(YesBody.Facts, NoBody.Facts);
+    }
 }
 
 /// <summary>Flat immutable instruction kinds for the owned slice runner.</summary>
@@ -1262,12 +1413,10 @@ internal static class Utf8SliceLowerer
         // rollback. Standalone lowering can fail inside a recoverable scope.
         using var construction = budget is null ? Utf8ConstructionScope.Enter() : null;
         budget ??= construction!.Budget;
-        using var facts = AnalyzeNodes(root, nonBacktracking, budget, out var directRootNullability, out var repeatDepth);
         const int localFrameCount = 5;
-        // A deeper proved repeat can still start with its known extent. The
-        // first five frames already have local storage on every route.
-        var spillCapacity = directRootNullability.HasValue && repeatDepth > 4 && !nonBacktracking &&
-            !budget.HasMemoryAllowance && budget.MaximumDepth - budget.Depth >= (ulong)repeatDepth
+        // A known nested repeat still starts with its existing growth hint.
+        var spillCapacity = root.Facts.Shape == Utf8SliceNode.EmissionShape.NestedRepeatSequence && !nonBacktracking &&
+            !budget.HasMemoryAllowance && budget.MaximumDepth - budget.Depth >= localFrameCount
             ? 8 - localFrameCount : 1;
         var rootFrame = new EmissionFrame(root, true, rightToLeft, null, null);
         EmissionFrame secondFrame = default;
@@ -1287,7 +1436,7 @@ internal static class Utf8SliceLowerer
                 ref var frame = ref Peek(frameCount, ref rootFrame, ref secondFrame, ref thirdFrame,
                     ref fourthFrame, ref fifthFrame, overflow);
                 var owner = frame.Owner ??= new Lowering(groupNames, maintainBalance, matchCaseInsensitive,
-                    frame.RightToLeft, facts, caseBehavior, nonBacktracking, budget) { CaptureCatalog = captureCatalog };
+                    frame.RightToLeft, caseBehavior, nonBacktracking, budget) { CaptureCatalog = captureCatalog };
                 if (owner.Advance(ref frame, out var request))
                 {
                     var child = new EmissionFrame(request.Node, request.Program, request.RightToLeft,
@@ -1332,7 +1481,7 @@ internal static class Utf8SliceLowerer
                     var isRoot = frameCount == 0;
                     var program = FinishLowering(owner, node, isRoot,
                         usesInterpretedLazyLoopSemantics, usesLiteralClassBracketSyntax, prepareUnbranchedSearch,
-                        proofCompilation, isRoot ? directRootNullability : null);
+                        proofCompilation);
                     if (isRoot) { construction?.Complete(); return program; }
                     var parent = Peek(frameCount, ref rootFrame, ref secondFrame, ref thirdFrame,
                         ref fourthFrame, ref fifthFrame, overflow).Owner
@@ -1380,277 +1529,6 @@ internal static class Utf8SliceLowerer
         }
     }
 
-    private readonly record struct NodeFacts(bool CanMatchEmpty, bool IsZeroWidth, int Minimum, int Maximum);
-
-    private static bool TryGetLeafFacts(Utf8SliceNode node, bool nonBacktracking, out NodeFacts facts)
-    {
-        if (node is Utf8SliceNode.RepeatNode repeat && TryGetAtomFacts(repeat.Body, nonBacktracking, out var body))
-        {
-            facts = SummarizeRepeat(repeat, body, nonBacktracking);
-            return true;
-        }
-        return TryGetAtomFacts(node, nonBacktracking, out facts);
-    }
-
-    private static bool TryGetAtomFacts(Utf8SliceNode node, bool nonBacktracking, out NodeFacts facts)
-    {
-        switch (node)
-        {
-            case Utf8SliceNode.LiteralNode literal:
-                if (!Rune.IsValid(literal.Value))
-                {
-                    facts = new(false, nonBacktracking, 0, 0);
-                    return true;
-                }
-                var width = literal.Value < 0x80 ? 1 : literal.Value < 0x800 ? 2 : literal.Value < 0x10000 ? 3 : 4;
-                facts = literal.FoldCase ? new(false, false, 1, 4) : new(false, false, width, width);
-                return true;
-            case Utf8SliceNode.LiteralRunNode run:
-                facts = new(run.ScalarCount == 0, nonBacktracking && run.MaximumBytes == 0,
-                    run.MinimumBytes, run.MaximumBytes);
-                return true;
-            case Utf8SliceNode.EmptyNode or Utf8SliceNode.AnchorNode or Utf8SliceNode.BoundaryNode:
-                facts = new(true, nonBacktracking, 0, 0);
-                return true;
-            case Utf8SliceNode.FailNode:
-                facts = new(false, nonBacktracking, 0, int.MaxValue);
-                return true;
-            case Utf8SliceNode.SetNode set:
-                facts = new(false, false, 1, set.Negated || set.FoldCase || set.Members.Length != 0 ? 4 : 1);
-                return true;
-            case Utf8SliceNode.DotNode or Utf8SliceNode.ShorthandNode or Utf8SliceNode.CategorySetNode:
-                facts = new(false, false, 1, 4);
-                return true;
-            case Utf8SliceNode.BackrefNode:
-                facts = new(true, false, 0, int.MaxValue);
-                return true;
-            default:
-                facts = default;
-                return false;
-        }
-    }
-
-    private static NodeFacts ReadNodeFacts(Utf8SliceNode node, Utf8ConstructionMap<Utf8SliceNode, NodeFacts>? facts,
-        bool nonBacktracking, Utf8ConstructionBudget budget)
-    {
-        node = UnwrapFactNode(node, budget);
-        if (!TryGetLeafFacts(node, nonBacktracking, out var leaf)) return facts![node];
-        budget.Checkpoint();
-        return leaf;
-    }
-
-    private static Utf8SliceNode UnwrapFactNode(Utf8SliceNode node, Utf8ConstructionBudget budget)
-    {
-        // Captures and atomic groups add instructions but preserve the body's
-        // width and nullability. Emission still admits depth for each wrapper.
-        while (true)
-        {
-            var body = node switch
-            {
-                Utf8SliceNode.CaptureNode capture => capture.Body,
-                Utf8SliceNode.AtomicNode atomic => atomic.Body,
-                _ => null,
-            };
-            if (body is null) return node;
-            budget.Checkpoint();
-            node = body;
-        }
-    }
-
-    private static bool? GetDirectRootNullability(Utf8SliceNode root, bool nonBacktracking, Utf8ConstructionBudget budget,
-        out int repeatDepth)
-    {
-        repeatDepth = 0;
-        if (TryGetLeafFacts(root, nonBacktracking, out var leaf)) return leaf.CanMatchEmpty;
-        var nullable = ReadComposite(root, nonBacktracking, budget, allowNestedComposite: true,
-            out repeatDepth, out var hasAlternation);
-        // The repeat spill hint was derived for sequences. Keep the existing
-        // progressive capacity growth when proving nullability for branches.
-        if (hasAlternation) repeatDepth = 0;
-        return nullable;
-
-        // Keep the proof to one nested level. Emission only needs facts for
-        // the root and repeat bodies on this path. Repeat bodies are atoms;
-        // assertions and compound repeats still need the general analysis.
-        static bool? ReadComposite(Utf8SliceNode node, bool nonBacktracking, Utf8ConstructionBudget budget,
-            bool allowNestedComposite, out int repeatDepth, out bool hasAlternation)
-        {
-            repeatDepth = 0;
-            hasAlternation = node is Utf8SliceNode.AlternationNode;
-            const int directChildLimit = 8;
-            var children = node switch
-            {
-                Utf8SliceNode.ConcatNode concat => concat.Children,
-                Utf8SliceNode.AlternationNode alternate => alternate.Branches,
-                _ => null,
-            };
-            if (children is null || children.Length > directChildLimit) return null;
-
-            var canMatchEmpty = !hasAlternation;
-            var alternation = hasAlternation;
-            foreach (var child in children)
-            {
-                budget.Checkpoint();
-                var body = UnwrapFactNode(child, budget);
-                bool childNullable;
-                if (TryGetLeafFacts(body, nonBacktracking, out var facts))
-                {
-                    childNullable = facts.CanMatchEmpty;
-                    if (body is Utf8SliceNode.RepeatNode) repeatDepth = Math.Max(repeatDepth, 3);
-                }
-                else
-                {
-                    if (!allowNestedComposite || ReadComposite(body, nonBacktracking, budget, false,
-                        out var nestedDepth, out var nestedAlternation) is not bool nullable) return null;
-                    childNullable = nullable;
-                    hasAlternation |= nestedAlternation;
-                    if (nestedDepth != 0)
-                    {
-                        // The enclosing node adds a frame, and any
-                        // capture or atomic wrapper adds at least one more.
-                        var enclosingDepth = ReferenceEquals(child, body) ? 1 : 2;
-                        repeatDepth = Math.Max(repeatDepth, nestedDepth + enclosingDepth);
-                    }
-                }
-                canMatchEmpty = alternation ? canMatchEmpty || childNullable : canMatchEmpty && childNullable;
-            }
-            return canMatchEmpty;
-        }
-    }
-
-    private static Utf8ConstructionMap<Utf8SliceNode, NodeFacts>? AnalyzeNodes(Utf8SliceNode root,
-        bool nonBacktracking, Utf8ConstructionBudget budget, out bool? directRootNullability, out int repeatDepth)
-    {
-        // Slice nodes are records. Reference identity avoids recursive hashing.
-        // The main and assertion programs share composite facts. Leaf facts
-        // are derived on demand, so this traversal visits only composite nodes.
-        root = UnwrapFactNode(root, budget);
-        directRootNullability = GetDirectRootNullability(root, nonBacktracking, budget, out repeatDepth);
-        if (directRootNullability.HasValue) return null;
-
-        using var frames = Utf8ConstructionFrames<AnalysisFrame>.Create(budget, new(root));
-        var facts = Utf8ConstructionMap<Utf8SliceNode, NodeFacts>.Create(budget, ReferenceEqualityComparer.Instance);
-        try
-        {
-            while (frames.Count > 0)
-            {
-                budget.Checkpoint();
-                ref var frame = ref frames.Peek();
-                if (frame.NextChild(budget) is { } child)
-                {
-                    child = UnwrapFactNode(child, budget);
-                    if (!TryGetLeafFacts(child, nonBacktracking, out _) && !facts.TryGetValue(child, out _))
-                        frames.Push(new(child));
-                    continue;
-                }
-                var node = frame.Node;
-                frames.Pop();
-                facts[node] = Summarize(node);
-            }
-            return facts;
-        }
-        catch { facts.Dispose(); throw; }
-
-        NodeFacts Get(Utf8SliceNode node) => ReadNodeFacts(node, facts, nonBacktracking, budget);
-
-        NodeFacts Summarize(Utf8SliceNode node)
-        {
-            switch (node)
-            {
-                case Utf8SliceNode.LookaheadNode or Utf8SliceNode.LookbehindNode:
-                    return new(true, nonBacktracking, 0, 0);
-                case Utf8SliceNode.BalanceNode balance:
-                    return Get(balance.Body) with { CanMatchEmpty = true };
-                case Utf8SliceNode.ConditionalNode conditional:
-                    var yes = Get(conditional.YesBody);
-                    var no = Get(conditional.NoBody);
-                    return new(yes.CanMatchEmpty || no.CanMatchEmpty, yes.IsZeroWidth && no.IsZeroWidth,
-                        Math.Min(yes.Minimum, no.Minimum), Math.Max(yes.Maximum, no.Maximum));
-                case Utf8SliceNode.ConcatNode concat:
-                    return SummarizeSequence(concat.Children);
-                case Utf8SliceNode.AlternationNode alternation:
-                    var anyEmpty = false;
-                    var allZeroWidth = nonBacktracking;
-                    var minimum = int.MaxValue;
-                    var maximum = 0;
-                    foreach (var branch in alternation.Branches)
-                    {
-                        budget.Checkpoint();
-                        var fact = Get(branch);
-                        anyEmpty |= fact.CanMatchEmpty;
-                        allZeroWidth &= fact.IsZeroWidth;
-                        minimum = Math.Min(minimum, fact.Minimum);
-                        maximum = Math.Max(maximum, fact.Maximum);
-                    }
-                    return new(anyEmpty, allZeroWidth, alternation.Branches.Length == 0 ? 0 : minimum, maximum);
-                case Utf8SliceNode.RepeatNode repeat:
-                    return SummarizeRepeat(repeat, Get(repeat.Body), nonBacktracking);
-                default:
-                    return new(false, false, 0, int.MaxValue);
-            }
-        }
-
-        NodeFacts SummarizeSequence(Utf8SliceNode[] nodes)
-        {
-            var empty = true;
-            var zeroWidth = nonBacktracking;
-            long minimum = 0, maximum = 0;
-            foreach (var node in nodes)
-            {
-                var fact = Get(node);
-                empty &= fact.CanMatchEmpty;
-                zeroWidth &= fact.IsZeroWidth;
-                minimum += fact.Minimum;
-                maximum += fact.Maximum;
-            }
-            return new(empty, zeroWidth, SaturateNodeWidth(minimum), SaturateNodeWidth(maximum));
-        }
-    }
-
-    private static NodeFacts SummarizeRepeat(Utf8SliceNode.RepeatNode repeat, NodeFacts body, bool nonBacktracking)
-        => new(repeat.Minimum == 0 || body.CanMatchEmpty, nonBacktracking && (repeat.Maximum == 0 || body.IsZeroWidth),
-            SaturateNodeWidth((long)body.Minimum * repeat.Minimum),
-            repeat.Maximum == long.MaxValue || body.Maximum == int.MaxValue
-                ? int.MaxValue : SaturateNodeWidth((long)body.Maximum * repeat.Maximum));
-
-    private static int SaturateNodeWidth(long value) => value > int.MaxValue ? int.MaxValue : (int)value;
-
-    private struct AnalysisFrame(Utf8SliceNode node)
-    {
-        internal readonly Utf8SliceNode Node = node;
-        private int _index;
-
-        internal Utf8SliceNode? NextChild(Utf8ConstructionBudget budget)
-        {
-            budget.Checkpoint();
-            switch (Node)
-            {
-                case Utf8SliceNode.ConcatNode concat:
-                    return _index == concat.Children.Length ? null : concat.Children[_index++];
-                case Utf8SliceNode.AlternationNode alternate:
-                    return _index == alternate.Branches.Length ? null : alternate.Branches[_index++];
-                case Utf8SliceNode.ConditionalNode conditional:
-                    return _index++ switch
-                    {
-                        0 => conditional.YesBody,
-                        1 => conditional.NoBody,
-                        2 => conditional.TestBody,
-                        _ => null,
-                    };
-                default:
-                    if (_index++ != 0) return null;
-                    return Node switch
-                    {
-                        Utf8SliceNode.BalanceNode balance => balance.Body,
-                        Utf8SliceNode.RepeatNode repeat => repeat.Body,
-                        Utf8SliceNode.LookaheadNode ahead => ahead.Body,
-                        Utf8SliceNode.LookbehindNode behind => behind.Body,
-                        _ => null,
-                    };
-            }
-        }
-    }
-
     private readonly record struct EmissionRequest(Utf8SliceNode Node, bool Program, bool RightToLeft, bool? LookaheadPositive = null);
 
     private struct EmissionFrame(Utf8SliceNode root, bool program, bool rightToLeft, Lowering? owner, bool? lookaheadPositive)
@@ -1670,7 +1548,7 @@ internal static class Utf8SliceLowerer
 
     private static Utf8SliceProgram FinishLowering(Lowering lowerer, Utf8SliceNode root, bool isRoot,
         bool usesInterpretedLazyLoopSemantics, bool usesLiteralClassBracketSyntax, bool prepareUnbranchedSearch,
-        Utf8BoundedProgramEmitter.Compilation proofCompilation, bool? directRootNullability)
+        Utf8BoundedProgramEmitter.Compilation proofCompilation)
     {
         // A full buffer needs only its final Accept slot. Grow to the finished
         // extent so Take can transfer this array without allocating again.
@@ -1717,8 +1595,8 @@ internal static class Utf8SliceLowerer
                 ? Utf8SliceRunner.BuildOrdinaryRepeatClosures(instructions, lowerer.HasAlternation,
                     lowerer.Budget, out epsilonAncestors, out ordered)
                 : [];
-        var canMatchEmpty = directRootNullability ?? lowerer.GetFacts(root).CanMatchEmpty;
-        if (directRootNullability.HasValue) lowerer.Budget.Checkpoint();
+        lowerer.Budget.Checkpoint();
+        var canMatchEmpty = root.Facts.CanMatchEmpty;
         return Utf8SliceProgram.Create(
             lowerer.Budget,
             instructions,
@@ -1837,11 +1715,10 @@ internal static class Utf8SliceLowerer
         internal readonly Utf8ScalarCaseBehavior CaseBehavior;
         internal readonly bool MirrorExecute;
         internal readonly bool NonBacktracking;
-        private readonly Utf8ConstructionMap<Utf8SliceNode, NodeFacts>? _facts;
         internal Utf8SliceProgram? LastSubprogram;
         internal bool Failed;
 
-        internal Lowering(string[]? groupNames, bool maintainBalance, bool matchCaseInsensitive, bool mirrorExecute, Utf8ConstructionMap<Utf8SliceNode, NodeFacts>? facts, Utf8ScalarCaseBehavior caseBehavior, bool nonBacktracking, Utf8ConstructionBudget budget)
+        internal Lowering(string[]? groupNames, bool maintainBalance, bool matchCaseInsensitive, bool mirrorExecute, Utf8ScalarCaseBehavior caseBehavior, bool nonBacktracking, Utf8ConstructionBudget budget)
         {
             Budget = budget;
             Instructions = new(budget, true);
@@ -1853,7 +1730,6 @@ internal static class Utf8SliceLowerer
             NonBacktracking = nonBacktracking;
             CaptureOpenings = nonBacktracking ? new(budget, ReferenceEqualityComparer.Instance) : null;
             NonBacktrackingScopes = nonBacktracking ? new(budget) : null;
-            _facts = facts;
             // RTL references can precede their captures. Every program starts
             // with the final catalog tally when supplied, just as the old entry.
             if (groupNames is not null) GroupCount = groupNames.Length - 1;
@@ -1869,8 +1745,6 @@ internal static class Utf8SliceLowerer
             CaptureOpenings?.Dispose();
             NonBacktrackingScopes?.Dispose();
         }
-
-        internal NodeFacts GetFacts(Utf8SliceNode node) => ReadNodeFacts(node, _facts, NonBacktracking, Budget);
 
         private static int GetAsciiRange(ReadOnlySpan<byte> mask)
         {
@@ -2083,7 +1957,7 @@ internal static class Utf8SliceLowerer
                         {
                             frame.Minimum = repeat.Minimum;
                             frame.Maximum = repeat.Maximum;
-                            if (GetFacts(repeat.Body).IsZeroWidth)
+                            if (repeat.Body.Facts.IsZeroWidth)
                             {
                                 // Only the final zero-width completion is exposed.
                                 // Keep predicates/preference without expanding a bound.
@@ -2112,7 +1986,7 @@ internal static class Utf8SliceLowerer
                                 // minimum. Once it is met, an empty completion
                                 // exits rather than starting optional copies.
                                 if (frame.Index == frame.Minimum && frame.Minimum < frame.Maximum &&
-                                    GetFacts(repeat.Body) is { CanMatchEmpty: true, IsZeroWidth: false })
+                                    repeat.Body.Facts is { CanMatchEmpty: true, IsZeroWidth: false })
                                 {
                                     frame.ParentScope = NonBacktrackingScope;
                                     NonBacktrackingScope = new(frame.ParentScope);
@@ -2149,7 +2023,7 @@ internal static class Utf8SliceLowerer
                             frame.Mark = Instructions.Count;
                             Emit(new(Utf8SliceInstructionKind.Fork, 0, repeat.Lazy ? 1 : 0, 0, 0));
                             frame.ParentScope = NonBacktrackingScope;
-                            frame.NullableLoop = GetFacts(repeat.Body) is { CanMatchEmpty: true, IsZeroWidth: false };
+                            frame.NullableLoop = repeat.Body.Facts is { CanMatchEmpty: true, IsZeroWidth: false };
                             if (frame.NullableLoop)
                             {
                                 NonBacktrackingScope = new(frame.ParentScope);
@@ -2178,7 +2052,7 @@ internal static class Utf8SliceLowerer
                             candidateBody = capture.Body;
                         }
                         if (candidateBody is Utf8SliceNode.ConcatNode or Utf8SliceNode.AlternationNode or Utf8SliceNode.LiteralRunNode &&
-                            !GetFacts(candidateBody).CanMatchEmpty && IsSmallPureBody(candidateBody, ref remaining, fixedOuter: true))
+                            !candidateBody.Facts.CanMatchEmpty && IsSmallPureBody(candidateBody, ref remaining, fixedOuter: true))
                             frame.Stage = 2;
                     }
                     if (frame.Stage == 2)
@@ -2198,7 +2072,7 @@ internal static class Utf8SliceLowerer
                             candidateBody = capture.Body;
                         }
                         if (repeat.Minimum == 1 && GetDelimitedAsciiRunByte(repeat.Body) >= 0 ||
-                            candidateBody is Utf8SliceNode.AlternationNode && GetFacts(candidateBody).Minimum > 0 &&
+                            candidateBody is Utf8SliceNode.AlternationNode && candidateBody.Facts.Minimum > 0 &&
                             IsSmallPureBody(candidateBody, ref remaining))
                         {
                             if (repeat.Minimum == 0)
@@ -2262,13 +2136,13 @@ internal static class Utf8SliceLowerer
                     var stopBytes = FindGuardedRepeatStopBytes(repeat, frame.Mark);
                     var orderedBodyConsumes = repeat is { Maximum: long.MaxValue, Minimum: <= 1 } &&
                         Instructions.Count < 64 && Instructions.Count - frame.Mark > 2 &&
-                        GetFacts(repeat.Body).Minimum > 0;
+                        repeat.Body.Facts.Minimum > 0;
                     Emit(new(Utf8SliceInstructionKind.RepeatEnd, frame.Mark, stopBytes, orderedBodyConsumes ? 1 : 0, 0));
                     var repeatExit = Instructions.Count;
                     Emit(new(Utf8SliceInstructionKind.RepeatExit, frame.Index, 0, 0, 0));
                     var repeatKind = repeat.Lazy ? Utf8SliceInstructionKind.RepeatLazy : Utf8SliceInstructionKind.RepeatGreedy;
                     if (repeat.GuardEmptyAfterMinimum && repeat.Minimum > 0 && repeat.Minimum < repeat.Maximum &&
-                        GetFacts(repeat.Body).CanMatchEmpty)
+                        repeat.Body.Facts.CanMatchEmpty)
                         repeatKind = repeat.Lazy ? Utf8SliceInstructionKind.RepeatLazyAfterMinimum : Utf8SliceInstructionKind.RepeatGreedyAfterMinimum;
                     Instructions[frame.Mark] = new(repeatKind,
                         repeatExit, frame.Index, unchecked((int)repeat.Minimum),
@@ -2490,7 +2364,7 @@ internal static class Utf8SliceLowerer
                     var body = LastSubprogram;
                     if (body is null) { Failed = true; return false; }
                     GroupCount = Math.Max(GroupCount, body.GroupCount);
-                    var width = GetFacts(behind.Body);
+                    var width = behind.Body.Facts;
                     var lookbehinds = Assertions ??= new(Budget);
                     var assertionIndex = lookbehinds.Count;
                     lookbehinds.Add(Utf8SliceAssertion.Create(body, width.Minimum, width.Maximum, true, behind.ForwardScalarCount));
@@ -2620,7 +2494,7 @@ internal static class Utf8SliceLowerer
                 var program = LastSubprogram;
                 if (program is null) { Failed = true; return false; }
                 GroupCount = Math.Max(GroupCount, program.GroupCount);
-                var width = GetFacts(body);
+                var width = body.Facts;
                 var assertions = Assertions ??= new(Budget);
                 var index = assertions.Count;
                 assertions.Add(Utf8SliceAssertion.Create(program, width.Minimum, width.Maximum, false));

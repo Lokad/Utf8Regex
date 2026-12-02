@@ -40,7 +40,7 @@ public sealed class Utf8ScalarLoweringFrameAdmissionTests
 
     [Theory]
     [InlineData(0)] [InlineData(1)]
-    public void AnalysisRootDenialPrecedesFrameStorageAndFactMapAcquisition(int denial)
+    public void RootDenialDoesNotRetainEmissionStorage(int denial)
     {
         using var owner = new Utf8ConstructionScope(ulong.MaxValue, denial == 0 ? 128ul : ulong.MaxValue,
             denial == 1 ? 0ul : ulong.MaxValue);
@@ -72,8 +72,7 @@ public sealed class Utf8ScalarLoweringFrameAdmissionTests
                 4 => new Utf8SliceNode.LookaheadNode(root, true),
                 _ => new Utf8SliceNode.LookbehindNode(root, true),
             };
-        // Preserve the original graph/frame allowance; separately admit the
-        // finalized program with a conservative helper charge.
+        // Admit the emissions frames and finalized program separately.
         var maximumBytes = 1024ul + Math.Max(128ul, Utf8SliceProgram.ObjectBytes);
         using var owner = new Utf8ConstructionScope(ulong.MaxValue, maximumBytes, ulong.MaxValue);
         var parent = owner.Budget.AllocateObject(17, static value => new ParentValue(value));
