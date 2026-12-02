@@ -349,11 +349,12 @@ internal static class Utf8OwnedTreeParser
                         }
 
 
-                        var backrefDigits = TryScanBackrefDigits(ref state);
-                        if (backrefDigits is not null)
+                        var backrefDigits = TryScanBackrefDigits(ref state, out var knownSlot);
+                        if (backrefDigits is not null || knownSlot != 0)
                         {
                             FlushRun(state, ref frame, run);
                             var tentative = Utf8TreeNode.Create(Utf8TreeNodeKind.Backreference, state.Options);
+                            tentative.M = knownSlot;
                             tentative.N = -1;
                             var backrefAtom = tentative;
                             if (!ParseQuantifier(ref state, ref backrefAtom, out var decayedBackref))
@@ -367,19 +368,16 @@ internal static class Utf8OwnedTreeParser
                                 OwnedLiteralRun.ForAppend(ref run, state).Append('{');
                             }
 
-                            if (backrefAtom.Kind == Utf8TreeNodeKind.Empty)
+                            if (backrefDigits is not null)
                             {
-                                state.AddBackrefFixup(new OwnedBackrefFixup(backrefAtom, backrefDigits, state.Position, null, false, false, null));
-                            }
-                            else if (ReferenceEquals(backrefAtom, tentative))
-                            {
-                                state.AddBackrefFixup(new OwnedBackrefFixup(tentative, backrefDigits, state.Position, null, false, false, null));
-                            }
-                            else if (backrefAtom.Kind is Utf8TreeNodeKind.Loop or Utf8TreeNodeKind.Lazyloop &&
-                                backrefAtom.ChildCount == 1 &&
-                                ReferenceEquals(backrefAtom.Child(0), tentative))
-                            {
-                                state.AddBackrefFixup(new OwnedBackrefFixup(tentative, backrefDigits, state.Position, null, false, false, backrefAtom));
+                                if (backrefAtom.Kind == Utf8TreeNodeKind.Empty)
+                                    state.AddBackrefFixup(new OwnedBackrefFixup(backrefAtom, backrefDigits, state.Position, null, false, false, null));
+                                else if (ReferenceEquals(backrefAtom, tentative))
+                                    state.AddBackrefFixup(new OwnedBackrefFixup(tentative, backrefDigits, state.Position, null, false, false, null));
+                                else if (backrefAtom.Kind is Utf8TreeNodeKind.Loop or Utf8TreeNodeKind.Lazyloop &&
+                                    backrefAtom.ChildCount == 1 &&
+                                    ReferenceEquals(backrefAtom.Child(0), tentative))
+                                    state.AddBackrefFixup(new OwnedBackrefFixup(tentative, backrefDigits, state.Position, null, false, false, backrefAtom));
                             }
 
                             AddConcatenationChild(state.Storage, ref frame, backrefAtom);
@@ -1922,8 +1920,9 @@ internal static class Utf8OwnedTreeParser
             return true;
         }
 
-        static string? TryScanBackrefDigits(ref ParserState state)
+        static string? TryScanBackrefDigits(ref ParserState state, out int knownSlot)
         {
+            knownSlot = 0;
             if (state.Position + 1 >= state.Pattern.Length)
             {
                 return null;
@@ -1940,6 +1939,17 @@ internal static class Utf8OwnedTreeParser
             {
                 Utf8ConstructionScope.Checkpoint();
                 end++;
+            }
+
+            // Unnamed slots already seen cannot disappear when the catalog
+            // assigns named and explicit groups. ECMAScript still needs the
+            // complete spelling and relative declaration positions.
+            if (end == state.Position + 2 && first - '0' <= state.Groups &&
+                (state.Options & RegexOptions.ECMAScript) == 0)
+            {
+                knownSlot = first - '0';
+                state.Position = end;
+                return null;
             }
 
             var digits = state.Pattern.CopyText(state.Position + 1, end - state.Position - 1);
