@@ -903,12 +903,6 @@ internal readonly partial struct PreparedMultiLiteralPackedNibbleSimdPrefilter
 
     private static bool IsFoldedAsciiLetter(byte value) => (uint)(value - (byte)'a') <= 'z' - 'a';
 
-    private static void AddMaskValue(Span<byte> lowTable, Span<byte> highTable, byte value, byte bit)
-    {
-        lowTable[value & 0xF] |= bit;
-        highTable[value >> 4] |= bit;
-    }
-
     public bool TryFindNextCandidate(ReadOnlySpan<byte> input, ref PreparedMultiLiteralScanState state, out int candidateIndex)
     {
         candidateIndex = -1;

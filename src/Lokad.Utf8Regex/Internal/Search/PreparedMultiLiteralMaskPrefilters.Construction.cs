@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using System.Runtime.Intrinsics;
 using System.Runtime.Intrinsics.X86;
 using Lokad.Utf8Regex.Internal.Input;
@@ -41,37 +42,27 @@ internal readonly partial struct PreparedMultiLiteralPackedNibbleSimdPrefilter
             Span<bool> firstSeen = stackalloc bool[256];
             firstSeen.Clear();
             Span<byte> firstBytes = stackalloc byte[256];
-            Span<byte> lowTable = stackalloc byte[16];
-            Span<byte> highTable = stackalloc byte[16];
             var firstCount = 0;
             for (var offset = 0; offset < MaskLength; offset++)
             {
                 budget.Checkpoint();
-                lowTable.Clear();
-                highTable.Clear();
+                var literalOffset = MaskOffsets[offset];
+                var lowMask = Vector128<byte>.Zero;
+                var highMask = Vector128<byte>.Zero;
                 for (var literalIndex = 0; literalIndex < literals.Length; literalIndex++)
                 {
                     budget.Checkpoint();
-                    var bit = (byte)(1 << literalIndex);
-                    var value = literals[literalIndex][MaskOffsets[offset]];
-                    AddMaskValue(lowTable, highTable, value, bit);
+                    var bit = Vector128.Create((byte)(1 << literalIndex));
+                    var literal = literals[literalIndex];
+                    var value = literal[literalOffset];
+                    AddMaskValue(ref lowMask, ref highMask, value, bit);
                     if (asciiIgnoreCase && IsFoldedAsciiLetter(value))
-                        AddMaskValue(lowTable, highTable, (byte)(value - ('a' - 'A')), bit);
+                        AddMaskValue(ref lowMask, ref highMask, (byte)(value - ('a' - 'A')), bit);
                     else if (invariantCyrillicIgnoreCase &&
-                        Utf8InvariantCyrillicCase.TryGetCounterpartByte(literals[literalIndex], MaskOffsets[offset], out var counterpart))
-                        AddMaskValue(lowTable, highTable, counterpart, bit);
+                        Utf8InvariantCyrillicCase.TryGetCounterpartByte(literal, literalOffset, out var counterpart))
+                        AddMaskValue(ref lowMask, ref highMask, counterpart, bit);
                 }
                 budget.Checkpoint();
-                var lowMask = Vector128.Create(
-                    lowTable[0], lowTable[1], lowTable[2], lowTable[3],
-                    lowTable[4], lowTable[5], lowTable[6], lowTable[7],
-                    lowTable[8], lowTable[9], lowTable[10], lowTable[11],
-                    lowTable[12], lowTable[13], lowTable[14], lowTable[15]);
-                var highMask = Vector128.Create(
-                    highTable[0], highTable[1], highTable[2], highTable[3],
-                    highTable[4], highTable[5], highTable[6], highTable[7],
-                    highTable[8], highTable[9], highTable[10], highTable[11],
-                    highTable[12], highTable[13], highTable[14], highTable[15]);
                 LowMaskVectors[offset] = Vector256.Create(lowMask, lowMask);
                 HighMaskVectors[offset] = Vector256.Create(highMask, highMask);
             }
@@ -93,6 +84,14 @@ internal readonly partial struct PreparedMultiLiteralPackedNibbleSimdPrefilter
             scope?.Complete();
         }
         finally { budget.LeaveDepth(); }
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static void AddMaskValue(ref Vector128<byte> lowMask, ref Vector128<byte> highMask, byte value, Vector128<byte> bit)
+    {
+        var nibbles = Vector128.Create((byte)0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15);
+        lowMask |= Vector128.Equals(nibbles, Vector128.Create((byte)(value & 0xF))) & bit;
+        highMask |= Vector128.Equals(nibbles, Vector128.Create((byte)(value >> 4))) & bit;
     }
 
     private static int[] CreateSequentialOffsets(int shortestLength, Utf8ConstructionBudget budget)
