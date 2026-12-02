@@ -1,3 +1,4 @@
+using System.Buffers.Binary;
 using System.Numerics;
 using System.Runtime.CompilerServices;
 using Lokad.Utf8Regex.Internal.Planning;
@@ -244,7 +245,7 @@ internal static partial class Utf8SliceRunner
             if ((program.NonBacktrackingEpsilonAncestors[pc] & reachable) == 0) continue;
             if (!TryAddRegularStartBytes(program, program.Instructions[pc], starts, budget)) return default;
         }
-        return BuildRegularStartSearch(starts);
+        return BuildRegularStartSearch(starts, budget);
     }
 
     internal static PreparedByteSearch GetWideRegularStartBytes(Utf8SliceProgram program, Utf8ConstructionBudget budget)
@@ -285,7 +286,7 @@ internal static partial class Utf8SliceRunner
                     if (!TryAddRegularStartBytes(program, instruction, starts, budget)) return default;
                     break;
             }
-            if (branchCount == 0) return BuildRegularStartSearch(starts);
+            if (branchCount == 0) return BuildRegularStartSearch(starts, budget);
             pc = branches[--branchCount];
         }
         return default;
@@ -321,24 +322,43 @@ internal static partial class Utf8SliceRunner
         if (instruction is not { Kind: Utf8SliceInstructionKind.Set, B: 0 }) return false;
         var mask = program.SetMasks[instruction.A];
         budget.Checkpoint();
+        if (instruction.C == 0)
+        {
+            starts[0] |= BinaryPrimitives.ReadUInt64LittleEndian(mask);
+            starts[1] |= BinaryPrimitives.ReadUInt64LittleEndian(mask.AsSpan(8));
+            return true;
+        }
         for (var index = 0; index < mask.Length; index++)
             for (var bits = (uint)mask[index]; bits != 0; bits &= bits - 1)
             {
                 budget.Checkpoint();
                 var scalar = new Rune((index << 3) + BitOperations.TrailingZeroCount(bits));
-                AddOrderedRegularStarts(scalar, instruction.C != 0, behavior, starts);
+                AddOrderedRegularStarts(scalar, true, behavior, starts);
             }
         return true;
     }
 
-    private static PreparedByteSearch BuildRegularStartSearch(ReadOnlySpan<ulong> starts)
+    private static PreparedByteSearch BuildRegularStartSearch(ReadOnlySpan<ulong> starts, Utf8ConstructionBudget budget)
     {
-        Span<byte> values = stackalloc byte[256];
         var count = 0;
-        for (var block = 0; block < starts.Length; block++)
-            for (var bits = starts[block]; bits != 0; bits &= bits - 1)
-                values[count++] = (byte)(64 * block + BitOperations.TrailingZeroCount(bits));
-        return PreparedByteSearch.Create(values[..count]);
+        foreach (var mask in starts) count += BitOperations.PopCount(mask);
+        if (count == 0) return PreparedByteSearch.FromOwnedValues([], null);
+
+        budget.EnterDepth();
+        try
+        {
+            // These four masks already contain the complete membership. Fill
+            // the final byte vector and give the same masks to the SIMD search.
+            var values = budget.AllocateArray<byte>(count, false);
+            budget.Checkpoint();
+            var write = 0;
+            for (var block = 0; block < starts.Length; block++)
+                for (var bits = starts[block]; bits != 0; bits &= bits - 1)
+                    values[write++] = (byte)(64 * block + BitOperations.TrailingZeroCount(bits));
+            var set = count > 5 ? PreparedByteSet.CreateOwned(starts[0], starts[1], starts[2], starts[3], budget) : null;
+            return PreparedByteSearch.FromOwnedValues(values, set);
+        }
+        finally { budget.LeaveDepth(); }
     }
 
     private static void AddOrderedRegularStarts(Rune scalar, bool folded, Utf8ScalarCaseBehavior behavior,

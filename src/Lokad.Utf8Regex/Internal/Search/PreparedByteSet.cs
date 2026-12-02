@@ -197,17 +197,18 @@ internal sealed class PreparedByteSet(PreparedByteSetState state)
         finally { budget.LeaveDepth(); }
     }
 
-    internal static PreparedByteSet CreateOwned(ulong mask0, ulong mask1, ulong mask2, ulong mask3)
+    internal static PreparedByteSet CreateOwned(ulong mask0, ulong mask1, ulong mask2, ulong mask3,
+        Utf8ConstructionBudget? budget = null)
     {
         if ((mask0 | mask1 | mask2 | mask3) == 0) return Empty;
-        using var scope = Utf8ConstructionScope.Enter();
-        var budget = scope.Budget;
+        using var scope = budget is null ? Utf8ConstructionScope.Enter() : null;
+        budget ??= scope!.Budget;
         budget.EnterDepth();
         try
         {
             budget.Checkpoint();
             var result = budget.AllocateObject(PreparedByteSetState.FromMasks(mask0, mask1, mask2, mask3), static value => new PreparedByteSet(value));
-            scope.Complete();
+            scope?.Complete();
             return result;
         }
         finally { budget.LeaveDepth(); }
