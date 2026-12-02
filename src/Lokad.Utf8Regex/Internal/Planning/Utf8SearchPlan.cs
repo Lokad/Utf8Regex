@@ -315,30 +315,78 @@ internal readonly struct Utf8SearchPlan
             return Utf8AlternateLiteralOverlapKind.None;
         }
 
+        // A one-byte proper suffix already proves overlap if it is also a
+        // branch starter. The same starter table screens the prefix pairs.
+        Span<ulong> starts = stackalloc ulong[4];
+        Span<ulong> ends = stackalloc ulong[4];
+        starts.Clear();
+        ends.Clear();
+        var sharedStart = false;
+        var hasEmpty = false;
+        var hasNonempty = false;
+        var hasInterior = false;
+        foreach (var literal in literals)
+        {
+            Utf8ConstructionScope.Checkpoint();
+            if (literal.Length == 0)
+            {
+                hasEmpty = true;
+                continue;
+            }
+            hasNonempty = true;
+            var first = literal[0];
+            var bit = 1UL << (first & 63);
+            sharedStart |= (starts[first >> 6] & bit) != 0;
+            starts[first >> 6] |= bit;
+            if (literal.Length > 1)
+            {
+                hasInterior = true;
+                var last = literal[^1];
+                ends[last >> 6] |= 1UL << (last & 63);
+            }
+        }
+
         var overlap = Utf8AlternateLiteralOverlapKind.None;
+        if (hasEmpty)
+        {
+            if (hasNonempty) overlap |= Utf8AlternateLiteralOverlapKind.SameStartPrefix;
+            if (hasInterior) overlap |= Utf8AlternateLiteralOverlapKind.ProperStart;
+            return overlap;
+        }
+        var checkProperStart = hasInterior;
+        for (var index = 0; index < starts.Length; index++)
+        {
+            if ((starts[index] & ends[index]) == 0) continue;
+            overlap |= Utf8AlternateLiteralOverlapKind.ProperStart;
+            checkProperStart = false;
+            break;
+        }
+
+        var checkPrefix = sharedStart;
         for (var i = 0; i < literals.Length; i++)
         {
+            if (!checkPrefix && !checkProperStart) return overlap;
             var candidate = literals[i];
-            for (var j = 0; j < literals.Length; j++)
+            var checkInterior = checkProperStart && candidate.Length > 1;
+            for (var j = checkInterior ? 0 : i + 1; j < literals.Length; j++)
             {
                 Utf8ConstructionScope.Checkpoint();
                 var alternate = literals[j];
-                if ((overlap & Utf8AlternateLiteralOverlapKind.SameStartPrefix) == 0 &&
-                    i != j &&
-                    candidate.Length != alternate.Length &&
+                if (checkPrefix && i < j && candidate.Length != alternate.Length &&
+                    candidate[0] == alternate[0] &&
                     AsciiSearch.HaveCommonLiteralPrefix(candidate, alternate))
                 {
                     overlap |= Utf8AlternateLiteralOverlapKind.SameStartPrefix;
+                    checkPrefix = false;
                 }
 
-                if ((overlap & Utf8AlternateLiteralOverlapKind.ProperStart) == 0 &&
-                    AsciiSearch.HasProperStartLiteralOverlap(candidate, alternate))
-                    overlap |= Utf8AlternateLiteralOverlapKind.ProperStart;
-
-                if (overlap == (Utf8AlternateLiteralOverlapKind.SameStartPrefix | Utf8AlternateLiteralOverlapKind.ProperStart))
+                if (checkInterior && AsciiSearch.HasProperStartLiteralOverlap(candidate, alternate))
                 {
-                    return overlap;
+                    overlap |= Utf8AlternateLiteralOverlapKind.ProperStart;
+                    checkProperStart = checkInterior = false;
                 }
+
+                if (!checkPrefix && !checkInterior) break;
             }
         }
 

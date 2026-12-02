@@ -115,6 +115,32 @@ public sealed class ExactUtf8LiteralFamilyBoundaryTests
     }
 
     [Fact]
+    public void OverlapScreensAgreeWithDirectByteComparisons()
+    {
+        byte[][] needles = [[], [0], [128], [255], [0, 0], [0, 128], [128, 0], [255, 0], [0, 128, 255], [128, 255, 0]];
+        foreach (var first in needles)
+        foreach (var second in needles)
+        foreach (var third in needles)
+        {
+            byte[][] family = [first, second, third];
+            var expected = Utf8AlternateLiteralOverlapKind.None;
+            foreach (var literal in family)
+            foreach (var other in family)
+            {
+                if (literal.Length != other.Length && PrefixAgrees(literal, other))
+                    expected |= Utf8AlternateLiteralOverlapKind.SameStartPrefix;
+                for (var start = 1; start < literal.Length; start++)
+                    if (PrefixAgrees(literal.AsSpan(start), other))
+                        expected |= Utf8AlternateLiteralOverlapKind.ProperStart;
+            }
+            Assert.Equal(expected, Utf8SearchPlan.GetLiteralOverlap(family));
+        }
+
+        static bool PrefixAgrees(ReadOnlySpan<byte> left, ReadOnlySpan<byte> right) =>
+            left.Length <= right.Length ? right.StartsWith(left) : left.StartsWith(right);
+    }
+
+    [Fact]
     public void CompiledAsciiBoundaryFamiliesUseTheNativeLiteralRuntime()
     {
         var prefix = new Utf8Regex(            @"\b(?:foo|foobar|baz)\b", options:             RegexOptions.CultureInvariant | RegexOptions.Compiled);
