@@ -10,7 +10,7 @@ namespace Lokad.Utf8Regex.Internal.Execution;
 /// lexing the pattern again.</summary>
 internal static class Utf8OwnedTreeSliceLowerer
 {
-    private const int MaxAsciiLiteralProbe = 2048;
+    internal const int MaxAsciiLiteralProbe = 2048;
 
     // These fixed payloads are read-only through emission and matching.
     // Each program still admits the reference vector that publishes its masks.
@@ -117,10 +117,19 @@ internal static class Utf8OwnedTreeSliceLowerer
         // ordinary engine for this diagnosed case, per the user's guidance.
         var hasCaptureWritingLazyRange = false;
         var caseBehavior = Utf8SliceCaseEquivalences.GetBehavior(tree.Culture, options);
-        var root = TryConvertRoot(tree.Root, catalog, arena, caseBehavior, ref hasBalancing, ref hasCaptureWritingLazyRange, ref byteFacts);
         if ((options & RegexOptions.Compiled) != 0)
             proofCompilation = proofCompilation == Utf8BoundedProgramEmitter.Compilation.Tiered
                 ? Utf8BoundedProgramEmitter.Compilation.EagerOrTiered : Utf8BoundedProgramEmitter.Compilation.Eager;
+        if ((options & (RegexOptions.RightToLeft | RegexOptions.NonBacktracking)) == 0 &&
+            GetFlatBody(tree.Root, budget) is { } sequence)
+        {
+            var flat = Utf8SliceLowerer.LowerOwnedSequence(tree, sequence, options, catalog, caseBehavior,
+                arena, proofCompilation, ref byteFacts);
+            if (flat is not null) { arena.Complete(); construction?.Complete(); }
+            return flat;
+        }
+
+        var root = TryConvertRoot(tree.Root, catalog, arena, caseBehavior, ref hasBalancing, ref hasCaptureWritingLazyRange, ref byteFacts);
         var program = root is null ? null : Utf8SliceLowerer.Lower(root, catalog.GroupNames,
             hasBalancing, tree.UsesIgnoreCase || (options & RegexOptions.IgnoreCase) != 0,
             (options & RegexOptions.RightToLeft) != 0, catalog,
@@ -130,6 +139,32 @@ internal static class Utf8OwnedTreeSliceLowerer
             proofCompilation: proofCompilation, budget: budget);
         if (program is not null) { arena.Complete(); construction?.Complete(); }
         return program;
+    }
+
+    private static Utf8TreeNode? GetFlatBody(Utf8TreeNode root, Utf8ConstructionBudget budget)
+    {
+        if (root is not { Kind: Utf8TreeNodeKind.Capture, M: 0, N: < 0, ChildCount: 1 } ||
+            root.Child(0) is not { Kind: Utf8TreeNodeKind.Concatenate, ChildCount: >= 2 and <= 8 } body)
+            return null;
+        var previousNegatedRepeat = false;
+        for (var index = 0; index < body.ChildCount; index++)
+        {
+            budget.Checkpoint();
+            var child = body.Child(index);
+            if (child.ChildCount != 0 || child.Kind is not (Utf8TreeNodeKind.One or Utf8TreeNodeKind.Multi or
+                Utf8TreeNodeKind.Set or Utf8TreeNodeKind.Setloop or Utf8TreeNodeKind.Setlazy or
+                Utf8TreeNodeKind.Oneloop or Utf8TreeNodeKind.Onelazy or Utf8TreeNodeKind.Empty or Utf8TreeNodeKind.Nothing or
+                Utf8TreeNodeKind.Beginning or Utf8TreeNodeKind.Bol or Utf8TreeNodeKind.End or Utf8TreeNodeKind.EndZ or
+                Utf8TreeNodeKind.Eol or Utf8TreeNodeKind.Start or Utf8TreeNodeKind.Boundary or Utf8TreeNodeKind.NonBoundary or
+                Utf8TreeNodeKind.ECMABoundary or Utf8TreeNodeKind.NonECMABoundary))
+                return null;
+            // The general emitter can simplify two adjacent negated class runs.
+            var negatedRepeat = child is { Kind: Utf8TreeNodeKind.Setloop, M: 1, IsUnboundedRepeat: true,
+                ScalarClass.Data: [not 0, ..] };
+            if (previousNegatedRepeat && negatedRepeat) return null;
+            previousNegatedRepeat = negatedRepeat;
+        }
+        return body;
     }
 
     internal static Utf8SliceNode? TryConvertRoot(Utf8TreeNode root, Utf8CaptureCatalog catalog,

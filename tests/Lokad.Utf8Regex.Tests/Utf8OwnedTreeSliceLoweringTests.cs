@@ -80,6 +80,39 @@ public sealed class Utf8OwnedTreeSliceLoweringTests
     }
 
     [Theory]
+    [InlineData(@"Sherlock\s+Holmes")]
+    [InlineData(@"\w+\s+\w+\s+Holmes")]
+    [InlineData(@"\s*a?")]
+    [InlineData(@"Ω😀\s+你好")]
+    [InlineData(@"[^a]+[^ab]+")]
+    public void FlatSequencesKeepTheStagedProgram(string pattern)
+    {
+        const RegexOptions options = RegexOptions.CultureInvariant;
+        foreach (var tree in new[] { Utf8OwnedTreeParser.TryParse(pattern, options),
+                     Utf8OwnedTreeParser.TryParse(Encoding.UTF8.GetBytes(pattern), options, out _) })
+        {
+            Assert.NotNull(tree);
+            var actual = Assert.IsType<Utf8SliceProgram>(Utf8SliceParser.TryParse(options, tree));
+            var catalog = Assert.IsType<Utf8CaptureCatalog>(tree.CaptureCatalog);
+            using var scope = Utf8ConstructionScope.Enter();
+            using var arena = new Utf8ConstructionArena(scope.Budget);
+            var balancing = false;
+            var lazy = false;
+            var staged = Utf8OwnedTreeSliceLowerer.TryConvertRoot(tree.Root, catalog, arena,
+                Utf8ScalarCaseBehavior.Invariant, ref balancing, ref lazy);
+            Assert.NotNull(staged);
+            var expected = Utf8SliceLowerer.Lower(staged, catalog.GroupNames, balancing, tree.UsesIgnoreCase,
+                false, catalog, false, tree.UsesLiteralClassBracketSyntax, Utf8ScalarCaseBehavior.Invariant,
+                false, prepareUnbranchedSearch: true);
+
+            Assert.NotNull(expected);
+            Assert.Equal(expected.Instructions, actual.Instructions);
+            Assert.Equal(expected.CanMatchEmpty, actual.CanMatchEmpty);
+            Assert.Equal(expected.SetMasks.Select(Convert.ToHexString), actual.SetMasks.Select(Convert.ToHexString));
+        }
+    }
+
+    [Theory]
     [InlineData("(?< n>a)")]
     [InlineData("(?<n >a)")]
     [InlineData(@"(?<n>a)\k< n>")]

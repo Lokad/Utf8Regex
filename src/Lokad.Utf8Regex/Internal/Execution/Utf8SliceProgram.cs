@@ -1479,7 +1479,7 @@ internal static class Utf8SliceLowerer
                 {
                     if (owner.Failed) return null;
                     var isRoot = frameCount == 0;
-                    var program = FinishLowering(owner, node, isRoot,
+                    var program = FinishLowering(owner, node.Facts.CanMatchEmpty, isRoot,
                         usesInterpretedLazyLoopSemantics, usesLiteralClassBracketSyntax, prepareUnbranchedSearch,
                         proofCompilation);
                     if (isRoot) { construction?.Complete(); return program; }
@@ -1529,6 +1529,58 @@ internal static class Utf8SliceLowerer
         }
     }
 
+    // A flat forward sequence can emit each term as soon as it is translated.
+    // Only the ordinary scalar emitter can publish its instruction stream.
+    internal static Utf8SliceProgram? LowerOwnedSequence(Utf8OwnedRegexTree tree, Utf8TreeNode sequence,
+        RegexOptions options, Utf8CaptureCatalog catalog, Utf8ScalarCaseBehavior caseBehavior,
+        Utf8ConstructionArena arena, Utf8BoundedProgramEmitter.Compilation proofCompilation,
+        ref Utf8OwnedFindOptimizations.ByteFacts byteFacts)
+    {
+        var budget = arena.Budget;
+        var lowerer = new Lowering(catalog.GroupNames, false,
+            tree.UsesIgnoreCase || (options & RegexOptions.IgnoreCase) != 0, false, caseBehavior, false, budget)
+            { CaptureCatalog = catalog };
+        try
+        {
+            var measureWidth = byteFacts.Enabled;
+            var width = new Utf8OwnedFindOptimizations.WidthAccumulator(Utf8TreeNodeKind.Concatenate);
+            if (measureWidth)
+            {
+                byteFacts.Enter(tree.Root, 0);
+                byteFacts.Enter(sequence, 1);
+            }
+            var empty = true;
+            budget.EnterDepth();
+            try
+            {
+                for (var index = 0; index < sequence.ChildCount; index++)
+                {
+                    budget.Checkpoint();
+                    var term = sequence.Child(index);
+                    if (measureWidth)
+                    {
+                        byteFacts.Enter(term, 2);
+                        var termWidth = new Utf8OwnedFindOptimizations.WidthAccumulator(term.Kind).Complete(term);
+                        byteFacts.Observe(term, 2, termWidth);
+                        width.AddChild(sequence.Kind, index + 1, termWidth);
+                    }
+                    if (!lowerer.EmitOwnedTerm(term, catalog, arena, out var termEmpty)) return null;
+                    empty &= termEmpty;
+                }
+            }
+            finally { budget.LeaveDepth(); }
+            if (measureWidth)
+            {
+                var sequenceWidth = width.Complete(sequence);
+                byteFacts.Observe(sequence, 1, sequenceWidth);
+                byteFacts.Observe(tree.Root, 0, sequenceWidth);
+            }
+            return FinishLowering(lowerer, empty, true, false, tree.UsesLiteralClassBracketSyntax,
+                true, proofCompilation);
+        }
+        finally { lowerer.Dispose(); }
+    }
+
     private readonly record struct EmissionRequest(Utf8SliceNode Node, bool Program, bool RightToLeft, bool? LookaheadPositive = null);
 
     private struct EmissionFrame(Utf8SliceNode root, bool program, bool rightToLeft, Lowering? owner, bool? lookaheadPositive)
@@ -1546,7 +1598,7 @@ internal static class Utf8SliceLowerer
         internal bool NullableLoop;
     }
 
-    private static Utf8SliceProgram FinishLowering(Lowering lowerer, Utf8SliceNode root, bool isRoot,
+    private static Utf8SliceProgram FinishLowering(Lowering lowerer, bool canMatchEmpty, bool isRoot,
         bool usesInterpretedLazyLoopSemantics, bool usesLiteralClassBracketSyntax, bool prepareUnbranchedSearch,
         Utf8BoundedProgramEmitter.Compilation proofCompilation)
     {
@@ -1596,7 +1648,6 @@ internal static class Utf8SliceLowerer
                     lowerer.Budget, out epsilonAncestors, out ordered)
                 : [];
         lowerer.Budget.Checkpoint();
-        var canMatchEmpty = root.Facts.CanMatchEmpty;
         return Utf8SliceProgram.Create(
             lowerer.Budget,
             instructions,
@@ -1810,14 +1861,12 @@ internal static class Utf8SliceLowerer
             }
         }
 
-        private void EmitLiteralRun(Utf8SliceNode.LiteralRunNode run)
+        private void EmitLiteralRun(object source, int scalarCount, bool foldCase, bool rightToLeft,
+            bool useInvariantAsciiSets)
         {
-            Instructions.EnsureCapacity(checked(Instructions.Count + run.ScalarCount));
-            var rightToLeft = run.RightToLeft;
-            var foldCase = run.FoldCase;
-            if (run.Source is byte[] utf8)
+            Instructions.EnsureCapacity(checked(Instructions.Count + scalarCount));
+            if (source is byte[] utf8)
             {
-                var useInvariantAsciiSets = run.UseInvariantAsciiSets;
                 ReadOnlySpan<byte> remaining = utf8;
                 while (!remaining.IsEmpty)
                 {
@@ -1841,7 +1890,7 @@ internal static class Utf8SliceLowerer
                 return;
             }
 
-            var text = ((string)run.Source).AsSpan();
+            var text = ((string)source).AsSpan();
             while (!text.IsEmpty)
             {
                 Budget.Checkpoint();
@@ -1857,6 +1906,63 @@ internal static class Utf8SliceLowerer
                 else Emit(new Utf8SliceInstruction(Utf8SliceInstructionKind.Fail, 0, 0, 0, 0));
                 text = rightToLeft ? text[..^width] : text[width..];
             }
+        }
+
+        internal bool EmitOwnedTerm(Utf8TreeNode term, Utf8CaptureCatalog catalog, Utf8ConstructionArena arena,
+            out bool canMatchEmpty)
+        {
+            canMatchEmpty = false;
+            if (term.Kind == Utf8TreeNodeKind.One)
+            {
+                EmitLiteral(term.Ch, term.MatchCaseInsensitive);
+                return true;
+            }
+            if (term.Kind == Utf8TreeNodeKind.Multi)
+            {
+                var source = (object?)term.LiteralUtf8 ?? term.Str;
+                const int probe = Utf8OwnedTreeSliceLowerer.MaxAsciiLiteralProbe;
+                var count = source switch
+                {
+                    byte[] { Length: <= probe } bytes when Ascii.IsValid(bytes) => bytes.Length,
+                    string { Length: <= probe } text when Ascii.IsValid(text) => text.Length,
+                    _ => -1,
+                };
+                if (count >= 0)
+                {
+                    Budget.Checkpoint();
+                    EmitLiteralRun(source!, count, term.MatchCaseInsensitive, false, term.IsCompactFoldedUtf8Run);
+                    canMatchEmpty = count == 0;
+                    return true;
+                }
+            }
+
+            var hasBalancing = false;
+            var hasCaptureWritingLazyRange = false;
+            var node = Utf8OwnedTreeSliceLowerer.TryConvertRoot(term, catalog, arena, CaseBehavior,
+                ref hasBalancing, ref hasCaptureWritingLazyRange);
+            if (node is null) return false;
+            canMatchEmpty = node.Facts.CanMatchEmpty;
+            var frame = new EmissionFrame(node, false, false, this, null);
+            Budget.EnterDepth();
+            try
+            {
+                while (true)
+                {
+                    Budget.Checkpoint();
+                    if (!Advance(ref frame, out var request)) return !Failed;
+                    // A supported repeat has one consuming scalar atom.
+                    Budget.EnterDepth();
+                    try
+                    {
+                        Budget.Checkpoint();
+                        var atom = new EmissionFrame(request.Node, false, false, this, null);
+                        if (Advance(ref atom, out _))
+                            throw new InvalidOperationException("A flat repeat must emit one atom.");
+                    }
+                    finally { Budget.LeaveDepth(); }
+                }
+            }
+            finally { Budget.LeaveDepth(); }
         }
 
         internal bool Advance(ref EmissionFrame frame, out EmissionRequest request)
@@ -1876,7 +1982,7 @@ internal static class Utf8SliceLowerer
                     EmitLiteral(literal.Value, literal.FoldCase);
                     break;
                 case Utf8SliceNode.LiteralRunNode run:
-                    EmitLiteralRun(run);
+                    EmitLiteralRun(run.Source, run.ScalarCount, run.FoldCase, run.RightToLeft, run.UseInvariantAsciiSets);
                     break;
                 case Utf8SliceNode.SetNode set:
                     EmitSet(set);
