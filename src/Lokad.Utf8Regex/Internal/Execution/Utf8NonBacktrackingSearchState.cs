@@ -45,6 +45,16 @@ internal sealed class Utf8NonBacktrackingSearchState
         ordered = ([], [], 0);
         // The enclosing lowering owns rollback for all published tables.
         var wide = instructions.Length > 64;
+        if (!wide)
+        {
+            Span<int> simpleOrder = stackalloc int[instructions.Length];
+            budget.Checkpoint();
+            if (TryOrderUnconditionalGraph(instructions, simpleOrder))
+            {
+                BuildCompactTables(instructions, simpleOrder, budget, out ancestors, out ordered);
+                return [];
+            }
+        }
         var colorStorage = wide ? budget.AllocateArray<byte>(instructions.Length, false) : [];
         Span<byte> colors = wide ? colorStorage : stackalloc byte[instructions.Length];
         if (!wide)
@@ -122,30 +132,7 @@ internal sealed class Utf8NonBacktrackingSearchState
             // remains a runtime decision; its unconditional ancestors can fold.
             if (!wide)
             {
-                ordered = Utf8SliceRunner.BuildOrderedRegularClosures(instructions, order, budget);
-                ancestors = budget.AllocateArray<ulong>(instructions.Length, false);
-                budget.Checkpoint();
-                for (var pc = 0; pc < instructions.Length; pc++) ancestors[pc] = 1UL << pc;
-                // Parents precede their children in this reverse order.
-                for (var index = order.Length - 1; index >= 0; index--)
-                {
-                    var pc = order[index];
-                    var instruction = instructions[pc];
-                    switch (instruction.Kind)
-                    {
-                        case Utf8SliceInstructionKind.Fork:
-                            ancestors[instruction.A] |= ancestors[pc];
-                            ancestors[pc + 1] |= ancestors[pc];
-                            break;
-                        case Utf8SliceInstructionKind.Jump:
-                            ancestors[instruction.A] |= ancestors[pc];
-                            break;
-                        case Utf8SliceInstructionKind.CaptureStart:
-                        case Utf8SliceInstructionKind.CaptureEnd:
-                            ancestors[pc + 1] |= ancestors[pc];
-                            break;
-                    }
-                }
+                BuildCompactTables(instructions, order, budget, out ancestors, out ordered);
                 budget.Checkpoint();
                 var kept = 0;
                 foreach (var pc in order)
@@ -176,6 +163,68 @@ internal sealed class Utf8NonBacktrackingSearchState
             frame = compact[--pending];
             return true;
         }
+    }
+
+    private static bool TryOrderUnconditionalGraph(ReadOnlySpan<Utf8SliceInstruction> code, Span<int> order)
+    {
+        // Put consuming and terminal leaves first. If every backward edge
+        // ends there, the remaining dependencies resolve from right to left.
+        // Conditions keep the existing DFS order for their same-row tests.
+        var first = 0;
+        var last = order.Length;
+        for (var pc = 0; pc < code.Length; pc++)
+        {
+            var instruction = code[pc];
+            switch (instruction.Kind)
+            {
+                case Utf8SliceInstructionKind.Anchor:
+                case Utf8SliceInstructionKind.Boundary:
+                    return false;
+                case Utf8SliceInstructionKind.Fork:
+                case Utf8SliceInstructionKind.Jump:
+                    if (instruction.A <= pc && IsEpsilonInstruction(code[instruction.A].Kind)) return false;
+                    goto case Utf8SliceInstructionKind.CaptureStart;
+                case Utf8SliceInstructionKind.CaptureStart:
+                case Utf8SliceInstructionKind.CaptureEnd:
+                    order[--last] = pc;
+                    break;
+                default:
+                    order[first++] = pc;
+                    break;
+            }
+        }
+        return true;
+    }
+
+    private static void BuildCompactTables(ReadOnlySpan<Utf8SliceInstruction> instructions, ReadOnlySpan<int> order,
+        Utf8ConstructionBudget budget, out ulong[] ancestors,
+        out (ulong[] Closures, byte[] Leaves, uint Conditions) ordered)
+    {
+        ordered = Utf8SliceRunner.BuildOrderedRegularClosures(instructions, order, budget);
+        ancestors = budget.AllocateArray<ulong>(instructions.Length, false);
+        budget.Checkpoint();
+        for (var pc = 0; pc < instructions.Length; pc++) ancestors[pc] = 1UL << pc;
+        // Parents precede their children in this reverse order.
+        for (var index = order.Length - 1; index >= 0; index--)
+        {
+            var pc = order[index];
+            var instruction = instructions[pc];
+            switch (instruction.Kind)
+            {
+                case Utf8SliceInstructionKind.Fork:
+                    ancestors[instruction.A] |= ancestors[pc];
+                    ancestors[pc + 1] |= ancestors[pc];
+                    break;
+                case Utf8SliceInstructionKind.Jump:
+                    ancestors[instruction.A] |= ancestors[pc];
+                    break;
+                case Utf8SliceInstructionKind.CaptureStart:
+                case Utf8SliceInstructionKind.CaptureEnd:
+                    ancestors[pc + 1] |= ancestors[pc];
+                    break;
+            }
+        }
+        budget.Checkpoint();
     }
 
     // Input is caller-valid UTF-8. A bounded size scan and scalar pass
