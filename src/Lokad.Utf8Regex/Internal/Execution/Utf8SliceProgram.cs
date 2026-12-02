@@ -2039,7 +2039,6 @@ internal static class Utf8SliceLowerer
                     if (frame.Stage == 0)
                     {
                         HasAlternation |= alternate.Branches.Length > 1;
-                        if (alternate.Branches.Length > 2) frame.Scratch = Utf8ConstructionBuffer<int>.Create(Budget);
                         frame.Stage = 1;
                     }
                     while (frame.Index < alternate.Branches.Length)
@@ -2056,22 +2055,22 @@ internal static class Utf8SliceLowerer
                         }
                         if (frame.Index + 1 < alternate.Branches.Length)
                         {
-                            if (frame.Scratch is { } jumps) jumps.Add(Instructions.Count);
-                            else frame.Jump = Instructions.Count;
-                            Emit(new(Utf8SliceInstructionKind.Jump, 0, 0, 0, 0));
+                            // Unpublished jumps link back to earlier exits.
+                            // A one-based index gives each branch list a zero sentinel.
+                            var exit = Instructions.Count + 1;
+                            Emit(new(Utf8SliceInstructionKind.Jump, frame.Jump, 0, 0, 0));
+                            frame.Jump = exit;
                             Patch(frame.Mark, Instructions.Count);
                         }
                         frame.Index++;
                         frame.Stage = 1;
                     }
-                    if (frame.Scratch is { } pending)
-                    {
-                        foreach (var jump in pending) { Budget.Checkpoint(); Patch(jump, Instructions.Count); }
-                    }
-                    else if (alternate.Branches.Length == 2)
+                    while (frame.Jump != 0)
                     {
                         Budget.Checkpoint();
-                        Patch(frame.Jump, Instructions.Count);
+                        var exit = frame.Jump - 1;
+                        frame.Jump = Instructions[exit].A;
+                        Patch(exit, Instructions.Count);
                     }
                     break;
                 case Utf8SliceNode.RepeatNode repeat:
