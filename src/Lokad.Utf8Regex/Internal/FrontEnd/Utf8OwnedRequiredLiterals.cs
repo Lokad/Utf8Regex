@@ -1,3 +1,4 @@
+using System.Text;
 using Lokad.Utf8Regex.Internal.Search;
 
 namespace Lokad.Utf8Regex.Internal.FrontEnd;
@@ -12,40 +13,75 @@ namespace Lokad.Utf8Regex.Internal.FrontEnd;
 internal static class Utf8OwnedRequiredLiterals
 {
     // The forward emitter supplies exact byte widths for unfolded leaves.
-    // Folded literals and branch families still use the full collector.
+    // A short clean choice can be scored before allocating any of its bytes.
     internal struct LeafSelection
     {
-        private Utf8TreeNode? _literal;
+        private Utf8TreeNode? _candidate;
         private long _score;
         private byte? _ascii;
         private int _textLiterals;
+        private bool _hasCompound;
 
         internal readonly (Utf8TreeNode? Literal, int Length, bool IsOnlyTextLiteral) Result =>
-            (_literal, checked((int)_score), _textLiterals == 1 && _literal is { } literal && HasLiteralText(literal));
+            (_candidate, checked((int)_score), !_hasCompound && _textLiterals == 1 &&
+                _candidate is { } literal && HasLiteralText(literal));
 
-        internal void Observe(Utf8TreeNode node, Utf8OwnedFindOptimizations.ByteWidth width)
+        internal bool TryObserve(Utf8TreeNode node, Utf8OwnedFindOptimizations.ByteWidth width,
+            Utf8ConstructionBudget budget)
         {
+            _hasCompound |= node.ChildCount != 0;
+            while (node is { Kind: Utf8TreeNodeKind.Capture or Utf8TreeNodeKind.Group, ChildCount: 1 })
+                node = node.Child(0);
+            if (node.Kind == Utf8TreeNodeKind.Alternate)
+            {
+                long score = 0;
+                for (var index = 0; index < node.ChildCount; index++)
+                {
+                    budget.Checkpoint();
+                    var branch = node.Child(index);
+                    if (branch.MatchCaseInsensitive) return false;
+                    var length = branch switch
+                    {
+                        { Kind: Utf8TreeNodeKind.One, Ch: < (char)128 } => 1,
+                        { Kind: Utf8TreeNodeKind.Multi, Str: { Length: > 0 and <= 256 } text } when Ascii.IsValid(text) => text.Length,
+                        { Kind: Utf8TreeNodeKind.Multi, LiteralUtf8: { Length: > 0 and <= 256 } bytes } when Ascii.IsValid(bytes) => bytes.Length,
+                        _ => 0,
+                    };
+                    if (length == 0) return false;
+                    score += length;
+                }
+                if (PreferScore(score, null, ref _score, ref _ascii)) _candidate = node;
+                return true;
+            }
+            if (node.ChildCount != 0) return false;
             if (node.Kind is Utf8TreeNodeKind.One or Utf8TreeNodeKind.Multi)
             {
+                if (node.MatchCaseInsensitive) return false;
                 if (HasLiteralText(node)) _textLiterals++;
-                if (!width.IsFixed || width.Minimum <= 0) return;
+                if (!width.IsFixed || width.Minimum <= 0) return true;
                 var ascii = SingleAsciiByte(node, width.Minimum);
-                if (PreferScore(width.Minimum, ascii, ref _score, ref _ascii)) _literal = node;
+                if (PreferScore(width.Minimum, ascii, ref _score, ref _ascii)) _candidate = node;
             }
             else if (node.Kind is Utf8TreeNodeKind.Oneloop or Utf8TreeNodeKind.Onelazy or
                          Utf8TreeNodeKind.Setloop or Utf8TreeNodeKind.Setlazy && ResetsSelection(node))
             {
-                _literal = null;
+                _candidate = null;
                 _score = 0;
                 _ascii = null;
             }
+            return true;
         }
 
         private static bool HasLiteralText(Utf8TreeNode node) =>
             node.Kind == Utf8TreeNodeKind.One || node is { Kind: Utf8TreeNodeKind.Multi, Str: not null };
     }
 
-    internal static byte[]? EncodeLiteral(Utf8TreeNode? node, int length, Utf8ConstructionBudget budget)
+    internal static (byte[]? Literal, byte[][]? Alternatives) MaterializeSelection(Utf8TreeNode? node,
+        int length, Utf8ConstructionBudget budget) => node is { Kind: Utf8TreeNodeKind.Alternate }
+            ? (null, CreateCleanBranches(node, budget))
+            : (EncodeLiteral(node, length, budget), null);
+
+    private static byte[]? EncodeLiteral(Utf8TreeNode? node, int length, Utf8ConstructionBudget budget)
     {
         if (node is null) return null;
         if (node.LiteralUtf8 is { } utf8) return utf8;
@@ -293,34 +329,10 @@ internal static class Utf8OwnedRequiredLiterals
 
         byte[][]? UnionCleanBranches(Utf8TreeNode node)
         {
-            var count = node.ChildCount;
-            if (count == 0) return null;
-            // A small final vector costs less than the growing buffer's
-            // descriptor. Large or dirty choices can still decline early.
-            var result = count <= 8 ? budget.AllocateArray<byte[]>(count, false) : null;
-            using var buffer = result is null ? Utf8ConstructionBuffer<byte[]>.Create(budget) : null;
-            for (var i = 0; i < count; i++)
-            {
-                budget.Checkpoint();
-                var literal = BranchBytes(node.Child(i), budget);
-                if (literal is null)
-                {
-                    if (result is not null) budget.ReleaseArray(result, false);
-                    return null;
-                }
-                if (result is null) buffer!.Add(literal);
-                else result[i] = literal;
-            }
-            result ??= buffer!.Take();
-            Utf8ConstructionSort.Sort(result.AsSpan(), CompareBytes, budget);
-            candidateVectorBytes += Utf8ConstructionBudget.ArrayBytes<byte[]>(result.Length);
+            var result = CreateCleanBranches(node, budget);
+            if (result is not null)
+                candidateVectorBytes += Utf8ConstructionBudget.ArrayBytes<byte[]>(result.Length);
             return result;
-        }
-
-        static int CompareBytes(byte[] left, byte[] right)
-        {
-            Utf8ConstructionScope.Checkpoint();
-            return left.AsSpan().SequenceCompareTo(right);
         }
 
         byte[][]? BestCommonFamily(Utf8TreeNode node)
@@ -378,41 +390,73 @@ internal static class Utf8OwnedRequiredLiterals
             }
         }
 
-        static Utf8TreeNode EnterStructuralWrappers(Utf8TreeNode node, Utf8ConstructionBudget budget)
-        {
-            // The caller releases depth after using the body. The walk returns
-            // the same proof through every wrapper without storing ancestors.
-            while (node.Kind is Utf8TreeNodeKind.Capture or Utf8TreeNodeKind.Group or Utf8TreeNodeKind.Atomic && node.ChildCount == 1)
-            {
-                budget.EnterDepth();
-                budget.Checkpoint();
-                node = node.Child(0);
-            }
-            return node;
-        }
+    }
 
-        static byte[]? BranchBytes(Utf8TreeNode node, Utf8ConstructionBudget budget)
+    private static byte[][]? CreateCleanBranches(Utf8TreeNode node, Utf8ConstructionBudget budget)
+    {
+        var count = node.ChildCount;
+        if (count == 0) return null;
+        // A small final vector costs less than the growing buffer's
+        // descriptor. Large or dirty choices can still decline early.
+        var result = count <= 8 ? budget.AllocateArray<byte[]>(count, false) : null;
+        using var buffer = result is null ? Utf8ConstructionBuffer<byte[]>.Create(budget) : null;
+        for (var i = 0; i < count; i++)
         {
-            var parentDepth = budget.Depth;
-            try
+            budget.Checkpoint();
+            var literal = BranchBytes(node.Child(i), budget);
+            if (literal is null)
             {
-                node = EnterStructuralWrappers(node, budget);
-                budget.EnterDepth();
-                budget.Checkpoint();
+                if (result is not null) budget.ReleaseArray(result, false);
+                return null;
             }
-            finally
-            {
-                while (budget.Depth > parentDepth) budget.LeaveDepth();
-            }
-            if (node is { Kind: Utf8TreeNodeKind.Multi, MatchCaseInsensitive: false,
-                LiteralUtf8: null, Str: { Length: > 0 } text })
-                return budget.TryGetUtf8ByteCount(text, out var length) ? budget.EncodeUtf8(text, checked((int)length)) : null;
-            return node.Kind switch
-            {
-                Utf8TreeNodeKind.One when Utf8OwnedFindOptimizations.IsExactLiteral(node) => budget.EncodeUtf8([node.Ch]),
-                Utf8TreeNodeKind.Multi when Utf8OwnedFindOptimizations.IsExactLiteral(node) => node.LiteralUtf8 ?? budget.EncodeUtf8(node.Str),
-                _ => null,
-            };
+            if (result is null) buffer!.Add(literal);
+            else result[i] = literal;
         }
+        result ??= buffer!.Take();
+        Utf8ConstructionSort.Sort(result.AsSpan(), CompareBytes, budget);
+        return result;
+    }
+
+    private static int CompareBytes(byte[] left, byte[] right)
+    {
+        Utf8ConstructionScope.Checkpoint();
+        return left.AsSpan().SequenceCompareTo(right);
+    }
+
+    private static Utf8TreeNode EnterStructuralWrappers(Utf8TreeNode node, Utf8ConstructionBudget budget)
+    {
+        // The caller releases depth after using the body. The walk returns
+        // the same proof through every wrapper without storing ancestors.
+        while (node.Kind is Utf8TreeNodeKind.Capture or Utf8TreeNodeKind.Group or Utf8TreeNodeKind.Atomic && node.ChildCount == 1)
+        {
+            budget.EnterDepth();
+            budget.Checkpoint();
+            node = node.Child(0);
+        }
+        return node;
+    }
+
+    private static byte[]? BranchBytes(Utf8TreeNode node, Utf8ConstructionBudget budget)
+    {
+        var parentDepth = budget.Depth;
+        try
+        {
+            node = EnterStructuralWrappers(node, budget);
+            budget.EnterDepth();
+            budget.Checkpoint();
+        }
+        finally
+        {
+            while (budget.Depth > parentDepth) budget.LeaveDepth();
+        }
+        if (node is { Kind: Utf8TreeNodeKind.Multi, MatchCaseInsensitive: false,
+            LiteralUtf8: null, Str: { Length: > 0 } text })
+            return budget.TryGetUtf8ByteCount(text, out var length) ? budget.EncodeUtf8(text, checked((int)length)) : null;
+        return node.Kind switch
+        {
+            Utf8TreeNodeKind.One when Utf8OwnedFindOptimizations.IsExactLiteral(node) => budget.EncodeUtf8([node.Ch]),
+            Utf8TreeNodeKind.Multi when Utf8OwnedFindOptimizations.IsExactLiteral(node) => node.LiteralUtf8 ?? budget.EncodeUtf8(node.Str),
+            _ => null,
+        };
     }
 }

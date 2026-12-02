@@ -1986,15 +1986,7 @@ internal static class Utf8SliceLowerer
                     {
                         width.AddChild(node.Kind, index + 1, childWidth);
                         if (selectRequiredLiteral)
-                        {
-                            // The full collector verifies folding identities
-                            // and required literals inside compound children.
-                            if (child.ChildCount != 0 ||
-                                child.MatchCaseInsensitive && child.Kind is Utf8TreeNodeKind.One or Utf8TreeNodeKind.Multi)
-                                selectRequiredLiteral = false;
-                            else
-                                requiredLiteral.Observe(child, childWidth);
-                        }
+                            selectRequiredLiteral = requiredLiteral.TryObserve(child, childWidth, Budget);
                     }
                 }
                 FinishAlternation(jump);

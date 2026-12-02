@@ -29,7 +29,7 @@ internal static class Utf8FrontEndSearchAnalyzer
         var root = tree.Root;
         var invariantIgnoreCase = UsesInvariantIgnoreCase(options);
         (byte[]? requiredLiteral, byte[][]? requiredAlternatives) = requiredLeaf is { } leaf
-            ? (Utf8OwnedRequiredLiterals.EncodeLiteral(leaf.Literal, leaf.Length, budget), null)
+            ? Utf8OwnedRequiredLiterals.MaterializeSelection(leaf.Literal, leaf.Length, budget)
             : Utf8OwnedRequiredLiterals.FindBestRequiredLiterals(root);
         TrySelectBoundaryRequirements(root, out var leadingBoundary, out var trailingBoundary);
         var facts = new Utf8SearchFacts

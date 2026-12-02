@@ -20,7 +20,11 @@ public sealed class Utf8OwnedRequiredLiteralsTests
     [InlineData(@"Ω😀\s+text", true)]
     [InlineData(@"\s+a?", true)]
     [InlineData(@"(?i:Sherlock)\s+Holmes", false)]
-    public void StreamedLeavesKeepTheFullCollectorsSelection(string pattern, bool selectsDuringEmission)
+    [InlineData(@"(\w+)\s+(Holmes|Watson)", true)]
+    [InlineData(@"\w(?:red|yellow)\s{2}later", true)]
+    [InlineData(@"extremelylongliteral\s+(Holmes|Watson)", true)]
+    [InlineData(@"(\w+)\s+(é|œ)", false)]
+    public void StreamedSelectionKeepsTheFullCollectorsResult(string pattern, bool selectsDuringEmission)
     {
         const RegexOptions options = RegexOptions.CultureInvariant;
         foreach (var tree in new[] { Utf8OwnedTreeParser.TryParse(pattern, options),
@@ -36,7 +40,8 @@ public sealed class Utf8OwnedRequiredLiteralsTests
             var staged = Utf8FrontEndSearchAnalyzer.AnalyzeTree(tree, options, construction.Budget,
                 facts.Width, facts.FixedLiteral);
             Assert.Equal(staged.RequiredPrefilterLiteralUtf8, selected.RequiredPrefilterLiteralUtf8);
-            Assert.Null(selected.RequiredPrefilterAlternateLiteralsUtf8);
+            Assert.Equal(staged.RequiredPrefilterAlternateLiteralsUtf8?.Select(static bytes => Convert.ToHexString(bytes)),
+                selected.RequiredPrefilterAlternateLiteralsUtf8?.Select(static bytes => Convert.ToHexString(bytes)));
             Assert.Equal(staged.Kind, selected.Kind);
             Assert.Equal(staged.LiteralUtf8, selected.LiteralUtf8);
             Assert.Equal(staged.CanGuideFallbackStarts, selected.CanGuideFallbackStarts);
