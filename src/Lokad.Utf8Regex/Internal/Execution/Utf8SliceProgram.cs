@@ -1441,40 +1441,57 @@ internal static class Utf8SliceLowerer
     {
         repeatDepth = 0;
         if (TryGetLeafFacts(root, nonBacktracking, out var leaf)) return leaf.CanMatchEmpty;
-        return ReadSequence(root, nonBacktracking, budget, allowNestedSequence: true, out repeatDepth);
+        var nullable = ReadComposite(root, nonBacktracking, budget, allowNestedComposite: true,
+            out repeatDepth, out var hasAlternation);
+        // The repeat spill hint was derived for sequences. Keep the existing
+        // progressive capacity growth when proving nullability for branches.
+        if (hasAlternation) repeatDepth = 0;
+        return nullable;
 
-        // Keep the proof to one nested level, with leaf facts for each
-        // repeat body and no composite assertions or branches to summarize.
-        static bool? ReadSequence(Utf8SliceNode node, bool nonBacktracking, Utf8ConstructionBudget budget,
-            bool allowNestedSequence, out int repeatDepth)
+        // Keep the proof to one nested level. Emission only needs facts for
+        // the root and repeat bodies on this path. Repeat bodies are atoms;
+        // assertions and compound repeats still need the general analysis.
+        static bool? ReadComposite(Utf8SliceNode node, bool nonBacktracking, Utf8ConstructionBudget budget,
+            bool allowNestedComposite, out int repeatDepth, out bool hasAlternation)
         {
             repeatDepth = 0;
+            hasAlternation = node is Utf8SliceNode.AlternationNode;
             const int directChildLimit = 8;
-            if (node is not Utf8SliceNode.ConcatNode concat || concat.Children.Length > directChildLimit) return null;
+            var children = node switch
+            {
+                Utf8SliceNode.ConcatNode concat => concat.Children,
+                Utf8SliceNode.AlternationNode alternate => alternate.Branches,
+                _ => null,
+            };
+            if (children is null || children.Length > directChildLimit) return null;
 
-            var canMatchEmpty = true;
-            foreach (var child in concat.Children)
+            var canMatchEmpty = !hasAlternation;
+            var alternation = hasAlternation;
+            foreach (var child in children)
             {
                 budget.Checkpoint();
                 var body = UnwrapFactNode(child, budget);
+                bool childNullable;
                 if (TryGetLeafFacts(body, nonBacktracking, out var facts))
                 {
-                    canMatchEmpty &= facts.CanMatchEmpty;
+                    childNullable = facts.CanMatchEmpty;
                     if (body is Utf8SliceNode.RepeatNode) repeatDepth = Math.Max(repeatDepth, 3);
                 }
                 else
                 {
-                    if (!allowNestedSequence ||
-                        ReadSequence(body, nonBacktracking, budget, false, out var nestedDepth) is not bool nullable) return null;
-                    canMatchEmpty &= nullable;
+                    if (!allowNestedComposite || ReadComposite(body, nonBacktracking, budget, false,
+                        out var nestedDepth, out var nestedAlternation) is not bool nullable) return null;
+                    childNullable = nullable;
+                    hasAlternation |= nestedAlternation;
                     if (nestedDepth != 0)
                     {
-                        // The enclosing concatenation adds a frame, and any
+                        // The enclosing node adds a frame, and any
                         // capture or atomic wrapper adds at least one more.
                         var enclosingDepth = ReferenceEquals(child, body) ? 1 : 2;
                         repeatDepth = Math.Max(repeatDepth, nestedDepth + enclosingDepth);
                     }
                 }
+                canMatchEmpty = alternation ? canMatchEmpty || childNullable : canMatchEmpty && childNullable;
             }
             return canMatchEmpty;
         }

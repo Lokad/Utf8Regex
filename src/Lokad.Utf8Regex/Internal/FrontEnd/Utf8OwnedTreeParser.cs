@@ -457,10 +457,10 @@ internal static class Utf8OwnedTreeParser
                             ((state.Options & RegexOptions.IgnoreCase) == 0
                                 ? state.Position + 1 < state.Pattern.Length &&
                                   char.IsAsciiLetterOrDigit(state.Pattern[state.Position + 1]) &&
-                                  TryAppendAsciiRun(ref run, ref state, 2)
+                                  TryAppendAsciiRun(ref run, ref state, ref frame, 2)
                                 : context.CompactFoldedAlternation &&
                                   (state.Depth0Atom == 0 || run.Length >= AsciiLiteralRunLength) &&
-                                  TryAppendAsciiRun(ref run, ref state,
+                                  TryAppendAsciiRun(ref run, ref state, ref frame,
                                       run.Length >= AsciiLiteralRunLength ? 1 : AsciiLiteralRunLength)))
                             continue;
 
@@ -690,7 +690,7 @@ internal static class Utf8OwnedTreeParser
             frame.Nodes = children;
         }
 
-        static bool TryAppendAsciiRun(ref OwnedLiteralRun run, ref ParserState state, int minimum)
+        static bool TryAppendAsciiRun(ref OwnedLiteralRun run, ref ParserState state, ref OwnedParseFrame frame, int minimum)
         {
             // These units cannot open grammar or change lexical options. The
             // caller checked interruption and the first unit (two when minimum is 2).
@@ -701,10 +701,32 @@ internal static class Utf8OwnedTreeParser
             while (length < limit && char.IsAsciiLetterOrDigit(state.Pattern[start + length])) length++;
             if (length < minimum) return false;
 
+            var end = start + length;
+            if (minimum == 2 && run.Length == 0 &&
+                (end == state.Pattern.Length || state.Pattern[end] is '|' or ')'))
+            {
+                // A raw branch boundary ends this run before any quantifier
+                // or lexical transformation can change its source slice.
+                var budget = state.Storage.Budget;
+                budget.Checkpoint();
+                Utf8TreeNode literal;
+                if (state.Pattern.IsUtf8)
+                {
+                    var bytes = state.Storage.Allocate<byte>(length);
+                    budget.Checkpoint();
+                    state.Pattern.Utf8.Slice(start, length).CopyTo(bytes);
+                    literal = Utf8TreeNode.CreateUtf8Literal(state.Options, bytes);
+                }
+                else literal = Multi(state, budget.CopyText(state.Pattern.Text.AsSpan(start, length)));
+                AddConcatenationChild(state.Storage, ref frame, literal);
+                state.Position = end;
+                return true;
+            }
+
             var target = OwnedLiteralRun.ForAppend(ref run, state);
             if (state.Pattern.IsUtf8) target.AppendUtf8(state.Pattern.Utf8.Slice(start, length));
             else target.AppendText(state.Pattern.Text.AsSpan(start, length));
-            state.Position += length;
+            state.Position = end;
             return true;
         }
 

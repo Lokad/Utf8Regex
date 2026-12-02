@@ -36,6 +36,25 @@ public sealed class Utf8ScopedPatternBehaviorTests
     }
 
     [Theory]
+    [InlineData(false)] [InlineData(true)]
+    public void CompleteAsciiAlternativeArmsKeepByteCapturesAndOwnTheirPattern(bool utf8Pattern)
+    {
+        const string pattern = @"(\w+)\s+(Holmes|Watson)";
+        var source = Encoding.UTF8.GetBytes(pattern);
+        using var regex = utf8Pattern
+            ? Utf8Regex.Compile(source, RegexOptions.CultureInvariant)
+            : Utf8Regex.Compile(pattern, RegexOptions.CultureInvariant);
+        source.AsSpan().Fill((byte)'?');
+
+        Span<Utf8CaptureRange> slots = stackalloc Utf8CaptureRange[3];
+        Assert.Equal(new Utf8CaptureRange(1, 13), regex.Match("!José Watson! Ada Holmes"u8, 0, slots));
+        Assert.Equal(new Utf8CaptureRange(1, 6), slots[1]);
+        Assert.Equal(new Utf8CaptureRange(7, 13), slots[2]);
+        Assert.Equal(2, regex.Count("!José Watson! Ada Holmes"u8));
+        Assert.False(regex.IsMatch("José watson"u8));
+    }
+
+    [Theory]
     [InlineData("(?i:[ab]){2}|(?:a.)", RegexOptions.CultureInvariant)]
     [InlineData("(?m:\\d){2}|(?:a.)", RegexOptions.CultureInvariant)]
     [InlineData("(?n:a){2}|(?:a.)", RegexOptions.CultureInvariant)]

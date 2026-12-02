@@ -7,6 +7,59 @@ namespace Lokad.Utf8Regex.Tests;
 
 public sealed class Utf8ScalarIrAdmissionTests
 {
+    [Theory]
+    [InlineData("(?:ab|c*)", true)]
+    [InlineData(@"\A(?:ab|c*)\z", true)]
+    [InlineData("(?:a+b|c+d)", false)]
+    [InlineData("(?:ab|(c?x|d)+)", false)]
+    [InlineData("(?:(?:ab|c?)*)", true)]
+    public void ScalarNullabilityCoversShallowBranchesAndCompoundRepeatFallbacks(string pattern, bool nullable)
+    {
+        foreach (var options in new[] { RegexOptions.None, RegexOptions.NonBacktracking })
+        {
+            var program = Utf8SliceParser.TryParse(pattern, options);
+            Assert.NotNull(program);
+            Assert.Equal(nullable, program.CanMatchEmpty);
+            using var regex = new Utf8Regex(pattern, options);
+            Assert.Equal(nullable, regex.IsMatch(""u8));
+            Assert.Equal(new Regex(pattern, options).Count("abcccxd"), regex.Count("abcccxd"u8));
+        }
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void ShallowBranchProofRespectsTheParentStorageAndCancellation(bool cancel)
+    {
+        Utf8SliceNode body = new Utf8SliceNode.AlternationNode([
+            new Utf8SliceNode.LiteralNode('a', false),
+            new Utf8SliceNode.RepeatNode(new Utf8SliceNode.LiteralNode('b', false), 0, 3, false),
+        ]);
+        var maximumBytes = Utf8ConstructionBudget.ArrayBytes<byte>(1);
+        using var owner = new Utf8ConstructionScope(ulong.MaxValue, maximumBytes);
+        var parent = owner.Budget.AllocateArray<byte>(1, false);
+        parent[0] = 37;
+        using var cancellation = new CancellationTokenSource();
+        if (cancel)
+        {
+            owner.Budget.CancellationToken = cancellation.Token;
+            owner.Budget.CheckpointHook = cancellation.Cancel;
+            var error = Assert.Throws<OperationCanceledException>(() => Lower());
+            Assert.Equal(cancellation.Token, error.CancellationToken);
+        }
+        else
+        {
+            var error = Assert.Throws<Utf8ResourceLimitExceededException>(() => Lower());
+            Assert.Equal(Utf8ResourceLimitKind.ConstructionBytes, error.ResourceKind);
+        }
+        Assert.Equal(maximumBytes, owner.Budget.ReservedBytes);
+        Assert.Equal(0ul, owner.Budget.Reserved);
+        Assert.Equal(0ul, owner.Budget.Depth);
+        Assert.Equal(37, parent[0]);
+
+        Utf8SliceProgram? Lower() => Utf8SliceLowerer.Lower(body, ["0"], false, false, false);
+    }
+
     [Fact]
     public void ParsedClassPayloadsRemainAdmittedAfterLoweringScratchReleases()
     {
