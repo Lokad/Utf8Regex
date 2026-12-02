@@ -28,13 +28,26 @@ internal static class Utf8NativeExecutionAnalyzer
             analyzedRegex = default;
             return false;
         }
-        if (TryAnalyzeLiteralTree(semanticRegex, features, executionOptions, out analyzedRegex))
+        // Tentative literal analysis shares the caller's authority. A
+        // rejected candidate returns its numeric reservations before the
+        // finite-literal or owned scalar route prepares its own program.
+        using var scope = Utf8ConstructionScope.IsActive ? null : Utf8ConstructionScope.Enter();
+        var budget = Utf8ConstructionScope.CurrentBudget;
+        var slots = budget.Reserved;
+        var bytes = budget.ReservedBytes;
+        var depth = budget.Depth;
+        var accepted = false;
+        budget.EnterDepth();
+        try { accepted = TryAnalyzeLiteralTree(semanticRegex, features, executionOptions, budget, out analyzedRegex); }
+        finally
         {
-            return true;
+            budget.LeaveDepth();
+            if (!accepted) budget.Rollback(slots, bytes, depth);
         }
-
-        if (supportsFiniteLiteral && TryAnalyzeFiniteLiteralTree(semanticRegex, features, executionOptions, out analyzedRegex))
+        if (accepted ||
+            supportsFiniteLiteral && TryAnalyzeFiniteLiteralTree(semanticRegex, features, executionOptions, out analyzedRegex))
         {
+            scope?.Complete();
             return true;
         }
 
@@ -43,150 +56,130 @@ internal static class Utf8NativeExecutionAnalyzer
     }
 
     private static bool TryAnalyzeLiteralTree(
-        Utf8SemanticRegex semanticRegex, Utf8RegexFeatures features, RegexOptions executionOptions, out Utf8RegexAnalysis analyzedRegex)
+        Utf8SemanticRegex semanticRegex, Utf8RegexFeatures features, RegexOptions executionOptions,
+        Utf8ConstructionBudget owner, out Utf8RegexAnalysis analyzedRegex)
     {
-        using var construction = Utf8ConstructionScope.Enter();
-        var owner = construction.Budget; owner.EnterDepth();
-        try
+        if (!SupportsNativeLiteralOptions(executionOptions))
         {
-            if (!SupportsNativeLiteralOptions(executionOptions))
+            analyzedRegex = default;
+            return false;
+        }
+
+        var freeSpacing = (executionOptions & RegexOptions.IgnorePatternWhitespace) != 0;
+        var hasExecutionPattern = semanticRegex.Pattern is not null;
+        var executionPattern = semanticRegex.ExecutionPattern;
+        if (hasExecutionPattern && IsPlainLiteral(executionPattern, freeSpacing))
+        {
+            return TryCreateLiteralAnalyzedRegex(semanticRegex, features, executionPattern, executionOptions, out analyzedRegex);
+        }
+
+        if (!hasExecutionPattern && semanticRegex.RuntimeTree is { Root.ChildCount: 1 } nativeTree &&
+            TryGetNativeLiteralBranch(nativeTree.Root.Child(0), executionOptions, out var nativeLiteral))
+        {
+            return TryCreateLiteralAnalyzedRegex(semanticRegex, features, nativeLiteral, executionOptions, out analyzedRegex);
+        }
+
+        // Named capture wrappers retain the same literal discovery. The
+        // NonBacktracking admission proof separately excludes shared declarations
+        // and scoped folding; offsets/results retain the owned scalar program.
+        if ((executionOptions & RegexOptions.NonBacktracking) != 0 &&
+            (executionOptions & RegexOptions.IgnoreCase) == 0 &&
+            semanticRegex.RuntimeTree is { Root.ChildCount: 1 } literalTree &&
+            TryGetLiteralBranchUtf8(literalTree.Root.Child(0), out var wrappedLiteral))
+        {
+            return TryCreateLiteralAnalyzedRegex(semanticRegex, features, wrappedLiteral, executionOptions, out analyzedRegex);
+        }
+
+        if (TryExtractBoundaryWrappedLiteralTree(semanticRegex, out var boundaryLiteral, out var leadingBoundary, out var trailingBoundary))
+        {
+            return TryCreateLiteralAnalyzedRegex(
+                semanticRegex,
+                features,
+                boundaryLiteral,
+                executionOptions,
+                out analyzedRegex,
+                leadingBoundary: leadingBoundary,
+                trailingBoundary: trailingBoundary);
+        }
+
+        if ((executionOptions & (RegexOptions.RightToLeft | RegexOptions.IgnoreCase)) == 0 &&
+            TryExtractLiteralWithPositiveLiteralLookaheadTree(semanticRegex, out var lookaheadLiteral, out var trailingLiteralUtf8))
+        {
+            return TryCreateLiteralAnalyzedRegex(semanticRegex, features, lookaheadLiteral, executionOptions, out analyzedRegex, trailingLiteralUtf8: trailingLiteralUtf8);
+        }
+
+        if (hasExecutionPattern && TryExtractSingleCapturedLiteralPattern(executionPattern, freeSpacing, out var capturedLiteral))
+        {
+            return TryCreateLiteralAnalyzedRegex(semanticRegex, features, capturedLiteral, executionOptions, out analyzedRegex);
+        }
+
+        if ((executionOptions & (RegexOptions.RightToLeft | RegexOptions.IgnoreCase)) == 0 &&
+            TryExtractLiteralAlternationWithPositiveLiteralLookaheadTree(semanticRegex, executionOptions, out var lookaheadAlternates, out var alternationTrailingLiteralUtf8, out var lookaheadAlternationExecutionKind, out var lookaheadAlternationSearchKind))
+        {
+            analyzedRegex = Utf8RegexAnalysis.Create(
+                semanticRegex,
+                features,
+                new(lookaheadAlternationSearchKind)
+                {
+                    AlternateLiteralsUtf8 = lookaheadAlternates,
+                    TrailingLiteralUtf8 = alternationTrailingLiteralUtf8,
+                },
+                lookaheadAlternationExecutionKind);
+            return true;
+        }
+
+        if ((executionOptions & RegexOptions.RightToLeft) == 0 &&
+            (executionOptions & RegexOptions.IgnoreCase) != 0 &&
+            hasExecutionPattern &&
+            TryExtractPlainAsciiLiteralAlternationPattern(executionPattern, freeSpacing, out var ignoreCaseAlternateLiterals))
+        {
+            analyzedRegex = Utf8RegexAnalysis.Create(
+                semanticRegex,
+                features,
+                new(Utf8SearchKind.AsciiFoldedByteLiterals) { AlternateLiteralsUtf8 = ignoreCaseAlternateLiterals },
+                NativeExecutionKind.AsciiLiteralIgnoreCaseLiterals);
+            return true;
+        }
+
+        if ((executionOptions & RegexOptions.RightToLeft) == 0 &&
+            TryExtractUtf8LiteralAlternationTree(semanticRegex, out var alternateLiterals, out var alternationLeadingBoundary, out var alternationTrailingBoundary))
+        {
+            var ignoreCase = (executionOptions & RegexOptions.IgnoreCase) != 0;
+            var hasNonAscii = false;
+            foreach (var literal in alternateLiterals)
+            {
+                owner.Checkpoint();
+                hasNonAscii |= ContainsNonAscii(literal);
+            }
+            if (ignoreCase && hasNonAscii)
             {
                 analyzedRegex = default;
                 return false;
             }
 
-            var freeSpacing = (executionOptions & RegexOptions.IgnorePatternWhitespace) != 0;
-            var hasExecutionPattern = semanticRegex.Pattern is not null;
-            var executionPattern = semanticRegex.ExecutionPattern;
-            if (hasExecutionPattern && IsPlainLiteral(executionPattern, freeSpacing))
-            {
-                var accepted = TryCreateLiteralAnalyzedRegex(semanticRegex, features, executionPattern, executionOptions, out analyzedRegex);
-                if (accepted) construction.Complete();
-                return accepted;
-            }
-
-            if (!hasExecutionPattern && semanticRegex.RuntimeTree is { Root.ChildCount: 1 } nativeTree &&
-                TryGetNativeLiteralBranch(nativeTree.Root.Child(0), executionOptions, out var nativeLiteral))
-            {
-                var accepted = TryCreateLiteralAnalyzedRegex(semanticRegex, features, nativeLiteral, executionOptions, out analyzedRegex);
-                if (accepted) construction.Complete();
-                return accepted;
-            }
-
-            // Named capture wrappers retain the same literal discovery. The
-            // NonBacktracking admission proof separately excludes shared declarations
-            // and scoped folding; offsets/results retain the owned scalar program.
-            if ((executionOptions & RegexOptions.NonBacktracking) != 0 &&
-                (executionOptions & RegexOptions.IgnoreCase) == 0 &&
-                semanticRegex.RuntimeTree is { Root.ChildCount: 1 } literalTree &&
-                TryGetLiteralBranchUtf8(literalTree.Root.Child(0), out var wrappedLiteral))
-            {
-                var accepted = TryCreateLiteralAnalyzedRegex(semanticRegex, features, wrappedLiteral, executionOptions, out analyzedRegex);
-                if (accepted) construction.Complete();
-                return accepted;
-            }
-
-            if (TryExtractBoundaryWrappedLiteralTree(semanticRegex, out var boundaryLiteral, out var leadingBoundary, out var trailingBoundary))
-            {
-                var accepted = TryCreateLiteralAnalyzedRegex(
-                    semanticRegex,
-                    features,
-                    boundaryLiteral,
-                    executionOptions,
-                    out analyzedRegex,
-                    leadingBoundary: leadingBoundary,
-                    trailingBoundary: trailingBoundary);
-                if (accepted) construction.Complete();
-                return accepted;
-            }
-
-            if ((executionOptions & (RegexOptions.RightToLeft | RegexOptions.IgnoreCase)) == 0 &&
-                TryExtractLiteralWithPositiveLiteralLookaheadTree(semanticRegex, out var lookaheadLiteral, out var trailingLiteralUtf8))
-            {
-                var accepted = TryCreateLiteralAnalyzedRegex(semanticRegex, features, lookaheadLiteral, executionOptions, out analyzedRegex, trailingLiteralUtf8: trailingLiteralUtf8);
-                if (accepted) construction.Complete();
-                return accepted;
-            }
-
-            if (hasExecutionPattern && TryExtractSingleCapturedLiteralPattern(executionPattern, freeSpacing, out var capturedLiteral))
-            {
-                var accepted = TryCreateLiteralAnalyzedRegex(semanticRegex, features, capturedLiteral, executionOptions, out analyzedRegex);
-                if (accepted) construction.Complete();
-                return accepted;
-            }
-
-            if ((executionOptions & (RegexOptions.RightToLeft | RegexOptions.IgnoreCase)) == 0 &&
-                TryExtractLiteralAlternationWithPositiveLiteralLookaheadTree(semanticRegex, executionOptions, out var lookaheadAlternates, out var alternationTrailingLiteralUtf8, out var lookaheadAlternationExecutionKind, out var lookaheadAlternationSearchKind))
-            {
-                analyzedRegex = Utf8RegexAnalysis.Create(
-                    semanticRegex,
-                    features,
-                    new(lookaheadAlternationSearchKind)
-                    {
-                        AlternateLiteralsUtf8 = lookaheadAlternates,
-                        TrailingLiteralUtf8 = alternationTrailingLiteralUtf8,
-                    },
-                    lookaheadAlternationExecutionKind);
-                construction.Complete();
-                return true;
-            }
-
-            if ((executionOptions & RegexOptions.RightToLeft) == 0 &&
-                (executionOptions & RegexOptions.IgnoreCase) != 0 &&
-                hasExecutionPattern &&
-                TryExtractPlainAsciiLiteralAlternationPattern(executionPattern, freeSpacing, out var ignoreCaseAlternateLiterals))
-            {
-                analyzedRegex = Utf8RegexAnalysis.Create(
-                    semanticRegex,
-                    features,
-                    new(Utf8SearchKind.AsciiFoldedByteLiterals) { AlternateLiteralsUtf8 = ignoreCaseAlternateLiterals },
-                    NativeExecutionKind.AsciiLiteralIgnoreCaseLiterals);
-                construction.Complete();
-                return true;
-            }
-
-            if ((executionOptions & RegexOptions.RightToLeft) == 0 &&
-                TryExtractUtf8LiteralAlternationTree(semanticRegex, out var alternateLiterals, out var alternationLeadingBoundary, out var alternationTrailingBoundary))
-            {
-                var ignoreCase = (executionOptions & RegexOptions.IgnoreCase) != 0;
-                var hasNonAscii = false;
-                foreach (var literal in alternateLiterals)
+            var searchKind = ignoreCase
+                ? Utf8SearchKind.AsciiFoldedByteLiterals
+                : !hasNonAscii
+                    ? Utf8SearchKind.ExactAsciiLiterals
+                    : Utf8SearchKind.ExactUtf8Literals;
+            var executionKind = ignoreCase
+                ? NativeExecutionKind.AsciiLiteralIgnoreCaseLiterals
+                : NativeExecutionKind.ExactUtf8Literals;
+            analyzedRegex = Utf8RegexAnalysis.Create(
+                semanticRegex,
+                features,
+                new(searchKind)
                 {
-                    owner.Checkpoint();
-                    hasNonAscii |= ContainsNonAscii(literal);
-                }
-                if (ignoreCase && hasNonAscii)
-                {
-                    analyzedRegex = default;
-                    return false;
-                }
-
-                var searchKind = ignoreCase
-                    ? Utf8SearchKind.AsciiFoldedByteLiterals
-                    : !hasNonAscii
-                        ? Utf8SearchKind.ExactAsciiLiterals
-                        : Utf8SearchKind.ExactUtf8Literals;
-                var executionKind = ignoreCase
-                    ? NativeExecutionKind.AsciiLiteralIgnoreCaseLiterals
-                    : NativeExecutionKind.ExactUtf8Literals;
-                analyzedRegex = Utf8RegexAnalysis.Create(
-                    semanticRegex,
-                    features,
-                    new(searchKind)
-                    {
-                        AlternateLiteralsUtf8 = alternateLiterals,
-                        LeadingBoundary = alternationLeadingBoundary,
-                        TrailingBoundary = alternationTrailingBoundary,
-                    },
-                    executionKind);
-                construction.Complete();
-                return true;
-            }
-
-            analyzedRegex = default;
-            return false;
+                    AlternateLiteralsUtf8 = alternateLiterals,
+                    LeadingBoundary = alternationLeadingBoundary,
+                    TrailingBoundary = alternationTrailingBoundary,
+                },
+                executionKind);
+            return true;
         }
-        finally { owner.LeaveDepth(); }
+
+        analyzedRegex = default;
+        return false;
     }
 
     private static bool TryGetNativeLiteralBranch(Utf8TreeNode node, RegexOptions options, out byte[] literal)
