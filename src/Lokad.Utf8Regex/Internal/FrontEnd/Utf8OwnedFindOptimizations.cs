@@ -126,6 +126,7 @@ internal static class Utf8OwnedFindOptimizations
         internal bool Enabled { get; } = true;
         internal ByteWidth Width { get; private set; }
         internal (Utf8TreeNode Node, int Distance)? FixedLiteral { get; private set; }
+        internal (Utf8TreeNode? Literal, int Length)? RequiredLiteral { get; set; }
 
         internal void Enter(Utf8TreeNode node, int depth)
         {

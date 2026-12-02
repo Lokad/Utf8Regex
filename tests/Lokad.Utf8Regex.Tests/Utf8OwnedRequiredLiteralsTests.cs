@@ -9,6 +9,33 @@ namespace Lokad.Utf8Regex.Tests;
 // family against hardcoded expectations across the probed shape catalog.
 public sealed class Utf8OwnedRequiredLiteralsTests
 {
+    [Theory]
+    [InlineData(@"Sherlock\s+Holmes", true)]
+    [InlineData(@"e\s+x", true)]
+    [InlineData(@"longer\s{2}x", true)]
+    [InlineData(@"Ω😀\s+text", true)]
+    [InlineData(@"\s+a?", true)]
+    [InlineData(@"(?i:Sherlock)\s+Holmes", false)]
+    public void StreamedLeavesKeepTheFullCollectorsSelection(string pattern, bool selectsDuringEmission)
+    {
+        const RegexOptions options = RegexOptions.CultureInvariant;
+        foreach (var tree in new[] { Utf8OwnedTreeParser.TryParse(pattern, options),
+                     Utf8OwnedTreeParser.TryParse(Encoding.UTF8.GetBytes(pattern), options, out _) })
+        {
+            Assert.NotNull(tree);
+            using var construction = Utf8ConstructionScope.Enter();
+            var facts = new Utf8OwnedFindOptimizations.ByteFacts(selectFixedLiteral: true);
+            Assert.NotNull(Utf8SliceParser.TryParse(options, tree, ref facts, budget: construction.Budget));
+            Assert.Equal(selectsDuringEmission, facts.RequiredLiteral.HasValue);
+            var selected = Utf8FrontEndSearchAnalyzer.AnalyzeTree(tree, options, construction.Budget,
+                facts.Width, facts.FixedLiteral, facts.RequiredLiteral);
+            var staged = Utf8FrontEndSearchAnalyzer.AnalyzeTree(tree, options, construction.Budget,
+                facts.Width, facts.FixedLiteral);
+            Assert.Equal(staged.RequiredPrefilterLiteralUtf8, selected.RequiredPrefilterLiteralUtf8);
+            Assert.Null(selected.RequiredPrefilterAlternateLiteralsUtf8);
+        }
+    }
+
     [Fact]
     public void RequiredFamiliesPreserveDisjunctionsAndExactScalarCaseProofs()
     {

@@ -1544,6 +1544,8 @@ internal static class Utf8SliceLowerer
         {
             var measureWidth = byteFacts.Enabled;
             var width = new Utf8OwnedFindOptimizations.WidthAccumulator(Utf8TreeNodeKind.Concatenate);
+            var selectRequiredLiteral = measureWidth;
+            var requiredLiteral = default(Utf8OwnedRequiredLiterals.LeafSelection);
             if (measureWidth)
             {
                 byteFacts.Enter(tree.Root, 0);
@@ -1563,6 +1565,15 @@ internal static class Utf8SliceLowerer
                         var termWidth = new Utf8OwnedFindOptimizations.WidthAccumulator(term.Kind).Complete(term);
                         byteFacts.Observe(term, 2, termWidth);
                         width.AddChild(sequence.Kind, index + 1, termWidth);
+                        if (selectRequiredLiteral)
+                        {
+                            // The full collector verifies folding identities
+                            // across the supported cultures.
+                            if (term.MatchCaseInsensitive && term.Kind is Utf8TreeNodeKind.One or Utf8TreeNodeKind.Multi)
+                                selectRequiredLiteral = false;
+                            else
+                                requiredLiteral.Observe(term, termWidth);
+                        }
                     }
                     if (!lowerer.EmitOwnedTerm(term, catalog, arena, out var termEmpty)) return null;
                     empty &= termEmpty;
@@ -1575,6 +1586,7 @@ internal static class Utf8SliceLowerer
                 byteFacts.Observe(sequence, 1, sequenceWidth);
                 byteFacts.Observe(tree.Root, 0, sequenceWidth);
             }
+            if (selectRequiredLiteral) byteFacts.RequiredLiteral = requiredLiteral.Result;
             return FinishLowering(lowerer, empty, true, false, tree.UsesLiteralClassBracketSyntax,
                 true, proofCompilation);
         }

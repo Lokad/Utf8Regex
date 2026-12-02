@@ -11,6 +11,63 @@ namespace Lokad.Utf8Regex.Internal.FrontEnd;
 // byte length as a heuristic, never as a scalar matching width or an origin.
 internal static class Utf8OwnedRequiredLiterals
 {
+    // The forward emitter supplies exact byte widths for unfolded leaves.
+    // Folded literals and branch families still use the full collector.
+    internal struct LeafSelection
+    {
+        private Utf8TreeNode? _literal;
+        private long _score;
+        private byte? _ascii;
+
+        internal readonly (Utf8TreeNode? Literal, int Length) Result => (_literal, checked((int)_score));
+
+        internal void Observe(Utf8TreeNode node, Utf8OwnedFindOptimizations.ByteWidth width)
+        {
+            if (node.Kind is Utf8TreeNodeKind.One or Utf8TreeNodeKind.Multi && width.IsFixed && width.Minimum > 0)
+            {
+                var ascii = SingleAsciiByte(node, width.Minimum);
+                if (PreferScore(width.Minimum, ascii, ref _score, ref _ascii)) _literal = node;
+            }
+            else if (node.Kind is Utf8TreeNodeKind.Oneloop or Utf8TreeNodeKind.Onelazy or
+                         Utf8TreeNodeKind.Setloop or Utf8TreeNodeKind.Setlazy && ResetsSelection(node))
+            {
+                this = default;
+            }
+        }
+    }
+
+    internal static byte[]? EncodeLiteral(Utf8TreeNode? node, int length, Utf8ConstructionBudget budget)
+    {
+        if (node is null) return null;
+        if (node.LiteralUtf8 is { } utf8) return utf8;
+        ReadOnlySpan<char> text = node.Kind == Utf8TreeNodeKind.One ? [node.Ch] : node.Str;
+        return budget.EncodeUtf8(text, length);
+    }
+
+    private static byte? SingleAsciiByte(Utf8TreeNode node, int length)
+    {
+        if (length != 1) return null;
+        int value = node.LiteralUtf8 is { } utf8 ? utf8[0] : node.Kind == Utf8TreeNodeKind.One ? node.Ch : node.Str![0];
+        return value < 128 ? (byte)value : null;
+    }
+
+    private static bool ResetsSelection(Utf8TreeNode repeat) =>
+        repeat.N > 1 && (!repeat.IsUnboundedRepeat || repeat.M > 1);
+
+    // For equal one-byte exact filters, the rarer byte is more likely
+    // to reject the subject before candidate discovery.
+    private static bool PreferScore(long score, byte? ascii, ref long bestScore, ref byte? bestAscii)
+    {
+        if (score > bestScore || score == bestScore && ascii is byte value && bestAscii is byte prior &&
+            AsciiSearch.GetAsciiFrequencyRank(value) < AsciiSearch.GetAsciiFrequencyRank(prior))
+        {
+            bestScore = score;
+            bestAscii = ascii;
+            return true;
+        }
+        return false;
+    }
+
     private struct Frame(Utf8TreeNode node, int childCount)
     {
         internal readonly Utf8TreeNode Node = node;
@@ -74,20 +131,6 @@ internal static class Utf8OwnedRequiredLiterals
             }
             byte? ascii = candidate is [[< 128 and var single]] ? single : null;
             return PreferScore(score, ascii, ref bestScore, ref bestAscii);
-        }
-
-        // For equal one-byte exact filters, the rarer byte is more likely
-        // to reject the subject before candidate discovery.
-        static bool PreferScore(long score, byte? ascii, ref long bestScore, ref byte? bestAscii)
-        {
-            if (score > bestScore || score == bestScore && ascii is byte value && bestAscii is byte prior &&
-                AsciiSearch.GetAsciiFrequencyRank(value) < AsciiSearch.GetAsciiFrequencyRank(prior))
-            {
-                bestScore = score;
-                bestAscii = ascii;
-                return true;
-            }
-            return false;
         }
 
         // Only the alternative intersection needs every family in a branch.
@@ -168,9 +211,7 @@ internal static class Utf8OwnedRequiredLiterals
             (byte[]? Literal, byte[][]? Family) Finish()
             {
                 if (bestLiteral is not { } literal) return (null, bestFamily);
-                if (literal.LiteralUtf8 is { } utf8) return (utf8, null);
-                ReadOnlySpan<char> text = literal.Kind == Utf8TreeNodeKind.One ? [literal.Ch] : literal.Str;
-                return (budget.EncodeUtf8(text, checked((int)bestScore)), null);
+                return (EncodeLiteral(literal, checked((int)bestScore), budget), null);
             }
 
             void RecordFamily(byte[][] candidate)
@@ -195,12 +236,7 @@ internal static class Utf8OwnedRequiredLiterals
                 }
                 var length = utf8?.Length ?? budget.GetUtf8ByteCount(text);
                 budget.Checkpoint();
-                byte? ascii = null;
-                if (length == 1)
-                {
-                    var value = utf8 is null ? (byte)text[0] : utf8[0];
-                    if (value < 128) ascii = value;
-                }
+                var ascii = SingleAsciiByte(node, length);
                 if (PreferScore(length, ascii, ref bestScore, ref bestAscii))
                 {
                     bestLiteral = node;
@@ -230,7 +266,7 @@ internal static class Utf8OwnedRequiredLiterals
                         case Utf8TreeNodeKind.Onelazy:
                         case Utf8TreeNodeKind.Setloop:
                         case Utf8TreeNodeKind.Setlazy:
-                            if (branchFamilies is null && terminal.N > 1 && (!terminal.IsUnboundedRepeat || terminal.M > 1))
+                            if (branchFamilies is null && ResetsSelection(terminal))
                             {
                                 bestLiteral = null;
                                 bestFamily = null;

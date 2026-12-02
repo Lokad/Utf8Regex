@@ -20,11 +20,14 @@ internal static class Utf8FrontEndSearchAnalyzer
     }
 
     internal static Utf8SearchFacts AnalyzeTree(Utf8OwnedRegexTree tree, RegexOptions options, Utf8ConstructionBudget budget,
-        Utf8OwnedFindOptimizations.ByteWidth width, (Utf8TreeNode Node, int Distance)? fixedLiteral)
+        Utf8OwnedFindOptimizations.ByteWidth width, (Utf8TreeNode Node, int Distance)? fixedLiteral,
+        (Utf8TreeNode? Literal, int Length)? requiredLeaf = null)
     {
         var root = tree.Root;
         var invariantIgnoreCase = UsesInvariantIgnoreCase(options);
-        var (requiredLiteral, requiredAlternatives) = Utf8OwnedRequiredLiterals.FindBestRequiredLiterals(root);
+        (byte[]? requiredLiteral, byte[][]? requiredAlternatives) = requiredLeaf is { } leaf
+            ? (Utf8OwnedRequiredLiterals.EncodeLiteral(leaf.Literal, leaf.Length, budget), null)
+            : Utf8OwnedRequiredLiterals.FindBestRequiredLiterals(root);
         TrySelectBoundaryRequirements(root, out var leadingBoundary, out var trailingBoundary);
         var facts = new Utf8SearchFacts
         {
