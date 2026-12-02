@@ -47,6 +47,7 @@ internal sealed class Utf8ConstructionBudget
     internal Action? CheckpointHook { get; set; }
     internal ulong DiagnosticCheckpoints { get; private set; }
 
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal void Checkpoint()
     {
         var hook = CheckpointHook;
