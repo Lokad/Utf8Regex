@@ -10,7 +10,8 @@ internal sealed class Utf8PackedNibbleLiteralFamilyCountStrategy
     private readonly byte[][] _literals;
     private readonly int _longestLength;
 
-    internal PreparedByteSearch FirstBytes => _prefilter.Search;
+    internal (PreparedByteSearch FirstBytes, int Shortest, int Longest) ExactFamilyFacts =>
+        (_prefilter.Search, _prefilter.ShortestLength, _longestLength);
 
     private Utf8PackedNibbleLiteralFamilyCountStrategy(in PreparedMultiLiteralPackedNibbleSimdPrefilter prefilter,
         byte[][] literals, int longestLength)
@@ -63,17 +64,23 @@ internal sealed class Utf8PackedNibbleLiteralFamilyCountStrategy
         return count;
     }
 
-    internal static Utf8PackedNibbleLiteralFamilyCountStrategy? CreateBoundaryCounter(byte[][] literals)
+    internal static Utf8PackedNibbleLiteralFamilyCountStrategy? CreateBoundaryCounter(byte[][] literals,
+        Utf8ConstructionBudget budget)
     {
         if (literals.Length is < 5 or > 8)
             return null;
+        var shortest = int.MaxValue;
+        var longest = 0;
         foreach (var literal in literals)
         {
-            if (literal.Length is < 3 or > 8)
-                return null;
+            budget.Checkpoint();
+            var length = literal.Length;
+            if (length is < 3 or > 8) return null;
+            shortest = Math.Min(shortest, length);
+            longest = Math.Max(longest, length);
         }
 
-        return Create(literals);
+        return Create(literals, budget, shortest, longest);
     }
 
     internal Utf8ExecutionLimitKind TryCountWithBoundaries(ReadOnlySpan<byte> input,
@@ -157,14 +164,15 @@ internal sealed class Utf8PackedNibbleLiteralFamilyCountStrategy
         return outcome;
     }
 
-    private static Utf8PackedNibbleLiteralFamilyCountStrategy? Create(byte[][] literals)
+    private static Utf8PackedNibbleLiteralFamilyCountStrategy? Create(byte[][] literals,
+        Utf8ConstructionBudget? budget = null, int shortestLength = 0, int longestLength = 0)
     {
-        var prefilter = new PreparedMultiLiteralPackedNibbleSimdPrefilter(literals);
+        var prefilter = new PreparedMultiLiteralPackedNibbleSimdPrefilter(literals, shortestLength, budget);
         if (!prefilter.HasValue) return null;
 
-        var longestLength = 0;
-        foreach (var literal in literals) longestLength = Math.Max(longestLength, literal.Length);
-        var budget = Utf8ConstructionScope.CurrentBudget;
+        if (longestLength == 0)
+            foreach (var literal in literals) longestLength = Math.Max(longestLength, literal.Length);
+        budget ??= Utf8ConstructionScope.CurrentBudget;
         var bytes = Math.Max(128ul,
             Utf8ConstructionBudget.ObjectBytes<(PreparedMultiLiteralPackedNibbleSimdPrefilter, byte[][], int)>());
         budget.CheckBytes(bytes);

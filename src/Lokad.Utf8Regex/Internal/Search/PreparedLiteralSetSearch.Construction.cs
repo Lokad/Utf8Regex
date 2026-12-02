@@ -6,20 +6,20 @@ internal readonly partial struct PreparedLiteralSetSearch
         PreparedMultiLiteralTrieSearch trie, PreparedLiteralSetStrategy strategy)
     { SearchData = data; UniqueAnchor = anchor; MultiLiteral = trie; Strategy = strategy; }
 
-    // Supplied search data was built from these literals in their original order.
+    // Supplied search facts were built from these literals in their original order.
     public PreparedLiteralSetSearch(byte[][] literals, in PreparedMultiLiteralTrieSearch preparedTrie = default,
-        PreparedByteSearch? packedFirstBytes = null)
+        (PreparedByteSearch FirstBytes, int Shortest, int Longest)? packedFacts = null, Utf8ConstructionBudget? budget = null)
     {
         if (literals.Length == 0)
         { this = new(AsciiSearch.CreateExactLiteralSearchData(literals), null, default, PreparedLiteralSetStrategy.Empty); return; }
-        using var scope = Utf8ConstructionScope.Enter();
-        var budget = scope.Budget;
+        using var scope = budget is null ? Utf8ConstructionScope.Enter() : null;
+        budget ??= scope!.Budget;
         budget.EnterDepth();
         try
         {
-            var data = AsciiSearch.CreateExactLiteralSearchData(literals, fullMetadata: true, packedFirstBytes);
-            this = Prepare(data, literals, preparedTrie, packedFirstBytes.HasValue, budget);
-            scope.Complete();
+            var data = AsciiSearch.CreateExactLiteralSearchData(literals, fullMetadata: true, packedFacts, budget);
+            this = Prepare(data, literals, preparedTrie, packedFacts.HasValue, budget);
+            scope?.Complete();
         }
         finally { budget.LeaveDepth(); }
     }

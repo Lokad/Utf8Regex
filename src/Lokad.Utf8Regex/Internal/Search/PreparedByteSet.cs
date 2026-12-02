@@ -181,17 +181,17 @@ internal sealed class PreparedByteSet(PreparedByteSetState state)
     private readonly PreparedByteSetState _state = state;
     internal static readonly PreparedByteSet Empty = new(default);
 
-    internal static PreparedByteSet CreateOwned(ReadOnlySpan<byte> values)
+    internal static PreparedByteSet CreateOwned(ReadOnlySpan<byte> values, Utf8ConstructionBudget? budget = null)
     {
         if (values.IsEmpty) return Empty;
-        using var scope = Utf8ConstructionScope.Enter();
-        var budget = scope.Budget;
+        using var scope = budget is null ? Utf8ConstructionScope.Enter() : null;
+        budget ??= scope!.Budget;
         budget.EnterDepth();
         try
         {
             budget.Checkpoint();
             var result = budget.AllocateObject(PreparedByteSetState.FromValues(values), static value => new PreparedByteSet(value));
-            scope.Complete();
+            scope?.Complete();
             return result;
         }
         finally { budget.LeaveDepth(); }

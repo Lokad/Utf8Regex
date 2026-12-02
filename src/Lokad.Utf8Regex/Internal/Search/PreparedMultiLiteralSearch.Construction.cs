@@ -43,8 +43,9 @@ internal readonly partial struct PreparedMultiLiteralSearch
             portfolio.AutomatonSearch, portfolio.EarliestSearch, portfolio.PackedSearch, default);
     }
 
-    internal static PreparedMultiLiteralSearch PrepareDirectExact(byte[][] literals, PreparedByteSearch packedFirstBytes) =>
-        new(literals, PreparedMultiLiteralKind.ExactDirect, new PreparedLiteralSetSearch(literals, packedFirstBytes: packedFirstBytes),
+    internal static PreparedMultiLiteralSearch PrepareDirectExact(byte[][] literals,
+        (PreparedByteSearch FirstBytes, int Shortest, int Longest) packedFacts, Utf8ConstructionBudget budget) =>
+        new(literals, PreparedMultiLiteralKind.ExactDirect, new PreparedLiteralSetSearch(literals, packedFacts: packedFacts, budget: budget),
             default, default, default, default, default);
 
     public PreparedMultiLiteralSearch(PreparedLiteralSetSearch search)

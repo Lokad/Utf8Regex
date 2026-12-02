@@ -56,12 +56,12 @@ internal readonly struct Utf8SearchPlan
             trailingBoundary == Utf8BoundaryRequirement.Boundary && trailingLiteralUtf8 is null &&
             alternateLiteralsUtf8 is { } boundaryLiterals)
         {
-            BoundaryFamilyCounter = Utf8PackedNibbleLiteralFamilyCountStrategy.CreateBoundaryCounter(boundaryLiterals);
+            BoundaryFamilyCounter = Utf8PackedNibbleLiteralFamilyCountStrategy.CreateBoundaryCounter(boundaryLiterals, budget);
         }
         // The packed boundary search handles long input. Its remaining routes
         // need only the exact verifier for priority, short input, and aliases.
         var multiLiteral = executionKind == NativeExecutionKind.ExactUtf8Literals && BoundaryFamilyCounter is { } boundaryCounter
-            ? PreparedMultiLiteralSearch.PrepareDirectExact(alternateLiteralsUtf8!, boundaryCounter.FirstBytes)
+            ? PreparedMultiLiteralSearch.PrepareDirectExact(alternateLiteralsUtf8!, boundaryCounter.ExactFamilyFacts, budget)
             : CreateMultiLiteralSearch(kind, alternateLiteralsUtf8);
         PreparedSearcher = CreatePreparedSearcher(kind, literalSearch, multiLiteral);
         ref readonly var multiLiteralSearch = ref PreparedSearcher.MultiLiteralSearch;

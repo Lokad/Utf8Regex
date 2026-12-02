@@ -6,10 +6,12 @@ namespace Lokad.Utf8Regex.Internal.Search;
 
 internal readonly partial struct PreparedMultiLiteralPackedNibbleSimdPrefilter
 {
-    public PreparedMultiLiteralPackedNibbleSimdPrefilter(byte[][] literals)
-        : this(literals, asciiIgnoreCase: false, invariantCyrillicIgnoreCase: false) { }
+    public PreparedMultiLiteralPackedNibbleSimdPrefilter(byte[][] literals, int shortestLength = 0,
+        Utf8ConstructionBudget? budget = null)
+        : this(literals, asciiIgnoreCase: false, invariantCyrillicIgnoreCase: false, shortestLength, budget) { }
 
-    private PreparedMultiLiteralPackedNibbleSimdPrefilter(byte[][] literals, bool asciiIgnoreCase, bool invariantCyrillicIgnoreCase)
+    private PreparedMultiLiteralPackedNibbleSimdPrefilter(byte[][] literals, bool asciiIgnoreCase, bool invariantCyrillicIgnoreCase,
+        int shortestLength = 0, Utf8ConstructionBudget? budget = null)
     {
         ShortestLength = int.MaxValue;
         MaskLength = 0;
@@ -18,15 +20,15 @@ internal readonly partial struct PreparedMultiLiteralPackedNibbleSimdPrefilter
         HighMaskVectors = [];
         Search = default;
         if (literals.Length == 0) return;
-        using var scope = Utf8ConstructionScope.Enter();
-        var budget = scope.Budget;
+        using var scope = budget is null ? Utf8ConstructionScope.Enter() : null;
+        budget ??= scope!.Budget;
         budget.EnterDepth();
         try
         {
-            ShortestLength = PreparedMultiLiteralConstruction.GetShortestLength(literals, budget);
+            ShortestLength = shortestLength > 0 ? shortestLength : PreparedMultiLiteralConstruction.GetShortestLength(literals, budget);
             if (!Ssse3.IsSupported || !Sse2.IsSupported || literals.Length > 8 || ShortestLength <= 0 || ShortestLength == int.MaxValue)
             {
-                scope.Complete();
+                scope?.Complete();
                 return;
             }
             MaskOffsets = invariantCyrillicIgnoreCase ? CreateSequentialOffsets(ShortestLength, budget)
@@ -87,8 +89,8 @@ internal readonly partial struct PreparedMultiLiteralPackedNibbleSimdPrefilter
                     Utf8InvariantCyrillicCase.TryGetCounterpartByte(literals[literalIndex], 0, out var counterpart) && !firstSeen[counterpart])
                 { firstSeen[counterpart] = true; firstBytes[firstCount++] = counterpart; }
             }
-            Search = firstCount == 0 ? default : PreparedByteSearch.Create(firstBytes[..firstCount]);
-            scope.Complete();
+            Search = firstCount == 0 ? default : PreparedByteSearch.Create(firstBytes[..firstCount], budget);
+            scope?.Complete();
         }
         finally { budget.LeaveDepth(); }
     }

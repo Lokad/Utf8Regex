@@ -36,19 +36,19 @@ internal readonly struct PreparedByteSearch
     public static PreparedByteSearch Create(params byte[] values)
         => Create(values.AsSpan());
 
-    internal static PreparedByteSearch Create(ReadOnlySpan<byte> values)
+    internal static PreparedByteSearch Create(ReadOnlySpan<byte> values, Utf8ConstructionBudget? budget = null)
     {
         if (values.IsEmpty) return FromOwnedValues([], null);
-        using var scope = Utf8ConstructionScope.Enter();
-        var budget = scope.Budget;
+        using var scope = budget is null ? Utf8ConstructionScope.Enter() : null;
+        budget ??= scope!.Budget;
         budget.EnterDepth();
         try
         {
             var owned = budget.AllocateArray<byte>(values.Length, false);
             budget.Checkpoint();
             values.CopyTo(owned);
-            var result = FromOwnedValues(owned, owned.Length > 5 ? PreparedByteSet.CreateOwned(owned) : null);
-            scope.Complete();
+            var result = FromOwnedValues(owned, owned.Length > 5 ? PreparedByteSet.CreateOwned(owned, budget) : null);
+            scope?.Complete();
             return result;
         }
         finally { budget.LeaveDepth(); }

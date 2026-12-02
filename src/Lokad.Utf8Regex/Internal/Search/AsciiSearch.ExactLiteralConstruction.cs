@@ -8,22 +8,25 @@ internal static partial class AsciiSearch
     // Small-family verification uses literal/discriminator maps and full literal
     // equality. It has no consumer for prefix copies or second-byte membership.
     internal static AsciiExactLiteralSearchData CreateExactLiteralSearchData(byte[][] literals, bool fullMetadata,
-        PreparedByteSearch? packedFirstBytes = null)
+        (PreparedByteSearch FirstBytes, int Shortest, int Longest)? packedFacts = null, Utf8ConstructionBudget? budget = null)
     {
         if (literals.Length == 0) return new(PreparedByteSearch.FromOwnedValues([], null), [], [], int.MaxValue, 0);
-        using var scope = Utf8ConstructionScope.Enter();
-        var budget = scope.Budget;
+        using var scope = budget is null ? Utf8ConstructionScope.Enter() : null;
+        budget ??= scope!.Budget;
         budget.EnterDepth();
         try
         {
-            var shortest = int.MaxValue;
-            var longest = 0;
-            foreach (var literal in literals)
+            var shortest = packedFacts?.Shortest ?? int.MaxValue;
+            var longest = packedFacts?.Longest ?? 0;
+            if (!packedFacts.HasValue)
             {
-                budget.Checkpoint();
-                shortest = Math.Min(shortest, literal.Length);
-                if (shortest == 0) break;
-                longest = Math.Max(longest, literal.Length);
+                foreach (var literal in literals)
+                {
+                    budget.Checkpoint();
+                    shortest = Math.Min(shortest, literal.Length);
+                    if (shortest == 0) break;
+                    longest = Math.Max(longest, literal.Length);
+                }
             }
             if (shortest == 0)
             {
@@ -36,7 +39,7 @@ internal static partial class AsciiSearch
                 Array.Fill(emptyMap, -1);
                 emptyMap[0] = 0;
                 var empty = new AsciiExactLiteralSearchData(PreparedByteSearch.FromOwnedValues([], null), emptyBuckets, emptyMap, 0, 0);
-                scope.Complete();
+                scope?.Complete();
                 return empty;
             }
 
@@ -87,9 +90,9 @@ internal static partial class AsciiSearch
             var map = budget.AllocateArray<int>(256, false);
             budget.Checkpoint();
             indexByByte.CopyTo(map);
-            var firstByteSearch = packedFirstBytes ?? PreparedByteSearch.Create(firstBytes[..distinct]);
+            var firstByteSearch = packedFacts?.FirstBytes ?? PreparedByteSearch.Create(firstBytes[..distinct], budget);
             var result = new AsciiExactLiteralSearchData(firstByteSearch, buckets, map, shortest, longest);
-            scope.Complete();
+            scope?.Complete();
             return result;
         }
         finally { budget.LeaveDepth(); }
