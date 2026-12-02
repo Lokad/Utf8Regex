@@ -1,10 +1,44 @@
 using System.Text;
+using Lokad.Utf8Regex.Internal.Diagnostics;
 using Lokad.Utf8Regex.Internal.Execution;
 
 namespace Lokad.Utf8Regex.Tests;
 
 public sealed class Utf8ConstructionDecodeInterruptionTests
 {
+    [Fact]
+    public void CheckpointObservesEachAuthorityAfterEarlierAuthoritiesAreCleared()
+    {
+        using (var owner = Utf8ConstructionScope.Enter())
+        {
+            var budget = owner.Budget;
+            using var cancellation = new CancellationTokenSource();
+            budget.CancellationToken = cancellation.Token;
+            cancellation.Cancel();
+            Assert.Equal(cancellation.Token, Assert.Throws<OperationCanceledException>(budget.Checkpoint).CancellationToken);
+            budget.CancellationToken = default;
+
+            var reads = 0;
+            using var clock = Utf8ExecutionDeadline.UseClockForDiagnostics(() => reads++ == 0 ? 0 : 25);
+            budget.Deadline = Utf8ExecutionDeadline.Start(TimeSpan.FromMilliseconds(20));
+            Assert.Throws<Utf8ExecutionDeadlineExpiredException>(budget.Checkpoint);
+            budget.Deadline = Utf8ExecutionDeadline.Infinite;
+
+            var hooks = 0;
+            budget.CheckpointHook = () => hooks++;
+            budget.Checkpoint();
+            budget.CheckpointHook = null;
+            budget.Checkpoint();
+            Assert.Equal(1, hooks);
+            Assert.Equal(0ul, budget.DiagnosticCheckpoints);
+        }
+
+        using var diagnostics = Utf8SearchDiagnosticsSession.Start();
+        using var observed = Utf8ConstructionScope.Enter();
+        observed.Budget.Checkpoint();
+        Assert.Equal(1ul, observed.Budget.DiagnosticCheckpoints);
+    }
+
     [Theory]
     [InlineData(false)] [InlineData(true)]
     public void EarlierInterruptionWinsOverMalformedTailWithoutAcquiringText(bool timeout)

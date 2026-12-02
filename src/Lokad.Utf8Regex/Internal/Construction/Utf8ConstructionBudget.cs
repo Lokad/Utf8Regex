@@ -17,6 +17,10 @@ internal sealed class Utf8ConstructionBudget
     private static readonly UTF8Encoding s_strictUtf8 = new(false, true);
     private readonly IUtf8MemoryAllowance? _memoryAllowance;
     private readonly bool _observeCheckpoints;
+    private bool _checkpointRequired;
+    private Utf8ExecutionDeadline _deadline = Utf8ExecutionDeadline.Infinite;
+    private CancellationToken _cancellationToken;
+    private Action? _checkpointHook;
 
     internal Utf8ConstructionBudget(ulong maximum, ulong maximumBytes, ulong maximumDepth = Utf8ConstructionScope.DefaultDepth,
         IUtf8MemoryAllowance? memoryAllowance = null)
@@ -26,6 +30,7 @@ internal sealed class Utf8ConstructionBudget
         MaximumDepth = maximumDepth;
         _memoryAllowance = memoryAllowance;
         _observeCheckpoints = Utf8SearchDiagnosticsSession.Current is not null;
+        _checkpointRequired = _observeCheckpoints;
     }
 
     internal ulong Maximum { get; }
@@ -42,18 +47,43 @@ internal sealed class Utf8ConstructionBudget
     // inherit it. Constructors use no construction token/infinite timeout;
     // explicit Compile factories install the original token/deadline. Invocation
     // limits are independent of this construction owner.
-    internal Utf8ExecutionDeadline Deadline { get; set; } = Utf8ExecutionDeadline.Infinite;
-    internal System.Threading.CancellationToken CancellationToken { get; set; }
-    internal Action? CheckpointHook { get; set; }
+    internal Utf8ExecutionDeadline Deadline
+    {
+        get => _deadline;
+        set { _deadline = value; UpdateCheckpointRequirement(); }
+    }
+
+    internal CancellationToken CancellationToken
+    {
+        get => _cancellationToken;
+        set { _cancellationToken = value; UpdateCheckpointRequirement(); }
+    }
+
+    internal Action? CheckpointHook
+    {
+        get => _checkpointHook;
+        set { _checkpointHook = value; UpdateCheckpointRequirement(); }
+    }
+
     internal ulong DiagnosticCheckpoints { get; private set; }
+
+    private void UpdateCheckpointRequirement() =>
+        _checkpointRequired = _observeCheckpoints || _checkpointHook is not null ||
+            _cancellationToken.CanBeCanceled || !_deadline.IsInfinite;
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal void Checkpoint()
     {
-        var hook = CheckpointHook;
+        if (_checkpointRequired) CheckAuthority();
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private void CheckAuthority()
+    {
+        var hook = _checkpointHook;
         hook?.Invoke();
-        CancellationToken.ThrowIfCancellationRequested();
-        Deadline.CheckNow();
+        _cancellationToken.ThrowIfCancellationRequested();
+        _deadline.CheckNow();
         if (_observeCheckpoints) DiagnosticCheckpoints++;
     }
 
