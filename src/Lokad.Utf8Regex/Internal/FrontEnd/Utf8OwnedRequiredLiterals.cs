@@ -105,38 +105,65 @@ internal static class Utf8OwnedRequiredLiterals
                 return Finish();
             }
 
-            // A flat sequence needs only the root frame. Admit continuation
-            // storage when a child also needs to resume after its descendants.
+            // A shallow sequence with nested compounds can resume from
+            // locals. Only deeper continuations need an admitted buffer.
             var rootFrame = new Frame(node, childCount);
+            Frame firstChild = default;
+            Frame secondChild = default;
             Utf8ConstructionFrames<Frame>? continuations = null;
+            var entryDepth = budget.Depth;
             budget.EnterDepth();
+            var depth = 0;
             try
             {
                 while (true)
                 {
                     budget.Checkpoint();
-                    var hasContinuation = continuations is { Count: > 0 };
-                    ref var frame = ref (hasContinuation ? ref continuations.GetValueOrDefault().Peek() : ref rootFrame);
+                    ref var frame = ref CurrentFrame(depth, ref rootFrame, ref firstChild, ref secondChild, continuations);
                     if (frame.NextChild == frame.ChildCount)
                     {
-                        if (!hasContinuation) break;
-                        continuations.GetValueOrDefault().Pop();
+                        if (depth == 0) break;
+                        if (depth < 3) budget.LeaveDepth();
+                        else continuations.GetValueOrDefault().Pop();
+                        depth--;
                         continue;
                     }
 
                     var child = frame.Node.Child(frame.NextChild++);
                     childCount = RequiredChildCount(child);
-                    if (childCount == 0) CollectTerminal(child);
-                    else if (continuations is { } frames) frames.Push(new(child, childCount));
-                    else continuations = Utf8ConstructionFrames<Frame>.Create(budget, new(child, childCount));
+                    if (childCount == 0)
+                    {
+                        CollectTerminal(child);
+                        continue;
+                    }
+
+                    var childFrame = new Frame(child, childCount);
+                    if (depth < 2)
+                    {
+                        budget.EnterDepth();
+                        if (depth == 0) firstChild = childFrame;
+                        else secondChild = childFrame;
+                    }
+                    else if (continuations is { } frames) frames.Push(childFrame);
+                    else continuations = Utf8ConstructionFrames<Frame>.Create(budget, childFrame);
+                    depth++;
                 }
             }
             finally
             {
                 continuations?.Dispose();
-                budget.LeaveDepth();
+                while (budget.Depth > entryDepth) budget.LeaveDepth();
             }
             return Finish();
+
+            static ref Frame CurrentFrame(int depth, ref Frame root, ref Frame firstChild, ref Frame secondChild,
+                Utf8ConstructionFrames<Frame>? continuations)
+            {
+                if (depth == 0) return ref root;
+                if (depth == 1) return ref firstChild;
+                if (depth == 2) return ref secondChild;
+                return ref continuations.GetValueOrDefault().Peek();
+            }
 
             (byte[]? Literal, byte[][]? Family) Finish()
             {
