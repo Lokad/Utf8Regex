@@ -72,11 +72,9 @@ public sealed class Utf8OwnedTreeContinuationTests
             parent.M = 1;
             parent.N = kind == Utf8TreeNodeKind.Capture ? -1 : 2;
             parent.Children = body;
-            body.Parent = parent;
             body = parent;
         }
         tree.Root.Children = body;
-        body.Parent = tree.Root;
         AssertDeepTree(tree, depth);
     }
 
@@ -124,7 +122,6 @@ public sealed class Utf8OwnedTreeContinuationTests
             for (var index = 0; index < frame.Node.ChildCount; index++)
             {
                 var child = frame.Node.Child(index);
-                Assert.Same(frame.Node, child.Parent);
                 pending.Push((child, frame.Depth + 1));
             }
         }

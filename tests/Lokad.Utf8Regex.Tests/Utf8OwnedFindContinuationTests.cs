@@ -19,11 +19,9 @@ public sealed class Utf8OwnedFindContinuationTests
             wrapper.M = 1;
             wrapper.N = -1;
             wrapper.Children = body;
-            body.Parent = wrapper;
             body = wrapper;
         }
         tree.Root.Children = body;
-        body.Parent = tree.Root;
         return tree;
     }
 
@@ -98,8 +96,6 @@ public sealed class Utf8OwnedFindContinuationTests
             var suffix = Utf8TreeNode.Create(Utf8TreeNodeKind.One, RegexOptions.CultureInvariant, 'b');
             var concat = Utf8TreeNode.Create(Utf8TreeNodeKind.Concatenate, RegexOptions.CultureInvariant);
             concat.Children = new Utf8TreeNode[] { body, suffix };
-            body.Parent = concat;
-            suffix.Parent = concat;
             body = concat;
         }
         Assert.Equal(depth + 1, Utf8OwnedFindOptimizations.MeasureByteFacts(body, selectFixedLiteral: false).Width.Minimum);
@@ -122,7 +118,6 @@ public sealed class Utf8OwnedFindContinuationTests
         {
             var loop = Utf8TreeNode.Create(Utf8TreeNodeKind.Loop, RegexOptions.CultureInvariant, 2, 2);
             loop.Children = body;
-            body.Parent = loop;
             body = loop;
         }
         Assert.Equal(int.MaxValue, Utf8OwnedFindOptimizations.MeasureByteFacts(body, selectFixedLiteral: false).Width.Minimum);

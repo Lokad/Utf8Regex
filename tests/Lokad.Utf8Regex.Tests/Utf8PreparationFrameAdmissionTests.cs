@@ -13,7 +13,7 @@ public sealed class Utf8PreparationFrameAdmissionTests
         var node = Utf8TreeNode.Create(Utf8TreeNodeKind.One, RegexOptions.None, 'a');
         for (var index = 0; index < depth; index++) node = Utf8TreeNode.Create(kind: Utf8TreeNodeKind.Group, options: RegexOptions.None,
             ch: '\0', str: null, m: 0, n: 0,
-            children: node, parent: null, matchCaseInsensitive: (RegexOptions.None & RegexOptions.IgnoreCase) != 0);
+            children: node, matchCaseInsensitive: (RegexOptions.None & RegexOptions.IgnoreCase) != 0);
         return node;
     }
 

@@ -12,7 +12,6 @@ internal static class Utf8BorrowedTreeTestInputs
         for (var index = 0; index < parent.ChildCount; index++) children[index] = parent.Child(index);
         children[^1] = child;
         parent.Children = children.Length == 1 ? child : children;
-        child.Parent = parent;
         return parent;
     }
 }

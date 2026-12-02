@@ -252,7 +252,7 @@ public sealed class Utf8OwnedFindAdmissionTests
 
     [Theory]
     [InlineData(1)] [InlineData(2)]
-    public void ConcatenatedSupplementaryPatternTextPreservesBorrowedParents(int route)
+    public void ConcatenatedSupplementaryPatternTextPreservesBorrowedChildren(int route)
     {
         var input = Utf8TreeNode.Create(Utf8TreeNodeKind.Concatenate, RegexOptions.None);
         var first = Utf8TreeNode.Create(Utf8TreeNodeKind.Multi, RegexOptions.None, "😀");
@@ -260,8 +260,8 @@ public sealed class Utf8OwnedFindAdmissionTests
         input.WithChild(first); input.WithChild(last);
         using var owner = new Utf8ConstructionScope(0, ulong.MaxValue, ulong.MaxValue);
         Assert.Equal("😀a", Prepare(route, input));
-        Assert.Same(input, first.Parent);
-        Assert.Same(input, last.Parent);
+        Assert.Same(first, input.Child(0));
+        Assert.Same(last, input.Child(1));
         Assert.True(owner.Budget.ReservedBytes > 0);
         Assert.Equal(0ul, owner.Budget.Depth);
     }

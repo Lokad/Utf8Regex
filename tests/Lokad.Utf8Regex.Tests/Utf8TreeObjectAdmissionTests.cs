@@ -30,11 +30,11 @@ public sealed class Utf8TreeObjectAdmissionTests
             2 => Utf8TreeNode.Create(Utf8TreeNodeKind.Multi, RegexOptions.IgnoreCase, text),
             3 => Utf8TreeNode.Create(Utf8TreeNodeKind.Loop, RegexOptions.IgnoreCase, 2, 7),
             4 => Utf8TreeNode.Create(Utf8TreeNodeKind.Capture, RegexOptions.IgnoreCase, 9, 0),
-            5 => Utf8TreeNode.Create(Utf8TreeNodeKind.Multi, RegexOptions.None, 'é', text, 2, 7, borrowed, borrowed, true),
+            5 => Utf8TreeNode.Create(Utf8TreeNodeKind.Multi, RegexOptions.None, 'é', text, 2, 7, borrowed, true),
             _ => Utf8TreeNode.CreateUtf8Literal(RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, bytes,
                 isCompactFoldedUtf8Run: true),
         };
-        var loan = CompleteLoan(typeof(Utf8TreeNode), 11);
+        var loan = CompleteLoan(typeof(Utf8TreeNode), 10);
         Assert.Equal(128ul, loan);
         var maximum = kind == Utf8ResourceLimitKind.ConstructionBytes ? loan : 2;
         foreach (var cutoff in new[] { 0ul, 1ul, maximum - 1, maximum, maximum + 1 }.Distinct())
@@ -70,7 +70,6 @@ public sealed class Utf8TreeObjectAdmissionTests
                 if (route == 5)
                 {
                     Assert.Same(borrowed, node.Children);
-                    Assert.Same(borrowed, node.Parent);
                     Assert.Equal('é', node.Ch);
                     Assert.Equal(2, node.M);
                     Assert.Equal(7, node.N);

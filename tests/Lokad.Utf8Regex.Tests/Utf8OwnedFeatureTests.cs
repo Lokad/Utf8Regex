@@ -130,7 +130,6 @@ public sealed class Utf8OwnedFeatureTests
             kinds.Add(node.Kind.ToString());
             for (var index = node.ChildCount - 1; index >= 0; index--)
             {
-                Assert.Same(node, node.Child(index).Parent);
                 pending.Push(node.Child(index));
             }
         }

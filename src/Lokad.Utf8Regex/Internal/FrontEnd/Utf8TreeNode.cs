@@ -1,23 +1,20 @@
 namespace Lokad.Utf8Regex.Internal.FrontEnd;
 
-// Owned regex parse-tree node: kind, options, payloads, and child storage with
-// parent links. The parser and scalar/native preparation consumers borrow this
+// Owned regex parse-tree node: kind, options, payloads, and children.
+// The parser and scalar/native preparation consumers borrow this
 // representation; it carries grammar and lexical payloads, not BCL execution
 // or per-node runtime parity facts.
 internal sealed class Utf8TreeNode
 {
-    private readonly record struct ConstructionState(object? Children, Utf8TreeNode? Parent,
+    private readonly record struct ConstructionState(object? Children,
         Utf8TreeNodeKind Kind, RegexOptions Options, bool MatchCaseInsensitive, bool IsCompactFoldedUtf8Run,
         object? Payload, char Ch, int M, int N, bool IsUnboundedRepeat);
 
     public object? Children;
 
-    public Utf8TreeNode? Parent;
-
     private Utf8TreeNode(ConstructionState state)
     {
         Children = state.Children;
-        Parent = state.Parent;
         Kind = state.Kind;
         Options = state.Options;
         MatchCaseInsensitive = state.MatchCaseInsensitive;
@@ -30,33 +27,33 @@ internal sealed class Utf8TreeNode
     }
 
     internal static Utf8TreeNode Create(Utf8TreeNodeKind kind, RegexOptions options) =>
-        Create(kind, options, '\0', null, 0, 0, null, null, (options & RegexOptions.IgnoreCase) != 0);
+        Create(kind, options, '\0', null, 0, 0, null, (options & RegexOptions.IgnoreCase) != 0);
 
     internal static Utf8TreeNode Create(Utf8TreeNodeKind kind, RegexOptions options, char ch) =>
-        Create(kind, options, ch, null, 0, 0, null, null, (options & RegexOptions.IgnoreCase) != 0);
+        Create(kind, options, ch, null, 0, 0, null, (options & RegexOptions.IgnoreCase) != 0);
 
     internal static Utf8TreeNode Create(Utf8TreeNodeKind kind, RegexOptions options, string? str) =>
-        Create(kind, options, '\0', str, 0, 0, null, null, (options & RegexOptions.IgnoreCase) != 0);
+        Create(kind, options, '\0', str, 0, 0, null, (options & RegexOptions.IgnoreCase) != 0);
 
     internal static Utf8TreeNode Create(Utf8TreeNodeKind kind, RegexOptions options, Utf8ScalarClass scalarClass) =>
-        CreatePayload(kind, options, '\0', scalarClass.Payload, 0, 0, null, null, (options & RegexOptions.IgnoreCase) != 0);
+        CreatePayload(kind, options, '\0', scalarClass.Payload, 0, 0, null, (options & RegexOptions.IgnoreCase) != 0);
 
     internal static Utf8TreeNode CreateUtf8Literal(RegexOptions options, byte[] literal, bool isCompactFoldedUtf8Run = false) =>
-        CreatePayload(Utf8TreeNodeKind.Multi, options & ~RegexOptions.IgnoreCase, '\0', literal, 0, 0, null, null,
+        CreatePayload(Utf8TreeNodeKind.Multi, options & ~RegexOptions.IgnoreCase, '\0', literal, 0, 0, null,
             (options & RegexOptions.IgnoreCase) != 0, isCompactFoldedUtf8Run);
 
     internal static Utf8TreeNode Create(Utf8TreeNodeKind kind, RegexOptions options, int m, int n) =>
-        Create(kind, options, '\0', null, m, n, null, null, (options & RegexOptions.IgnoreCase) != 0);
+        Create(kind, options, '\0', null, m, n, null, (options & RegexOptions.IgnoreCase) != 0);
 
     // Strings and children are borrowed here; their separate acquisition loans
     // are charged by their producers. The complete node and its retaining root
     // are admitted before the only constructor can run.
     internal static Utf8TreeNode Create(Utf8TreeNodeKind kind, RegexOptions options, char ch,
-        string? str, int m, int n, object? children, Utf8TreeNode? parent, bool matchCaseInsensitive)
-        => CreatePayload(kind, options, ch, str, m, n, children, parent, matchCaseInsensitive);
+        string? str, int m, int n, object? children, bool matchCaseInsensitive)
+        => CreatePayload(kind, options, ch, str, m, n, children, matchCaseInsensitive);
 
     private static Utf8TreeNode CreatePayload(Utf8TreeNodeKind kind, RegexOptions options, char ch,
-        object? payload, int m, int n, object? children, Utf8TreeNode? parent, bool matchCaseInsensitive,
+        object? payload, int m, int n, object? children, bool matchCaseInsensitive,
         bool isCompactFoldedUtf8Run = false)
     {
         // The parser owns rollback for the tree. Admit the node before
@@ -69,7 +66,7 @@ internal sealed class Utf8TreeNode
         budget.ReserveBytes(bytes);
         try
         {
-            var node = new Utf8TreeNode(new ConstructionState(children, parent, kind, options,
+            var node = new Utf8TreeNode(new ConstructionState(children, kind, options,
                 matchCaseInsensitive, isCompactFoldedUtf8Run, payload, ch, m, n, n == int.MaxValue));
             scope?.Complete();
             return node;
@@ -87,6 +84,28 @@ internal sealed class Utf8TreeNode
     internal bool IsCompactFoldedUtf8Run { get; }
 
     private object? _payload;
+    // Only unresolved numeric references and their repeat wrappers need an
+    // upward link. They use themselves as the marker until attached.
+    internal Utf8TreeNode? FixupParent => ReferenceEquals(_payload, this) ? null : _payload as Utf8TreeNode;
+
+    internal void ExpectFixupParent()
+    {
+        System.Diagnostics.Debug.Assert(_payload is null);
+        _payload = this;
+    }
+
+    internal void SetFixupParent(Utf8TreeNode parent)
+    {
+        if (_payload is Utf8TreeNode)
+            _payload = parent;
+    }
+
+    internal void ClearFixupParent()
+    {
+        if (_payload is Utf8TreeNode)
+            _payload = null;
+    }
+
     internal Utf8ScalarClass? ScalarClass => Utf8ScalarClass.FromPayload(_payload);
     internal byte[]? LiteralUtf8 => _payload as byte[];
     public string? Str

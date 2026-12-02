@@ -46,7 +46,7 @@ public sealed class Utf8ConstructionRollbackTests
         var leaf = Utf8TreeNode.Create(Utf8TreeNodeKind.One, RegexOptions.None, 'a');
         var root = Utf8TreeNode.Create(kind: Utf8TreeNodeKind.Group, options: RegexOptions.None,
             ch: '\0', str: null, m: 0, n: 0,
-            children: leaf, parent: null, matchCaseInsensitive: (RegexOptions.None & RegexOptions.IgnoreCase) != 0);
+            children: leaf, matchCaseInsensitive: (RegexOptions.None & RegexOptions.IgnoreCase) != 0);
         using var scope = new Utf8ConstructionScope(ulong.MaxValue, ulong.MaxValue, 1);
         var failure = Assert.Throws<Utf8ResourceLimitExceededException>(() => Utf8OwnedFindOptimizations.MeasureByteFacts(root, selectFixedLiteral: false).Width);
         Assert.Equal(Utf8ResourceLimitKind.ConstructionDepth, failure.ResourceKind);

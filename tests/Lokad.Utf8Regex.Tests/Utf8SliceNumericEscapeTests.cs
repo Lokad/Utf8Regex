@@ -21,6 +21,8 @@ public sealed class Utf8SliceNumericEscapeTests
             (@"\12345{0}", "S4"), (@"\178+?", "\u000f888"),
             (@"\178*", "\u000f"), (@"\178?", "\u000f8"),
             (@"(?:\178)+", "\u000f8\u000f8"), (@"(?:\178){0}", ""),
+            (@"(?i)\1012{2}\178{0}", "a22\u000f"),
+            (@"(?:\1012){0}x", "x"), (@"(?:\8){0}x", "x"),
             (@"(\178)+", "\u000f8\u000f8"), (@"((?:\178){2})", "\u000f8\u000f8"),
             (@"\777", "\u00ff"), (@"\7777", "\u00ff7"), (@"\400", "\0"),
             (@"\777{2}", "\u00ff\u00ff"), (@"\7777{0}", "\u00ff"),
@@ -125,11 +127,11 @@ public sealed class Utf8SliceNumericEscapeTests
         while (pending.Count != 0)
         {
             var node = pending.Pop();
+            Assert.Null(node.FixupParent);
             if (node.Kind is Utf8TreeNodeKind.Capture or Utf8TreeNodeKind.Loop or Utf8TreeNodeKind.Lazyloop)
                 Assert.Equal(1, node.ChildCount);
             for (var child = 0; child < node.ChildCount; child++)
             {
-                Assert.Same(node, node.Child(child).Parent);
                 pending.Push(node.Child(child));
             }
         }

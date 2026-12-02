@@ -39,7 +39,6 @@ public sealed class Utf8OwnedSearchContinuationTests
         var body = tree.Root.Child(0);
         for (var index = 0; index < depth; index++) body = Parent(kind, body);
         tree.Root.Children = body;
-        body.Parent = tree.Root;
         return new Utf8SemanticRegex(pattern, options, 0, options, tree);
     }
 
@@ -56,7 +55,6 @@ public sealed class Utf8OwnedSearchContinuationTests
     {
         var node = Utf8TreeNode.Create(kind, RegexOptions.CultureInvariant, 1, 1);
         node.Children = children.Length == 1 ? children[0] : children;
-        foreach (var child in children) child.Parent = node;
         return node;
     }
 }

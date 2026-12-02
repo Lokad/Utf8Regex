@@ -4,9 +4,7 @@ using Lokad.Utf8Regex.Internal.FrontEnd;
 namespace Lokad.Utf8Regex.Tests;
 
 // Owned tree-node structural checks: kind values round-trip, factories store
-// their payloads, and child storage transitions (empty to single to list) keep
-// parent links. Former fork-equivalence pins were removed at the cutover; these
-// pin the owned representation directly.
+// their payloads, and child storage keeps each child in parser order.
 public sealed class Utf8OwnedTreeNodeTests
 {
     public static IEnumerable<object?[]> KindCases()
@@ -84,7 +82,7 @@ public sealed class Utf8OwnedTreeNodeTests
     }
 
     [Fact]
-    public void OwnedChildStorageKeepsParentLinks()
+    public void OwnedChildStorageKeepsParserOrder()
     {
         var empty = Utf8TreeNode.Create(Utf8TreeNodeKind.Concatenate, RegexOptions.None);
         Assert.Equal(0, empty.ChildCount);
@@ -97,7 +95,6 @@ public sealed class Utf8OwnedTreeNodeTests
         for (var index = 0; index < parent.ChildCount; index++)
         {
             var child = parent.Child(index);
-            Assert.Same(parent, child.Parent);
             Assert.Equal((char)('a' + index), child.Child(0).Ch);
         }
     }

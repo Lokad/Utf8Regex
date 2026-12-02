@@ -146,11 +146,7 @@ internal static class Utf8OwnedTreeParser
                 top.N = root.N;
                 top.Children = root.Children;
                 root.Children = null;
-                for (var index = 0; index < top.ChildCount; index++)
-                {
-                    Utf8ConstructionScope.Checkpoint();
-                    top.Child(index).Parent = top;
-                }
+                if (state.HasNumericFixups) AttachFixupParents(top, budget);
 
                 root = top;
             }
@@ -177,7 +173,6 @@ internal static class Utf8OwnedTreeParser
             tree.M = 0;
             tree.N = -1;
             tree.Children = root;
-            root.Parent = tree;
             var culture = state.ConstructionCulture;
             var result = Utf8OwnedRegexTree.Create(tree, captureCount, captureNames, captureNameToNumber,
                 captureSparseMapping, treeOptions, culture, state.CaptureCatalog,
@@ -233,7 +228,7 @@ internal static class Utf8OwnedTreeParser
                     if (frame.Nodes is { } branches)
                     {
                         branches.Add(branch);
-                        branch = Alternate(frame.EntryOptions, branches);
+                        branch = CreateComposite(Utf8TreeNodeKind.Alternate, frame.EntryOptions, branches, ref state);
                     }
                     if (frame.ClosesGroup) CompleteGroup(ref context, ref frame, branch);
                     else context.Complete(branch);
@@ -674,7 +669,7 @@ internal static class Utf8OwnedTreeParser
             if (frame.SecondNode is not null)
                 frame.Nodes = StartConcatenationChildren(state.Storage, ref frame, 2);
             var node = frame.Nodes is { } children
-                ? Concatenate(frame.EntryOptions, children)
+                ? CreateComposite(Utf8TreeNodeKind.Concatenate, frame.EntryOptions, children, ref state)
                 : frame.FirstNode ?? Utf8TreeNode.Create(Utf8TreeNodeKind.Concatenate, frame.EntryOptions);
             context.Complete(node);
             return false;
@@ -711,11 +706,6 @@ internal static class Utf8OwnedTreeParser
                 finished[2] = child;
                 var node = Utf8TreeNode.Create(Utf8TreeNodeKind.Concatenate, frame.EntryOptions);
                 node.Children = finished;
-                foreach (var member in finished)
-                {
-                    storage.Budget.Checkpoint();
-                    member.Parent = node;
-                }
                 frame.FirstNode = node;
                 frame.SecondNode = null;
                 return;
@@ -2115,28 +2105,32 @@ internal static class Utf8OwnedTreeParser
             captureNameToNumber = catalog.NameToNumber;
             captureSparseMapping = catalog.SparseMapping;
 
-            var morphed = false;
             if (state.BackrefFixups is { } fixups)
                 foreach (var fixup in fixups.Span)
                 {
                     budget.Checkpoint();
-                    if (!ResolveFixup(storage, fixup, catalog, state.CapturePositions, ref root, ref morphed, state.CaseBehavior, state.Pattern.IsUtf8))
+                    if (!ResolveFixup(storage, fixup, catalog, state.CapturePositions, ref root, state.CaseBehavior, state.Pattern.IsUtf8))
                         return state.Fail(Utf8PatternError.UndefinedCapture, fixup.ReferencePosition);
+                    if (fixup.Digits is not null && !fixup.IsConditional)
+                    {
+                        fixup.Node.ClearFixupParent();
+                        fixup.Wrapper?.ClearFixupParent();
+                    }
                 }
 
             return true;
         }
 
         static bool ResolveFixup(Utf8ConstructionSession storage, OwnedBackrefFixup fixup, Utf8CaptureCatalog catalog,
-            Utf8ConstructionMap<int, int>? capturePositions, ref Utf8TreeNode root, ref bool morphed, Utf8ScalarCaseBehavior behavior, bool native)
+            Utf8ConstructionMap<int, int>? capturePositions, ref Utf8TreeNode root, Utf8ScalarCaseBehavior behavior, bool native)
         {
             if (fixup.Digits is not null && !fixup.IsConditional && !fixup.IsPop &&
                 (fixup.Node.Options & RegexOptions.ECMAScript) != 0)
                 return ResolveEcmaNumeric(storage, fixup, fixup.Digits, capturePositions,
-                    catalog.GroupNumbers[^1] == int.MaxValue ? int.MaxValue : catalog.GroupNumbers[^1] + 1, ref root, ref morphed);
+                    catalog.GroupNumbers[^1] == int.MaxValue ? int.MaxValue : catalog.GroupNumbers[^1] + 1, ref root);
             if (fixup.Node.Kind == Utf8TreeNodeKind.Empty && (fixup.Digits is not null || fixup.Name is not null))
             {
-                return ResolveEmptyFixup(storage, fixup, catalog, ref root, ref morphed, behavior);
+                return ResolveEmptyFixup(storage, fixup, catalog, ref root, behavior);
             }
 
             if (fixup.IsPop)
@@ -2198,7 +2192,6 @@ internal static class Utf8OwnedTreeParser
                         : Utf8TreeNode.Create(Utf8TreeNodeKind.Multi, testOptions, lookupName);
                     var assertion = Utf8TreeNode.Create(Utf8TreeNodeKind.PositiveLookaround, testOptions);
                     assertion.Children = literal;
-                    literal.Parent = assertion;
                     var branches = storage.Buffer<Utf8TreeNode>();
                     branches.Add(assertion);
                     for (var branch = 0; branch < fixup.Node.ChildCount; branch++) {
@@ -2207,10 +2200,6 @@ internal static class Utf8OwnedTreeParser
                     }
                     fixup.Node.Kind = Utf8TreeNodeKind.ExpressionConditional;
                     fixup.Node.Children = branches;
-                    foreach (var branch in branches) {
-                        Utf8ConstructionScope.Checkpoint();
-                        branch.Parent = fixup.Node;
-                    }
 
                     return true;
                 }
@@ -2242,10 +2231,10 @@ internal static class Utf8OwnedTreeParser
                 return false;
             }
 
-            return ResolveOctalFallback(storage, fixup, ref root, ref morphed, behavior);
+            return ResolveOctalFallback(storage, fixup, ref root, behavior);
         }
 
-        static bool ResolveEmptyFixup(Utf8ConstructionSession storage, OwnedBackrefFixup fixup, Utf8CaptureCatalog catalog, ref Utf8TreeNode root, ref bool morphed, Utf8ScalarCaseBehavior behavior)
+        static bool ResolveEmptyFixup(Utf8ConstructionSession storage, OwnedBackrefFixup fixup, Utf8CaptureCatalog catalog, ref Utf8TreeNode root, Utf8ScalarCaseBehavior behavior)
         {
             if (fixup.Name is not null)
             {
@@ -2300,7 +2289,7 @@ internal static class Utf8OwnedTreeParser
                 return true;
             }
 
-            return ResolveOctalRest(storage, fixup, ref root, ref morphed, length, value, behavior);
+            return ResolveOctalRest(storage, fixup, ref root, length, value, behavior);
         }
 
         static void StripEmptyOptions(ref Utf8TreeNode root, Utf8TreeNode node)
@@ -2313,7 +2302,7 @@ internal static class Utf8OwnedTreeParser
         }
 
         static bool ResolveEcmaNumeric(Utf8ConstructionSession storage, OwnedBackrefFixup fixup, string digits, Utf8ConstructionMap<int, int>? capturePositions, int captureScanLimit,
-            ref Utf8TreeNode root, ref bool morphed)
+            ref Utf8TreeNode root)
         {
             var reference = -1;
             var consumed = 0;
@@ -2355,14 +2344,13 @@ internal static class Utf8OwnedTreeParser
                 prefix.MatchCaseInsensitive = fixup.Node.MatchCaseInsensitive;
             }
             if (consumed < digits.Length)
-                return ResolveNumericRest(storage, fixup, ref root, ref morphed, consumed, prefix);
+                return ResolveNumericRest(storage, fixup, ref root, consumed, prefix);
             if (fixup.Node.Kind == Utf8TreeNodeKind.Empty) return true;
             ReplaceNodeInParent(ref root, fixup.Node, prefix);
-            morphed = true;
             return true;
         }
 
-        static bool ResolveOctalFallback(Utf8ConstructionSession storage, OwnedBackrefFixup fixup, ref Utf8TreeNode root, ref bool morphed, Utf8ScalarCaseBehavior behavior)
+        static bool ResolveOctalFallback(Utf8ConstructionSession storage, OwnedBackrefFixup fixup, ref Utf8TreeNode root, Utf8ScalarCaseBehavior behavior)
         {
             // Single non-zero digits never spell octal; longer runs without a
             // matching slot fall back to up to three octal digits with no rest.
@@ -2378,10 +2366,9 @@ internal static class Utf8OwnedTreeParser
 
             if (length != fixup.Digits.Length)
             {
-                return ResolveOctalRest(storage, fixup, ref root, ref morphed, length, value, behavior);
+                return ResolveOctalRest(storage, fixup, ref root, length, value, behavior);
             }
 
-            morphed = true;
             if (fixup.Wrapper is null)
             {
                 if (FoldedSet(fixup.Node.Options, (char)value, behavior) is { } octal)
@@ -2446,7 +2433,7 @@ internal static class Utf8OwnedTreeParser
             return true;
         }
 
-        static bool ResolveOctalRest(Utf8ConstructionSession storage, OwnedBackrefFixup fixup, ref Utf8TreeNode root, ref bool morphed, int prefixLength, int value, Utf8ScalarCaseBehavior behavior)
+        static bool ResolveOctalRest(Utf8ConstructionSession storage, OwnedBackrefFixup fixup, ref Utf8TreeNode root, int prefixLength, int value, Utf8ScalarCaseBehavior behavior)
         {
             Utf8TreeNode morphedLeaf;
             if (FoldedSet(fixup.Node.Options, (char)value, behavior) is { } folded)
@@ -2461,10 +2448,10 @@ internal static class Utf8OwnedTreeParser
                 morphedLeaf.N = 0;
             }
 
-            return ResolveNumericRest(storage, fixup, ref root, ref morphed, prefixLength, morphedLeaf);
+            return ResolveNumericRest(storage, fixup, ref root, prefixLength, morphedLeaf);
         }
 
-        static bool ResolveNumericRest(Utf8ConstructionSession storage, OwnedBackrefFixup fixup, ref Utf8TreeNode root, ref bool morphed,
+        static bool ResolveNumericRest(Utf8ConstructionSession storage, OwnedBackrefFixup fixup, ref Utf8TreeNode root,
             int prefixLength, Utf8TreeNode prefix)
         {
             var restText = fixup.Digits.AsSpan(prefixLength);
@@ -2483,7 +2470,6 @@ internal static class Utf8OwnedTreeParser
                 if (fixup.Node.Kind != Utf8TreeNodeKind.Empty)
                     beforeAnchor.Add(Utf8TreeNode.Create(Utf8TreeNodeKind.One, fixup.Node.Options & ~RegexOptions.IgnoreCase, restText[restText.Length - 1]));
                 ReplaceNodeWithMany(storage, ref root, fixup.Node, beforeAnchor, null);
-                morphed = true;
                 return true;
             }
 
@@ -2505,13 +2491,12 @@ internal static class Utf8OwnedTreeParser
             loopBody.N = restWrapper.N;
             loopBody.IsUnboundedRepeat = restWrapper.IsUnboundedRepeat;
             ReplaceNodeWithMany(storage, ref root, restWrapper, beforeAnchor, loopBody);
-            morphed = true;
             return true;
         }
 
         static void ReplaceNodeWithMany(Utf8ConstructionSession storage, ref Utf8TreeNode root, Utf8TreeNode oldNode, Utf8ConstructionBuffer<Utf8TreeNode> fresh, Utf8TreeNode? trailing)
         {
-            var parent = oldNode.Parent;
+            var parent = oldNode.FixupParent;
             var sequence = storage.Buffer<Utf8TreeNode>();
             sequence.AddRange(fresh.Span);
             if (trailing is not null)
@@ -2529,19 +2514,9 @@ internal static class Utf8OwnedTreeParser
                 if (sequence.Count > 1)
                 {
                     expression.Children = sequence;
-                    foreach (var child in sequence) {
-                        Utf8ConstructionScope.Checkpoint();
-                        child.Parent = expression;
-                    }
                 }
                 ReplaceNodeInParent(ref root, oldNode, expression);
                 return;
-            }
-
-            foreach (var node in sequence)
-            {
-                Utf8ConstructionScope.Checkpoint();
-                node.Parent = parent;
             }
 
             if (parent is null)
@@ -2554,10 +2529,6 @@ internal static class Utf8OwnedTreeParser
 
                 var top = Utf8TreeNode.Create(Utf8TreeNodeKind.Concatenate, oldNode.Options);
                 top.Children = sequence;
-                foreach (var child in sequence) {
-                    Utf8ConstructionScope.Checkpoint();
-                    child.Parent = top;
-                }
                 root = top;
                 return;
             }
@@ -2667,7 +2638,6 @@ internal static class Utf8OwnedTreeParser
                 if (ReferenceEquals(child, merged)) return;
                 if (parent.Children is Utf8ConstructionBuffer<Utf8TreeNode> children) children[index] = merged;
                 else parent.Children = merged;
-                merged.Parent = parent;
             }
         }
 
@@ -2746,12 +2716,6 @@ internal static class Utf8OwnedTreeParser
                 }
 
                 children.Truncate(write);
-                foreach (var child in children)
-                {
-                    Utf8ConstructionScope.Checkpoint();
-                    child.Parent = node;
-                }
-
                 if (node.Kind != Utf8TreeNodeKind.Concatenate)
                 {
                     return node;
@@ -3026,14 +2990,14 @@ internal static class Utf8OwnedTreeParser
         {
             return Utf8TreeNode.Create(kind: Utf8TreeNodeKind.One, options: state.Options & ~RegexOptions.IgnoreCase,
                 ch: character, str: null, m: 0, n: 0,
-                children: null, parent: null, matchCaseInsensitive: (state.Options & RegexOptions.IgnoreCase) != 0);
+                children: null, matchCaseInsensitive: (state.Options & RegexOptions.IgnoreCase) != 0);
         }
 
         static Utf8TreeNode Multi(ParserState state, string text)
         {
             return Utf8TreeNode.Create(kind: Utf8TreeNodeKind.Multi, options: state.Options & ~RegexOptions.IgnoreCase,
                 ch: '\0', str: text, m: 0, n: 0,
-                children: null, parent: null, matchCaseInsensitive: (state.Options & RegexOptions.IgnoreCase) != 0);
+                children: null, matchCaseInsensitive: (state.Options & RegexOptions.IgnoreCase) != 0);
         }
 
         static Utf8TreeNode? FoldedSet(RegexOptions options, char value, Utf8ScalarCaseBehavior behavior)
@@ -3048,8 +3012,7 @@ internal static class Utf8OwnedTreeParser
 
         static void ReplaceNodeInParent(ref Utf8TreeNode root, Utf8TreeNode oldNode, Utf8TreeNode fresh)
         {
-            var parent = oldNode.Parent;
-            fresh.Parent = parent;
+            var parent = oldNode.FixupParent;
             if (parent is null)
             {
                 root = fresh;
@@ -3074,30 +3037,22 @@ internal static class Utf8OwnedTreeParser
             parent.Children = fresh;
         }
 
-        static Utf8TreeNode Concatenate(RegexOptions options, Utf8ConstructionBuffer<Utf8TreeNode> children)
+        static Utf8TreeNode CreateComposite(Utf8TreeNodeKind kind, RegexOptions options,
+            Utf8ConstructionBuffer<Utf8TreeNode> children, ref ParserState state)
         {
-            var node = Utf8TreeNode.Create(Utf8TreeNodeKind.Concatenate, options);
+            var node = Utf8TreeNode.Create(kind, options);
             node.Children = children;
-            foreach (var child in children)
-            {
-                Utf8ConstructionScope.Checkpoint();
-                child.Parent = node;
-            }
-
+            if (state.HasNumericFixups) AttachFixupParents(node, state.Storage.Budget);
             return node;
         }
 
-        static Utf8TreeNode Alternate(RegexOptions options, Utf8ConstructionBuffer<Utf8TreeNode> branches)
+        static void AttachFixupParents(Utf8TreeNode parent, Utf8ConstructionBudget budget)
         {
-            var node = Utf8TreeNode.Create(Utf8TreeNodeKind.Alternate, options);
-            node.Children = branches;
-            foreach (var branch in branches)
+            for (var index = 0; index < parent.ChildCount; index++)
             {
-                Utf8ConstructionScope.Checkpoint();
-                branch.Parent = node;
+                budget.Checkpoint();
+                parent.Child(index).SetFixupParent(parent);
             }
-
-            return node;
         }
 
         static bool TryTakeConditional(ref OwnedParseContext context, ref OwnedParseFrame frame, out OwnedParseFrame child)
@@ -3188,7 +3143,7 @@ internal static class Utf8OwnedTreeParser
                 {
                     var assertion = Utf8TreeNode.Create(Utf8TreeNodeKind.PositiveLookaround, frame.EntryOptions);
                     assertion.Children = expression;
-                    expression.Parent = assertion;
+                    if (state.HasNumericFixups) expression.SetFixupParent(assertion);
                     expression = assertion;
                 }
                 if (frame.Stage == 1) state.IgnoreNextUnnamedGroup = true;
@@ -3275,11 +3230,7 @@ internal static class Utf8OwnedTreeParser
             else conditional.N = -1;
             conditional.M = -1;
             conditional.Children = branches;
-            foreach (var branch in branches)
-            {
-                Utf8ConstructionScope.Checkpoint();
-                branch.Parent = conditional;
-            }
+            if (state.HasNumericFixups) AttachFixupParents(conditional, state.Storage.Budget);
             if (condition is null)
                 state.AddBackrefFixup(new OwnedBackrefFixup(conditional, frame.GroupReference, 0, frame.Name, false, true, null));
             context.Complete(conditional);
@@ -3392,7 +3343,7 @@ internal static class Utf8OwnedTreeParser
             state.Options = frame.SavedOptions;
             var group = Utf8TreeNode.Create(frame.Kind, frame.EntryOptions);
             group.Children = body;
-            body.Parent = group;
+            if (state.HasNumericFixups) body.SetFixupParent(group);
             if (frame.Name is { } name)
             {
                 if (!FinishNamedGroup(ref state, frame, group, name))
@@ -3582,7 +3533,7 @@ internal static class Utf8OwnedTreeParser
                 Utf8ConstructionScope.Checkpoint();
                 // One and Set are still unpublished, with normalized site
                 // options and their original scalar or class payload.
-                System.Diagnostics.Debug.Assert(atom.Parent is null && atom.Children is null &&
+                System.Diagnostics.Debug.Assert(atom.Children is null &&
                     atom.Options == (state.Options & ~RegexOptions.IgnoreCase));
                 atom.Kind = atom.Kind == Utf8TreeNodeKind.One
                     ? (lazy ? Utf8TreeNodeKind.Onelazy : Utf8TreeNodeKind.Oneloop)
@@ -3597,7 +3548,6 @@ internal static class Utf8OwnedTreeParser
             // All other atoms carry entry options identical to the site options.
             var loop = Utf8TreeNode.Create(lazy ? Utf8TreeNodeKind.Lazyloop : Utf8TreeNodeKind.Loop, atom.Options, minimum, maximum);
             loop.Children = atom;
-            atom.Parent = loop;
             return loop;
         }
     }
@@ -3858,6 +3808,7 @@ internal static class Utf8OwnedTreeParser
         public int ExpressionBranchDepth;
         public Utf8ConstructionBuffer<OwnedGroupDefinition>? GroupDefinitions;
         public Utf8ConstructionBuffer<OwnedBackrefFixup>? BackrefFixups;
+        public bool HasNumericFixups;
         public Utf8ConstructionBuffer<int>? RequiredSlots;
         public Utf8CaptureCatalog? CaptureCatalog;
         public bool UsesLiteralClassBracketSyntax;
@@ -3892,6 +3843,7 @@ internal static class Utf8OwnedTreeParser
             ExpressionBranchDepth = -1;
             GroupDefinitions = null;
             BackrefFixups = null;
+            HasNumericFixups = false;
             RequiredSlots = null;
             CaptureCatalog = null;
             UsesLiteralClassBracketSyntax = false;
@@ -3902,8 +3854,20 @@ internal static class Utf8OwnedTreeParser
         public void AddGroupDefinition(OwnedGroupDefinition definition) =>
             (GroupDefinitions ??= Utf8ConstructionBuffer<OwnedGroupDefinition>.Create(Utf8ConstructionScope.CurrentBudget)).Add(definition);
 
-        public void AddBackrefFixup(OwnedBackrefFixup fixup) =>
-            (BackrefFixups ??= Utf8ConstructionBuffer<OwnedBackrefFixup>.Create(Utf8ConstructionScope.CurrentBudget)).Add(fixup);
+        public void AddBackrefFixup(OwnedBackrefFixup fixup)
+        {
+            if (fixup.Digits is not null && !fixup.IsConditional)
+            {
+                HasNumericFixups = true;
+                fixup.Node.ExpectFixupParent();
+                if (fixup.Wrapper is { } wrapper)
+                {
+                    wrapper.ExpectFixupParent();
+                    fixup.Node.SetFixupParent(wrapper);
+                }
+            }
+            (BackrefFixups ??= Utf8ConstructionBuffer<OwnedBackrefFixup>.Create(Storage.Budget)).Add(fixup);
+        }
 
         public void RequireSlot(int slot) =>
             (RequiredSlots ??= Utf8ConstructionBuffer<int>.Create(Utf8ConstructionScope.CurrentBudget)).Add(slot);
