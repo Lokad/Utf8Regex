@@ -32,12 +32,17 @@ internal sealed class Utf8BoundedPreparationCache<TKey, TValue> where TKey : not
 
     internal static ulong ObjectBytes => Utf8ConstructionBudget.ObjectBytes<
         (CacheEntry?, CacheEntry?, IEqualityComparer<TKey>, int, int, ulong, long, ulong, ulong, IUtf8MemoryAllowance?)>();
+    internal static ulong ConstructionBytes => Math.Max(128ul, ObjectBytes);
     internal static ulong EntryBytes => Utf8ConstructionBudget.ObjectBytes<
         (TKey, ValueTuple<TValue>, Exception?, CacheEntry?, int, int, int, ulong, Utf8FundedStorage?)>();
     private ulong BaseMetadataBytes => ObjectBytes;
 
     internal static Utf8BoundedPreparationCache<TKey, TValue> CreateRetained(int capacity, IEqualityComparer<TKey> comparer)
         => CreateRetained(capacity, comparer, DefaultMaximumMetadataBytes, DefaultMaximumPayloadBytes);
+
+    // The program already reserved ConstructionBytes for this empty cache.
+    internal static Utf8BoundedPreparationCache<TKey, TValue> CreatePrepaid(int capacity, IEqualityComparer<TKey> comparer)
+        => new(comparer, capacity, DefaultMaximumMetadataBytes, DefaultMaximumPayloadBytes);
 
     internal static Utf8BoundedPreparationCache<TKey, TValue> CreateRetained(int capacity,
         IEqualityComparer<TKey> comparer, ulong maximumMetadataBytes, ulong maximumPayloadBytes)

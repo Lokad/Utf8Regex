@@ -364,7 +364,9 @@ Unpublished storage is released on failure. Replacement preparation uses
 its own construction backstops within the original invocation deadline.
 Finite working bytes also cover cold preparation and can cause
 `ConstructionBytes` before matching. Interrupted preparation does not
-publish a partial plan. Bounded caches retain immutable keys and lowered plans
+publish a partial plan. Ordinary Core construction admits the empty
+replacement cache and creates it when a replacement first needs preparation.
+Bounded caches retain immutable keys and lowered plans
 under conservative charges. Active users keep their admitted plans through
 eviction. See the [PythonRe contract](SPEC-PYTHONRE.md#construction-and-execution-controls)
 and [PCRE2 contract](SPEC-PCRE2.md#interruption-and-resource-controls) for their

@@ -58,6 +58,6 @@ public sealed partial class Utf8Regex
             _owner._packedNibbleLiteralFamilyCountStrategy is not null;
 
 
-        public int DebugReplacementCacheEntryCount => _owner._replacementCache.Count;
+        public int DebugReplacementCacheEntryCount => Volatile.Read(ref _owner._replacementCache)?.Count ?? 0;
     }
 }

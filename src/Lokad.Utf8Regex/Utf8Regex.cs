@@ -49,7 +49,7 @@ public sealed partial class Utf8Regex : IDisposable
     private readonly bool _hasCaptures;
     private readonly int _wholeLiteralCaptureNumber;
     private readonly Utf8SliceProgram _ownedSliceProgram;
-    private readonly Utf8BoundedPreparationCache<byte[], Utf8AnalyzedReplacement> _replacementCache;
+    private Utf8BoundedPreparationCache<byte[], Utf8AnalyzedReplacement>? _replacementCache;
 
     // PCRE2-INTEGRATION-POINT: its outer owner decides whether the shared
     // program may warm a branch proof after the construction scope closes.
@@ -72,7 +72,8 @@ public sealed partial class Utf8Regex : IDisposable
         var controlledConstruction = account is not null || constructionPolicy != default ||
             constructionTimeout != Timeout.InfiniteTimeSpan;
         var ownsConstruction = explicitCompile || controlledConstruction;
-        var canTierUp = !controlledConstruction && (sharedBranchTier || !Utf8ConstructionScope.IsActive) &&
+        var hasConstructionParent = Utf8ConstructionScope.IsActive;
+        var canTierUp = !controlledConstruction && (sharedBranchTier || !hasConstructionParent) &&
             ((options & RegexOptions.Compiled) == 0 || !token.CanBeCanceled);
         using var construction = !ownsConstruction ? Utf8ConstructionScope.Enter() : account is null
             ? Utf8ConstructionScope.Enter(constructionPolicy, constructionTimeout, token)
@@ -169,8 +170,15 @@ public sealed partial class Utf8Regex : IDisposable
                 return true;
             }
 
-            _replacementCache = Utf8BoundedPreparationCache<byte[], Utf8AnalyzedReplacement>.CreateRetained(
-                ReplacementCacheCapacity, Utf8ReplacementKeyComparer.Instance);
+            if (ownsConstruction || hasConstructionParent)
+            {
+                _replacementCache = Utf8BoundedPreparationCache<byte[], Utf8AnalyzedReplacement>.CreateRetained(
+                    ReplacementCacheCapacity, Utf8ReplacementKeyComparer.Instance);
+            }
+            else
+            {
+                construction.Budget.ReserveBytes(Utf8BoundedPreparationCache<byte[], Utf8AnalyzedReplacement>.ConstructionBytes);
+            }
             if (pattern.IsUtf8)
             {
                 // Parsing borrows only during this call. Retained source bytes are
@@ -183,7 +191,8 @@ public sealed partial class Utf8Regex : IDisposable
             {
                 // Prepay the bounded lazy cache once. Its future retained
                 // payload must not escape the program's admission contract.
-                construction.Budget.ReserveBytes(_replacementCache.MaximumMetadataBytes + _replacementCache.MaximumPayloadBytes);
+                var cache = _replacementCache!;
+                construction.Budget.ReserveBytes(cache.MaximumMetadataBytes + cache.MaximumPayloadBytes);
                 var storage = construction.Budget.AllocateObject(account,
                     static allowance => new Utf8FundedStorage(allowance, nameof(Utf8Regex)));
                 construction.Budget.Checkpoint();
