@@ -150,7 +150,7 @@ internal static class Utf8OwnedTreeSliceLowerer
         instructionReservation = 0;
         if (root is not { Kind: Utf8TreeNodeKind.Capture, M: 0, N: < 0, ChildCount: 1 }) return null;
         var body = root.Child(0);
-        if (body.Kind is not (Utf8TreeNodeKind.Concatenate or Utf8TreeNodeKind.Alternate)) return null;
+        if (body.Kind is not (Utf8TreeNodeKind.Concatenate or Utf8TreeNodeKind.Alternate or Utf8TreeNodeKind.Group)) return null;
         var remaining = 32;
         if (!CanStream(body, budget, 4, ref remaining, ref instructions)) return null;
         if (instructions <= MaxStreamedInstructionReservation) instructionReservation = instructions;
@@ -197,6 +197,11 @@ internal static class Utf8OwnedTreeSliceLowerer
             instructions += 2;
             return CanStream(node.Child(0), budget, depth - 1, ref remaining, ref instructions);
         }
+        // A noncapturing group around a sequence or choice emits only its
+        // children. Groups around atoms can expose adjacent simplifications.
+        if (node is { Kind: Utf8TreeNodeKind.Group, ChildCount: 1 } &&
+            node.Child(0) is { Kind: Utf8TreeNodeKind.Concatenate or Utf8TreeNodeKind.Alternate } grouped)
+            return CanStream(grouped, budget, depth - 1, ref remaining, ref instructions);
         if (node is { Kind: Utf8TreeNodeKind.Loop or Utf8TreeNodeKind.Lazyloop, ChildCount: 1 })
         {
             var body = node.Child(0);
