@@ -1333,7 +1333,7 @@ internal static partial class Utf8SliceRunner
         if (program.NonBacktrackingOrderedConditions != 0 ||
             invocation.Budget.Limits.MaxDepth is > 0 and < BranchedPrefixInstructionLimit ||
             code[prefix.LeadingClass - 1] is not { RepeatMinimum: 1, RepeatMaximum: long.MaxValue } ||
-            input[position] >= 128 || Rune.IsWhiteSpace(new Rune(input[position])))
+            input[position] >= 128 || Utf8AsciiBytePredicates.IsSixByteWhitespace(input[position]))
             return Utf8ExecutionLimitKind.None;
 
         var space = Utf8SliceInstruction.SkipLeadingCaptureMarkers(code, prefix.LeadingClass + 3);
@@ -1346,13 +1346,53 @@ internal static partial class Utf8SliceRunner
 
         var breach = TryNarrowDisjointRepeatPrefix(program, input, floor, position, prefix.LiteralIndex,
             ref invocation, out earliest, out var firstEnd, out rejected);
-        if (breach != Utf8ExecutionLimitKind.None || earliest < 0) return breach;
+        if (breach != Utf8ExecutionLimitKind.None || rejected) return breach;
 
-        // Both nonempty runs end at the screened literal. The suffix must
-        // also succeed before this proof can replace state traversal.
-        MayMatchBranchedAsciiPrefix(program, input, position, prefix.LiteralIndex, out acceptedEnd,
+        var categories = 0u;
+        if (earliest < 0)
+        {
+            // Only exact whitespace followed by a nonspace delimiter can
+            // rewind farther: subsequent hits stop at this one. The first
+            // class is disjoint and has an exact mask on both scalar lanes.
+            if (!Utf8BytePosition.IsScalarBoundary(input, floor) ||
+                code[space + 1] is not { Kind: Utf8SliceInstructionKind.Hybrid, B: 0,
+                    C: 1 << (int)Utf8SliceShorthand.Space, D: 0 } whitespace ||
+                program.ReadAsciiSetMask(whitespace) is not { Low: Utf8AsciiBytePredicates.WhitespaceMask, High: 0 })
+                return Utf8ExecutionLimitKind.None;
+            categories = program.GetCompleteAsciiCategoryMask(code[prefix.LeadingClass]);
+            if (categories == 0) return Utf8ExecutionLimitKind.None;
+        }
+
+        // Verify the terminal arm before spending time on the long runs.
+        MayMatchBranchedAsciiPrefix(program, input, position, prefix.LiteralIndex, out var end,
             proveMatch: true, BranchedPrefixInstructionLimit - prefix.LiteralIndex);
-        if (acceptedEnd < 0) return Utf8ExecutionLimitKind.None;
+        if (end < 0) return Utf8ExecutionLimitKind.None;
+        if (earliest < 0)
+        {
+            firstEnd = position;
+            breach = TryRewindClassWhitespace(program, input, floor, -1, 0, false, ref firstEnd, ref invocation);
+            if (breach != Utf8ExecutionLimitKind.None) return breach;
+            if (firstEnd == position)
+            {
+                rejected = true;
+                return Utf8ExecutionLimitKind.None;
+            }
+
+            var start = firstEnd;
+            var firstAtom = code[prefix.LeadingClass];
+            breach = TryRewindCategoryRun(input, floor, categories, program.ReadAsciiSetMask(firstAtom),
+                ref start, ref invocation);
+            if (breach != Utf8ExecutionLimitKind.None) return breach;
+            if (start == firstEnd)
+            {
+                rejected = true;
+                return Utf8ExecutionLimitKind.None;
+            }
+            // A nonempty long first run is only rewound for a match. Count
+            // advances past it and a failed whitespace rewind stays local.
+            earliest = start;
+        }
+        acceptedEnd = end;
         provedPrefix = (space, firstEnd, position);
         return invocation.CheckInput();
     }

@@ -211,7 +211,7 @@ public sealed class Utf8ClassPrefixCandidateTests
     }
 
     [Fact]
-    public void CountKeepsProvedFamilyMatchesWhenALaterCandidateNeedsTraversal()
+    public void CountKeepsEarlierFamilyMatchesAcrossALongLaterPrefix()
     {
         const string pattern = @"(\w+)\s+(Holmes|Watson)";
         var block = new string('!', 96) + "é\u2003Holmes! Ω\u2028Watson!";
@@ -222,9 +222,51 @@ public sealed class Utf8ClassPrefixCandidateTests
         });
         using var source = new CancellationTokenSource();
         Assert.Equal(64, regex.Count(Encoding.UTF8.GetBytes(prefix), source.Token));
-        // Rewind cannot prove the whole word before Watson in one probe.
+        // The second word extends past the short rewind.
         var tail = " Holmes!" + new string('é', 48) + " Watson!";
         Assert.Equal(65, regex.Count(Encoding.UTF8.GetBytes(prefix + tail), source.Token));
+    }
+
+    [Theory]
+    [InlineData("Holmes")]
+    [InlineData("Holmesx")]
+    [InlineData("Watson")]
+    public void LongAlignedFamilyKeepsTheLeftmostSplitAndCaptureHistory(string suffix)
+    {
+        const string pattern = @"(\w+)\s+(Holmesx|Holmes|Watson)";
+        var decoy = new string(' ', 160) + "Watson! ";
+        var word = new string('β', 48) + "Holmes" + new string('a', 65);
+        var space = new string(' ', 96) + "\u0085\u2028\u2003";
+        var text = decoy + word + space + suffix + "! Ω\u2003Watson";
+        var input = Encoding.UTF8.GetBytes(text);
+        var reference = new Regex(pattern, RegexOptions.CultureInvariant);
+        using var source = new CancellationTokenSource();
+        using var regex = new Utf8Regex(pattern, policy: new() { ResourcePolicy = Funded });
+        Assert.False(regex.IsMatch(Encoding.UTF8.GetBytes(decoy), source.Token));
+        Assert.Equal(2, regex.Count(input, source.Token));
+        Span<Utf8CaptureRange> slots = stackalloc Utf8CaptureRange[3];
+
+        foreach (var floor in new[] { 0, decoy.Length + 7, decoy.Length + word.Length + 2 })
+        {
+            var expected = reference.Match(text, floor);
+            Assert.True(expected.Success);
+            Assert.Equal(Range(expected), regex.Match(input, Offset(floor), slots, source.Token));
+            Assert.Equal(Range(expected.Groups[1]), slots[1]);
+            Assert.Equal(Range(expected.Groups[2]), slots[2]);
+        }
+
+        using var cursor = regex.CreateMatchCursor(input, 0, source.Token);
+        foreach (Match expected in reference.Matches(text))
+        {
+            Assert.True(cursor.MoveNext(out var actual));
+            Assert.Equal(Range(expected), actual.Value);
+            Assert.Equal(Range(expected.Groups[1]), Assert.Single(actual.GetCaptures(1).ToArray()));
+            Assert.Equal(Range(expected.Groups[2]), Assert.Single(actual.GetCaptures(2).ToArray()));
+        }
+        Assert.False(cursor.MoveNext(out _));
+
+        int Offset(int index) => Encoding.UTF8.GetByteCount(text.AsSpan(0, index));
+        Utf8CaptureRange Range(Group group) => new(Offset(group.Index), Offset(group.Index + group.Length));
     }
 
     [Theory]
