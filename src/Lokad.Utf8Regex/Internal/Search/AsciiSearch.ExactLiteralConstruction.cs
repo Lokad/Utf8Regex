@@ -76,6 +76,10 @@ internal static partial class AsciiSearch
                 var group = indexByByte[literal[0]];
                 buckets[group].Literals[counts[group]++] = literal;
             }
+            // A multi-head packed boundary verifier uses the bucketed search.
+            // Its prefix and second-byte filters remain live, but only the
+            // single-head route can dispatch through a prefix discriminator.
+            var useDiscriminator = !packedFacts.HasValue || distinct == 1;
             for (var group = 0; group < distinct; group++)
             {
                 budget.Checkpoint();
@@ -83,9 +87,10 @@ internal static partial class AsciiSearch
                 var prefixLength = 0;
                 var prefix = fullMetadata || references.Length > 1
                     ? GetCommonPrefix(references, budget, fullMetadata, out prefixLength) : [];
+                // A retained prefix already proves the second byte is shared.
                 buckets[group] = new(firstBytes[group], references, prefix,
-                    fullMetadata ? GetDistinctSecondBytes(references, budget) : null,
-                    CreatePrefixDiscriminator(references, prefixLength, budget));
+                    fullMetadata && prefixLength == 0 ? GetDistinctSecondBytes(references, budget) : null,
+                    useDiscriminator ? CreatePrefixDiscriminator(references, prefixLength, budget) : default);
             }
             var map = budget.AllocateArray<short>(256, false);
             budget.Checkpoint();

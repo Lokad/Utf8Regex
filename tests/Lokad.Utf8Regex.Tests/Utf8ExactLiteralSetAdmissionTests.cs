@@ -1,6 +1,8 @@
 using System.Reflection;
+using System.Runtime.Intrinsics.X86;
 using System.Text;
 using System.Text.RegularExpressions;
+using Lokad.Utf8Regex.Internal.Planning;
 using Lokad.Utf8Regex.Internal.Search;
 
 namespace Lokad.Utf8Regex.Tests;
@@ -120,6 +122,36 @@ public sealed class Utf8ExactLiteralSetAdmissionTests
         if (search.Strategy != PreparedLiteralSetStrategy.MultiLiteralTrie)
         { var trie = Assert.IsType<PreparedMultiLiteralTrieSearch>(Property(search, "MultiLiteral")); Assert.Null(trie.RootMap); }
         Assert.Equal(0ul, owner.Budget.Depth); Assert.Equal(17, parent.Value);
+    }
+
+    [Theory]
+    [InlineData(RegexOptions.CultureInvariant)]
+    [InlineData(RegexOptions.CultureInvariant | RegexOptions.Compiled)]
+    public void PackedBoundaryVerifierOnlyAcquiresDiscriminatorsForSingleHead(RegexOptions options)
+    {
+        if (!Sse2.IsSupported || !Ssse3.IsSupported) return;
+
+        using var multiple = new Utf8Regex(@"\b(?:the|that|cake|coat|for)\b", options);
+        Assert.Equal(NativeExecutionKind.ExactUtf8Literals, multiple.Inspection.ExecutionKind);
+        var plan = multiple.Inspection.SearchPlan;
+        Assert.NotNull(plan.BoundaryFamilyCounter);
+        var search = plan.AlternateLiteralSearch;
+        Assert.Equal(PreparedLiteralSetStrategy.Bucketed, search.Strategy);
+        var buckets = search.SearchData.Buckets;
+        Assert.Equal("th"u8.ToArray(), buckets[0].CommonPrefix);
+        Assert.Equal("ao"u8.ToArray(), buckets[1].SecondByteCandidates);
+        Assert.All(buckets, bucket => Assert.False(bucket.PrefixDiscriminator.HasValue));
+        var subject = "éthe that; coat! cake fora for"u8;
+        Assert.Equal(new Utf8CaptureRange(6, 10), multiple.Match(subject));
+        Assert.Equal(4, multiple.Count(subject));
+
+        using var single = new Utf8Regex(@"\b(?:there|thunder|think|throw|thaw)\b", options);
+        var singlePlan = single.Inspection.SearchPlan;
+        Assert.NotNull(singlePlan.BoundaryFamilyCounter);
+        var singleSearch = singlePlan.AlternateLiteralSearch;
+        Assert.Equal(PreparedLiteralSetStrategy.SingleBucketPrefix, singleSearch.Strategy);
+        Assert.True(Assert.Single(singleSearch.SearchData.Buckets).PrefixDiscriminator.HasValue);
+        Assert.Equal(new Utf8CaptureRange(8, 13), single.Match("éthere think"u8));
     }
 
     private static byte[][] CutoffFamily(int kind) => Family(kind == 0 ? 5 : kind == 1 ? 7 : 9);
