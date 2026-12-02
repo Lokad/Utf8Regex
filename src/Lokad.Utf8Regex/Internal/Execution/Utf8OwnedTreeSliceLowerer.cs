@@ -187,15 +187,28 @@ internal static class Utf8OwnedTreeSliceLowerer
             instructions += 2;
             return CanStream(node.Child(0), budget, depth - 1, ref remaining, ref instructions);
         }
-        if (node is { Kind: Utf8TreeNodeKind.Loop, M: 2 or 3, ChildCount: 1 } && node.M == node.N)
+        if (node is { Kind: Utf8TreeNodeKind.Loop or Utf8TreeNodeKind.Lazyloop, ChildCount: 1 })
         {
-            // The converted repeat retains its original concatenation shortcuts.
-            // Let its own emission proof reserve space for unrolling.
-            instructions = MaxStreamedInstructionReservation + 1;
             var body = node.Child(0);
-            return body is { Kind: Utf8TreeNodeKind.Group, ChildCount: 1 }
-                ? depth > 1 && remaining-- != 0 && CanStream(body.Child(0), budget, depth - 2, ref remaining, ref instructions)
-                : CanStream(body, budget, depth - 1, ref remaining, ref instructions);
+            if (body is { Kind: Utf8TreeNodeKind.Group, ChildCount: 1 })
+            {
+                if (depth <= 1 || remaining-- == 0) return false;
+                body = body.Child(0);
+                depth--;
+            }
+            if (node is { M: 0, N: 1 } && body.Kind is Utf8TreeNodeKind.Concatenate or Utf8TreeNodeKind.Alternate)
+            {
+                // The staged optional uses the existing fork and, for lazy
+                // priority, one jump. The surrounding sequence can stream.
+                instructions += node.Kind == Utf8TreeNodeKind.Lazyloop ? 2 : 1;
+            }
+            else if (node is { Kind: Utf8TreeNodeKind.Loop, M: 2 or 3 } && node.M == node.N)
+            {
+                // Let the repeat's own emission proof reserve space for unrolling.
+                instructions = MaxStreamedInstructionReservation + 1;
+            }
+            else return false;
+            return CanStream(body, budget, depth - 1, ref remaining, ref instructions);
         }
         if (node.Kind is not (Utf8TreeNodeKind.Concatenate or Utf8TreeNodeKind.Alternate) ||
             node.ChildCount is < 2 or > 8) return false;

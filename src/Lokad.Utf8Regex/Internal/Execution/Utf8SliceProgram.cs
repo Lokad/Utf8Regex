@@ -1897,7 +1897,7 @@ internal static class Utf8SliceLowerer
         }
 
         // Eligibility bounds recursion and admits only forward ordinary
-        // sequences, choices, captures, and small fixed repeat subtrees.
+        // sequences, choices, captures, and small repeat subtrees.
         internal bool EmitOwnedNode(Utf8TreeNode node, Utf8CaptureCatalog catalog, Utf8ConstructionArena arena,
             int depth, ref Utf8OwnedFindOptimizations.ByteFacts byteFacts,
             out Utf8OwnedFindOptimizations.ByteWidth nodeWidth, out bool empty)
@@ -1906,7 +1906,7 @@ internal static class Utf8SliceLowerer
             var width = new Utf8OwnedFindOptimizations.WidthAccumulator(node.Kind);
             nodeWidth = default;
             if (measureWidth) byteFacts.Enter(node, depth);
-            if (node.ChildCount == 0 || node.Kind == Utf8TreeNodeKind.Loop)
+            if (node.ChildCount == 0 || node.Kind is Utf8TreeNodeKind.Loop or Utf8TreeNodeKind.Lazyloop)
             {
                 if (!EmitOwnedTerm(node, catalog, arena, measureWidth, out nodeWidth, out empty)) return false;
                 if (measureWidth) byteFacts.Observe(node, depth, nodeWidth);

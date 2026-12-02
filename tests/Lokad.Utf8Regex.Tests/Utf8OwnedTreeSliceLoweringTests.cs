@@ -95,6 +95,9 @@ public sealed class Utf8OwnedTreeSliceLoweringTests
     [InlineData(@"\b(?:the|and|that|have|for)\b")]
     [InlineData(@"(?i:Kelvin)\s+literal")]
     [InlineData(@"\b(?:\d{1,3}\.){3}\d{1,3}\b")]
+    [InlineData(@"\d+(?:\.\d+)?")]
+    [InlineData(@"\d+(?:\.\d+)??")]
+    [InlineData(@"https?://[^\s/?#]+[^\s?#]*(?:\?[^\s#]*)?")]
     [InlineData(@"A(?<part>Ω[0-9]{1,2}){2}B")]
     [InlineData(@"A(?:foo|b😀){3}B")]
     public void StreamedBodiesKeepTheStagedProgramAndByteFacts(string pattern)
