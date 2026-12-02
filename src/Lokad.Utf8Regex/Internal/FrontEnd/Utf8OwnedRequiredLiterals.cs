@@ -18,22 +18,31 @@ internal static class Utf8OwnedRequiredLiterals
         private Utf8TreeNode? _literal;
         private long _score;
         private byte? _ascii;
+        private int _textLiterals;
 
-        internal readonly (Utf8TreeNode? Literal, int Length) Result => (_literal, checked((int)_score));
+        internal readonly (Utf8TreeNode? Literal, int Length, bool IsOnlyTextLiteral) Result =>
+            (_literal, checked((int)_score), _textLiterals == 1 && _literal is { } literal && HasLiteralText(literal));
 
         internal void Observe(Utf8TreeNode node, Utf8OwnedFindOptimizations.ByteWidth width)
         {
-            if (node.Kind is Utf8TreeNodeKind.One or Utf8TreeNodeKind.Multi && width.IsFixed && width.Minimum > 0)
+            if (node.Kind is Utf8TreeNodeKind.One or Utf8TreeNodeKind.Multi)
             {
+                if (HasLiteralText(node)) _textLiterals++;
+                if (!width.IsFixed || width.Minimum <= 0) return;
                 var ascii = SingleAsciiByte(node, width.Minimum);
                 if (PreferScore(width.Minimum, ascii, ref _score, ref _ascii)) _literal = node;
             }
             else if (node.Kind is Utf8TreeNodeKind.Oneloop or Utf8TreeNodeKind.Onelazy or
                          Utf8TreeNodeKind.Setloop or Utf8TreeNodeKind.Setlazy && ResetsSelection(node))
             {
-                this = default;
+                _literal = null;
+                _score = 0;
+                _ascii = null;
             }
         }
+
+        private static bool HasLiteralText(Utf8TreeNode node) =>
+            node.Kind == Utf8TreeNodeKind.One || node is { Kind: Utf8TreeNodeKind.Multi, Str: not null };
     }
 
     internal static byte[]? EncodeLiteral(Utf8TreeNode? node, int length, Utf8ConstructionBudget budget)

@@ -5,6 +5,8 @@ namespace Lokad.Utf8Regex.Internal.FrontEnd;
 
 internal static class Utf8FrontEndSearchAnalyzer
 {
+    private const int AsciiBlockSize = 2048;
+
     public static Utf8SearchFacts Analyze(Utf8SemanticRegex semanticRegex, Utf8ConstructionBudget? budget = null)
     {
         if (semanticRegex.RuntimeTree is not { } tree)
@@ -22,7 +24,7 @@ internal static class Utf8FrontEndSearchAnalyzer
 
     internal static Utf8SearchFacts AnalyzeTree(Utf8OwnedRegexTree tree, RegexOptions options, Utf8ConstructionBudget budget,
         Utf8OwnedFindOptimizations.ByteWidth width, (Utf8TreeNode Node, int Distance)? fixedLiteral,
-        (Utf8TreeNode? Literal, int Length)? requiredLeaf = null, Utf8SliceProgram? program = null)
+        (Utf8TreeNode? Literal, int Length, bool IsOnlyTextLiteral)? requiredLeaf = null, Utf8SliceProgram? program = null)
     {
         var root = tree.Root;
         var invariantIgnoreCase = UsesInvariantIgnoreCase(options);
@@ -45,18 +47,9 @@ internal static class Utf8FrontEndSearchAnalyzer
         if (TrySelectTrailingFixedLengthAnchor(root, width, out var trailingKind))
             return facts with { Kind = trailingKind };
 
-        if (fixedLiteral is { Node.Str: { Length: > 1 } fixedText })
-        {
-            // Share the bytes when both selections agree. Bound the comparison
-            // to one construction block before the next checkpoint.
-            if (requiredLiteral is { Length: <= 2048 } && Ascii.Equals(requiredLiteral, fixedText))
-            {
-                budget.Checkpoint();
-                return facts with { Kind = Utf8SearchKind.FixedDistanceAsciiLiteral, LiteralUtf8 = requiredLiteral };
-            }
-            if (IsAscii(fixedText))
-                return facts with { Kind = Utf8SearchKind.FixedDistanceAsciiLiteral, LiteralUtf8 = budget.EncodeUtf8(fixedText) };
-        }
+        if (fixedLiteral is { Node.Str: { Length: > 1 } fixedText } &&
+            PrepareAsciiLiteral(fixedText, requiredLiteral, budget) is { Length: > 0 } fixedBytes)
+            return facts with { Kind = Utf8SearchKind.FixedDistanceAsciiLiteral, LiteralUtf8 = fixedBytes };
 
         var prefixes = Utf8OwnedFindOptimizations.FindAlternatePrefixes(root, tree.Options);
         if (!invariantIgnoreCase && prefixes is { Length: > 1 })
@@ -68,7 +61,8 @@ internal static class Utf8FrontEndSearchAnalyzer
         }
 
         var leadingLiteral = Utf8OwnedFindOptimizations.TryExtractLeadingLiteral(root, budget);
-        var hasAsciiLeadingLiteral = leadingLiteral is { Length: > 0 } && IsAscii(leadingLiteral);
+        var candidate = PrepareAsciiLiteral(leadingLiteral, requiredLiteral, budget);
+        var hasAsciiLeadingLiteral = candidate.Length != 0;
         // A choice at instruction zero cannot start a linear class window or
         // a repeat-prefix proof. Without a leading search or a single required
         // needle to share, there is no consumer for an interior literal.
@@ -76,8 +70,19 @@ internal static class Utf8FrontEndSearchAnalyzer
             program is { RightToLeft: false, IsNonBacktracking: false,
                 Instructions: [{ Kind: Utf8SliceInstructionKind.Fork, B: 0 }, ..] })
             return facts;
-        var candidate = hasAsciiLeadingLiteral ? budget.EncodeUtf8(leadingLiteral!)
-            : SelectAsciiCandidateLiteral(root, prefixes, budget);
+        if (!hasAsciiLeadingLiteral)
+        {
+            if (prefixes is [{ Length: > 0 } prefix])
+                candidate = IsAscii(prefix, budget) ? prefix : [];
+            else if (requiredLeaf is { IsOnlyTextLiteral: true } && requiredLiteral is { } onlyLiteral)
+            {
+                // The streamed concatenation contains just one textual
+                // literal. The interior run search would select that leaf.
+                candidate = IsAscii(onlyLiteral, budget) ? onlyLiteral : [];
+            }
+            else
+                candidate = PrepareAsciiLiteral(Utf8OwnedFindOptimizations.TryExtractLongestLiteral(root, budget), requiredLiteral, budget);
+        }
         if (candidate.Length != 0)
         {
             var kind = invariantIgnoreCase ? Utf8SearchKind.AsciiFoldedByteLiteral : Utf8SearchKind.ExactAsciiLiteral;
@@ -124,16 +129,23 @@ internal static class Utf8FrontEndSearchAnalyzer
         };
     }
 
-    private static byte[] SelectAsciiCandidateLiteral(Utf8TreeNode root, byte[][]? alternatePrefixes, Utf8ConstructionBudget budget)
+    private static byte[] PrepareAsciiLiteral(string? text, byte[]? requiredLiteral, Utf8ConstructionBudget budget)
     {
-        if (alternatePrefixes is [{ Length: > 0 } prefix])
-            return IsAscii(prefix) ? prefix : [];
+        if (text is not { Length: > 0 }) return [];
+        if (requiredLiteral is not null && requiredLiteral.Length == text.Length && text.Length <= AsciiBlockSize)
+        {
+            budget.Checkpoint();
+            if (Ascii.Equals(requiredLiteral, text)) return requiredLiteral;
+        }
 
-        // Leading literals were already screened. Check the interior fragment
-        // before allocating UTF-8 for an ASCII-only candidate.
-        return Utf8OwnedFindOptimizations.TryExtractLongestLiteral(root, budget) is { Length: > 0 } literal && IsAscii(literal)
-            ? budget.EncodeUtf8(literal)
-            : [];
+        for (var offset = 0; offset < text.Length;)
+        {
+            budget.Checkpoint();
+            var length = Math.Min(AsciiBlockSize, text.Length - offset);
+            if (!Ascii.IsValid(text.AsSpan(offset, length))) return [];
+            offset += length;
+        }
+        return budget.EncodeUtf8(text, text.Length);
     }
 
     internal static bool UsesInvariantIgnoreCase(RegexOptions options)
@@ -270,27 +282,15 @@ internal static class Utf8FrontEndSearchAnalyzer
     }
 
 
-    private static bool IsAscii(byte[] value)
+    private static bool IsAscii(byte[] value, Utf8ConstructionBudget budget)
     {
-        foreach (var item in value)
+        for (var offset = 0; offset < value.Length;)
         {
-            Utf8ConstructionScope.Checkpoint();
-            if (item > 0x7f) return false;
+            budget.Checkpoint();
+            var length = Math.Min(AsciiBlockSize, value.Length - offset);
+            if (!Ascii.IsValid(value.AsSpan(offset, length))) return false;
+            offset += length;
         }
-        return true;
-    }
-
-    private static bool IsAscii(string value)
-    {
-        foreach (var ch in value)
-        {
-            Utf8ConstructionScope.Checkpoint();
-            if (ch > 0x7F)
-            {
-                return false;
-            }
-        }
-
         return true;
     }
 

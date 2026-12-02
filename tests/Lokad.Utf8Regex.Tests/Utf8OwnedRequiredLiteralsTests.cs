@@ -13,6 +13,10 @@ public sealed class Utf8OwnedRequiredLiteralsTests
     [InlineData(@"Sherlock\s+Holmes", true)]
     [InlineData(@"e\s+x", true)]
     [InlineData(@"longer\s{2}x", true)]
+    [InlineData(@"\slonger\s{2}x", true)]
+    [InlineData(@"\b\w+ly\b", true)]
+    [InlineData(@"\s[a-zA-Z]{0,12}ing\s", true)]
+    [InlineData(@"\sΩ😀\s", true)]
     [InlineData(@"Ω😀\s+text", true)]
     [InlineData(@"\s+a?", true)]
     [InlineData(@"(?i:Sherlock)\s+Holmes", false)]
@@ -33,6 +37,9 @@ public sealed class Utf8OwnedRequiredLiteralsTests
                 facts.Width, facts.FixedLiteral);
             Assert.Equal(staged.RequiredPrefilterLiteralUtf8, selected.RequiredPrefilterLiteralUtf8);
             Assert.Null(selected.RequiredPrefilterAlternateLiteralsUtf8);
+            Assert.Equal(staged.Kind, selected.Kind);
+            Assert.Equal(staged.LiteralUtf8, selected.LiteralUtf8);
+            Assert.Equal(staged.CanGuideFallbackStarts, selected.CanGuideFallbackStarts);
         }
     }
 
