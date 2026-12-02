@@ -622,8 +622,20 @@ internal static class Utf8OwnedPrefixFamilies
             !(node.Kind is Utf8TreeNodeKind.Setloop or Utf8TreeNodeKind.Setlazy && (node.M != 0 || node.N != 0)))
             return false;
         var ranges = GetPlainClassRanges(node);
-        return ranges.IsEmpty || limitUnfoldedProduct && !node.MatchCaseInsensitive &&
-            ranges[0] >= 0 && ranges[1] <= 0x110000 && CountScalars(ranges[0], ranges[1]) > MaxProductMembers;
+        if (ranges.IsEmpty) return true;
+        if (!limitUnfoldedProduct || node.MatchCaseInsensitive) return false;
+
+        // Any single interval exceeding the product bound stops expansion,
+        // even when punctuation precedes it in a short class union.
+        const int maxProbedEndpoints = 16;
+        var end = Math.Min(ranges.Length, maxProbedEndpoints);
+        for (var index = 0; index < end; index += 2)
+        {
+            var low = ranges[index];
+            var high = ranges[index + 1];
+            if (low >= 0 && high <= 0x110000 && CountScalars(low, high) > MaxProductMembers) return true;
+        }
+        return false;
     }
 
     private static int CountScalars(int low, int high) =>

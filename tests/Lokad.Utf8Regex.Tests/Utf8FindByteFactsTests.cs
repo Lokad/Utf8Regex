@@ -318,6 +318,7 @@ public sealed class Utf8FindByteFactsTests
     [InlineData(@"\b(?:\d{1,3}\.){3}\d{1,3}\b")]
     [InlineData(@"(?=\w)\b(\w+)ly\b")]
     [InlineData(@"(?<=\s)[A-Z][a-z]+(?=\s)")]
+    [InlineData(@"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}")]
     public void StoppedClassAfterEmptyPrefixNeedsNoScratch(string pattern)
     {
         var tree = Utf8OwnedTreeParser.TryParse(pattern, RegexOptions.CultureInvariant);
@@ -340,6 +341,7 @@ public sealed class Utf8FindByteFactsTests
 
     [Theory]
     [InlineData(@"[a-z]+ing|fish")]
+    [InlineData(@"[!a-z]+ing|fish")]
     [InlineData(@"\d+ing|fish")]
     public void StoppedFirstBranchCannotContributeToACoveringPrefix(string pattern)
     {
@@ -352,13 +354,15 @@ public sealed class Utf8FindByteFactsTests
         Assert.Equal(0ul, owner.Budget.Depth);
     }
 
-    [Fact]
-    public void EnumerableClassAtTheProductLimitKeepsEveryPrefix()
+    [Theory]
+    [InlineData(@"[a-p]+ing|fish", "abcdefghijklmnop")]
+    [InlineData(@"[!a-o]+ing|fish", "!abcdefghijklmno")]
+    public void EnumerableClassAtTheProductLimitKeepsEveryPrefix(string pattern, string members)
     {
-        var tree = Utf8OwnedTreeParser.TryParse(@"[a-p]+ing|fish", RegexOptions.CultureInvariant);
+        var tree = Utf8OwnedTreeParser.TryParse(pattern, RegexOptions.CultureInvariant);
         Assert.NotNull(tree);
         var prefixes = Utf8OwnedFindOptimizations.FindAlternatePrefixes(tree.Root, tree.Options);
-        Assert.Equal([.. "abcdefghijklmnop".Select(c => c.ToString()), "fish"], prefixes!.Select(Encoding.UTF8.GetString));
+        Assert.Equal([.. members.Select(c => c.ToString()), "fish"], prefixes!.Select(Encoding.UTF8.GetString));
     }
 
     [Fact]
