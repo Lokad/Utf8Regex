@@ -1809,6 +1809,17 @@ internal static class Utf8SliceLowerer
             Emit(new Utf8SliceInstruction(Utf8SliceInstructionKind.Literal, scalar.Value,
                 foldCase && Utf8SliceCaseEquivalences.HasAlternateScalar(scalar, CaseBehavior) ? 1 : 0, 0, 0));
 
+        private int AddClassTable<T>(ref Utf8ConstructionBuffer<T[]>? tables, T[] table)
+        {
+            var buffer = tables ??= new(Budget);
+            var index = buffer.Count;
+            // Repeated atoms can borrow the last immutable table. Matching
+            // flags belong to the instruction and can differ between uses.
+            if (index != 0 && ReferenceEquals(buffer[index - 1], table)) return index - 1;
+            buffer.Add(table);
+            return index;
+        }
+
         private void EmitSet(Utf8SliceNode.SetNode node)
         {
             if (node.Mask16.Length != 16)
@@ -1816,9 +1827,7 @@ internal static class Utf8SliceLowerer
                 throw new ArgumentException("Slice set masks cover 16 bytes (128 ASCII bits).", nameof(node));
             }
 
-            var masks = SetMasks ??= new(Budget);
-            var maskIndex = masks.Count;
-            masks.Add(node.Mask16);
+            var maskIndex = AddClassTable(ref SetMasks, node.Mask16);
             if (node.Members.Length == 0)
             {
                 var range = !node.Negated && !node.FoldCase ? GetAsciiRange(node.Mask16) : 0;
@@ -2420,8 +2429,6 @@ internal static class Utf8SliceLowerer
                     Emit(new Utf8SliceInstruction(Utf8SliceInstructionKind.Shorthand, (int)shorthand.Shorthand, 0, 0, 0));
                     break;
                 case Utf8SliceNode.CategorySetNode categorySet:
-                    var categoryMasks = SetMasks ??= new(Budget);
-                    var categorySetMaskIndex = categoryMasks.Count;
                     var categoryMask = categorySet.Mask16;
                     var foldCategorySet = categorySet.FoldCase;
                     var isDecimalDigitSet = false;
@@ -2481,16 +2488,14 @@ internal static class Utf8SliceLowerer
                             completed.CopyTo(categoryMask);
                         }
                     }
-                    categoryMasks.Add(categoryMask);
+                    var categorySetMaskIndex = AddClassTable(ref SetMasks, categoryMask);
                     var categorySetMemberBits = 0;
                     foreach (var shorthandMember in categorySet.Members)
                     {
                         categorySetMemberBits |= 1 << (int)shorthandMember;
                     }
 
-                    var categoryMembers = CategorySetMembers ??= new(Budget);
-                    var categorySetMemberIndex = categoryMembers.Count;
-                    categoryMembers.Add(categorySet.Categories);
+                    var categorySetMemberIndex = AddClassTable(ref CategorySetMembers, categorySet.Categories);
                     Emit(new Utf8SliceInstruction(
                         Utf8SliceInstructionKind.CategorySet,
                         categorySetMaskIndex,
