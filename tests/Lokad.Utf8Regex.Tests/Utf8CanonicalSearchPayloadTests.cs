@@ -50,23 +50,23 @@ public sealed class Utf8CanonicalSearchPayloadTests
     }
 
     [Fact]
-    public void RequiredFamilyAcquiresOnlyItsPreparedSearcher()
+    public void RequiredFamilyBorrowsItsLiteralsWithoutAcquiringSearchTables()
     {
         foreach (var literals in new[] { Bytes("foo", "bar"), Bytes("alpha", "bravo", "charlie", "delta", "echo"),
             Bytes("😀tail", "😁tail", "😂tail"), Bytes("pre0", "pre1", "pre2", "pre3", "pre4", "pre5", "pre6", "pre7") })
         {
-            var payload = FamilyBytes(literals, out var payloadPeak);
             var facts = Fallback(literals);
             using var owner = new Utf8ConstructionScope(0, ulong.MaxValue, ulong.MaxValue);
             var plan = Utf8SearchPlan.Prepare(facts);
             ref readonly var searcher = ref plan.RequiredPrefilterSearcher;
             Assert.Equal(PreparedSearcherKind.MultiLiteral, searcher.Kind);
-            Assert.Equal(literals.Length, searcher.ExactMultiLiterals!.Length);
+            Assert.Same(literals, searcher.ExactMultiLiterals);
             Assert.Equal(0, searcher.FindFirst(literals[0]));
             Assert.False(plan.HasPreparedSearcher);
-            var retained = payload + Utf8SearchPlan.IndependentPrefilterBytes;
+            var retained = Math.Max(128UL, Utf8ConstructionBudget.ObjectBytes<PreparedMultiLiteralSearch>()) +
+                Utf8SearchPlan.IndependentPrefilterBytes;
             Assert.Equal(retained, owner.Budget.ReservedBytes);
-            Assert.Equal(Math.Max(payloadPeak, retained), owner.Budget.PeakBytes);
+            Assert.Equal(retained, owner.Budget.PeakBytes);
             Assert.Equal(0ul, owner.Budget.Depth);
         }
     }

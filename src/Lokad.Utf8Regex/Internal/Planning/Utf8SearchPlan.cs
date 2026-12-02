@@ -292,7 +292,7 @@ internal readonly struct Utf8SearchPlan
         if (literal is not null)
             searcher = new(new PreparedSubstringSearch(literal, ignoreCase: false), ignoreCase: false);
         else if (literals is not null)
-            searcher = new(new PreparedMultiLiteralSearch(literals, ignoreCase: false));
+            searcher = new(PreparedMultiLiteralSearch.PrepareRequiredExact(literals));
         else
             return null;
 
