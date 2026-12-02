@@ -156,6 +156,27 @@ internal sealed class Utf8SliceCategoryTable
 
     internal static ulong ObjectBytes => Utf8ConstructionBudget.ObjectBytes<(uint, int[], Utf8SliceClassProgram?, Func<int, bool>?)>();
 
+    internal static Utf8SliceCategoryTable UnicodeWord => FixedShorthands.Word;
+    internal static Utf8SliceCategoryTable UnicodeDigit => FixedShorthands.Digit;
+    internal static byte[] UnicodeWordAsciiMask => FixedShorthands.WordAsciiMask;
+    internal static byte[] UnicodeDigitAsciiMask => FixedShorthands.DigitAsciiMask;
+
+    private static class FixedShorthands
+    {
+        internal static readonly Utf8SliceCategoryTable Word = new(Utf8SliceScalarClasses.WordCategories, [], null, null);
+        internal static readonly Utf8SliceCategoryTable Digit = new(1u << (int)UnicodeCategory.DecimalDigitNumber, [], null, null);
+        internal static readonly byte[] WordAsciiMask = CreateMask(Utf8AsciiBytePredicates.WordSearch.Mask0, Utf8AsciiBytePredicates.WordSearch.Mask1);
+        internal static readonly byte[] DigitAsciiMask = CreateMask(Utf8AsciiBytePredicates.DecimalMask, 0);
+
+        private static byte[] CreateMask(ulong low, ulong high)
+        {
+            var mask = new byte[16];
+            BinaryPrimitives.WriteUInt64LittleEndian(mask, low);
+            BinaryPrimitives.WriteUInt64LittleEndian(mask.AsSpan(8), high);
+            return mask;
+        }
+    }
+
     internal static Utf8SliceCategoryTable ForCategoryMask(uint mask) =>
         Utf8ConstructionScope.CurrentBudget.AllocateObject(mask,
             static value => new Utf8SliceCategoryTable(value, [], null, null));
@@ -2311,7 +2332,9 @@ internal static class Utf8SliceLowerer
                             BinaryPrimitives.WriteUInt64LittleEndian(categoryMask.AsSpan(8), high);
                         }
                     }
-                    else if (!categorySet.Negated && !foldCategorySet && pureCategory != 0)
+                    else if (!categorySet.Negated && !foldCategorySet && pureCategory != 0 &&
+                        (pureCategory != Utf8SliceScalarClasses.WordCategories ||
+                         !ReferenceEquals(categoryMask, Utf8SliceCategoryTable.UnicodeWordAsciiMask)))
                     {
                         // Complete the existing positive ASCII mask once. Runtime
                         // scalar tables still govern wider characters and misses.

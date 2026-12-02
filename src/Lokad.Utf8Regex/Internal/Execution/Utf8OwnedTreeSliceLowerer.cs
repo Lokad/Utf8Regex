@@ -1,5 +1,4 @@
 using System.Buffers.Binary;
-using System.Globalization;
 using System.Text;
 using Lokad.Utf8Regex.Internal.FrontEnd;
 
@@ -33,6 +32,45 @@ internal static class Utf8OwnedTreeSliceLowerer
             BinaryPrimitives.WriteUInt64LittleEndian(mask.AsSpan(8), high);
             // Whitespace and its complement are invariant under case folding.
             return new(mask, false, [member], FoldCase: false);
+        }
+    }
+
+    // The complete word and digit definitions are fixed. Their category flags
+    // are independent, and the emitter still admits each program's vectors.
+    private static class UnicodeCategorySets
+    {
+        private const int FoldCase = 1;
+        private const int Negated = 2;
+        private const int NegatedMember = 4;
+        private static readonly byte[] s_emptyMask = new byte[16];
+        private static readonly Utf8SliceNode.CategorySetNode[] s_words = Create(Utf8SliceCategoryTable.UnicodeWord,
+            Utf8SliceCategoryTable.UnicodeWordAsciiMask, completeFolded: false);
+        private static readonly Utf8SliceNode.CategorySetNode[] s_digits = Create(Utf8SliceCategoryTable.UnicodeDigit,
+            Utf8SliceCategoryTable.UnicodeDigitAsciiMask, completeFolded: true);
+
+        internal static Utf8SliceNode.CategorySetNode Get(bool word, bool categoryNegated, bool negated, bool foldCase)
+        {
+            var index = (foldCase ? FoldCase : 0) | (negated ? Negated : 0) | (categoryNegated ? NegatedMember : 0);
+            return (word ? s_words : s_digits)[index];
+        }
+
+        private static Utf8SliceNode.CategorySetNode[] Create(Utf8SliceCategoryTable table, byte[] completeMask,
+            bool completeFolded)
+        {
+            Utf8SliceNode.CategorySetMember[] positive = [new(table, false)];
+            Utf8SliceNode.CategorySetMember[] negative = [new(table, true)];
+            var forms = new Utf8SliceNode.CategorySetNode[8];
+            for (var index = 0; index < forms.Length; index++)
+            {
+                var negated = (index & Negated) != 0;
+                var categoryNegated = (index & NegatedMember) != 0;
+                var foldCase = (index & FoldCase) != 0;
+                // Emission completes only positive masks. A positive decimal
+                // class discards case folding because digits have no aliases.
+                var mask = !negated && !categoryNegated && (!foldCase || completeFolded) ? completeMask : s_emptyMask;
+                forms[index] = new(mask, negated, [], categoryNegated ? negative : positive, foldCase);
+            }
+            return forms;
         }
     }
 
@@ -369,13 +407,8 @@ internal static class Utf8OwnedTreeSliceLowerer
                 if (shorthand == Utf8ScalarAsciiProjector.Shorthand.Whitespace)
                     return UnicodeWhitespaceSets.Get(categoryNegated, negated);
 
-                var categoryMask = shorthand == Utf8ScalarAsciiProjector.Shorthand.Word
-                    ? Utf8SliceScalarClasses.WordCategories
-                    : 1u << (int)UnicodeCategory.DecimalDigitNumber;
-                var table = Utf8SliceCategoryTable.ForCategoryMask(categoryMask);
-                var categories = arena.Allocate<Utf8SliceNode.CategorySetMember>(1, true);
-                categories[0] = new(table, categoryNegated);
-                return new Utf8SliceNode.CategorySetNode(arena.Allocate<byte>(16, true), negated, [], categories, foldCase);
+                return UnicodeCategorySets.Get(shorthand == Utf8ScalarAsciiProjector.Shorthand.Word,
+                    categoryNegated, negated, foldCase);
             }
             // A complete ASCII definition needs only the published mask.
             // The final endpoint cheaply screens the usual wider definitions.
