@@ -327,6 +327,29 @@ public sealed class Utf8FindByteFactsTests
         Assert.Equal(0ul, owner.Budget.Depth);
     }
 
+    [Theory]
+    [InlineData(@"[a-z]+ing|fish")]
+    [InlineData(@"\d+ing|fish")]
+    public void StoppedFirstBranchCannotContributeToACoveringPrefix(string pattern)
+    {
+        var tree = Utf8OwnedTreeParser.TryParse(pattern, RegexOptions.CultureInvariant);
+        Assert.NotNull(tree);
+        using var owner = new Utf8ConstructionScope(0, 0, 3);
+        Assert.Null(Utf8OwnedFindOptimizations.FindAlternatePrefixes(tree.Root, tree.Options));
+        Assert.Equal(0ul, owner.Budget.PeakBytes);
+        Assert.Equal(3ul, owner.Budget.PeakDepth);
+        Assert.Equal(0ul, owner.Budget.Depth);
+    }
+
+    [Fact]
+    public void EnumerableClassAtTheProductLimitKeepsEveryPrefix()
+    {
+        var tree = Utf8OwnedTreeParser.TryParse(@"[a-p]+ing|fish", RegexOptions.CultureInvariant);
+        Assert.NotNull(tree);
+        var prefixes = Utf8OwnedFindOptimizations.FindAlternatePrefixes(tree.Root, tree.Options);
+        Assert.Equal([.. "abcdefghijklmnop".Select(c => c.ToString()), "fish"], prefixes!.Select(Encoding.UTF8.GetString));
+    }
+
     [Fact]
     public void LargeCoveringUnionsUseLinearWorkAndBoundedScratch()
     {

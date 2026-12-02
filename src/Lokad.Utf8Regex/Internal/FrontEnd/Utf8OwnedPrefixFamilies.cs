@@ -25,6 +25,17 @@ internal static class Utf8OwnedPrefixFamilies
         using var scope = Utf8ConstructionScope.Enter();
         var singleCapture = root is { Kind: Utf8TreeNodeKind.Capture, ChildCount: 1 };
         var body = singleCapture ? root.Child(0) : root;
+        var topFold = (options & RegexOptions.IgnoreCase) != 0;
+        if (singleCapture && body is { Kind: Utf8TreeNodeKind.Alternate, ChildCount: > 0 } &&
+            body.Child(0) is { Kind: Utf8TreeNodeKind.Concatenate, ChildCount: > 0 } firstBranch &&
+            IsStoppedClass(firstBranch.Child(0), limitUnfoldedProduct: !topFold))
+        {
+            // The first branch cannot supply a nonempty prefix. Admit the
+            // alternation frame and branch path without allocating union scratch.
+            scope.Budget.EnterDepth();
+            scope.Budget.Checkpoint();
+            return FindStoppedPrefix(scope, null);
+        }
         if (body.Kind == Utf8TreeNodeKind.Set)
         {
             // Outside an alternation, a prefix needs two scalars. A single
@@ -36,7 +47,7 @@ internal static class Utf8OwnedPrefixFamilies
         if (singleCapture && body is { Kind: Utf8TreeNodeKind.Concatenate, ChildCount: > 0 })
         {
             var first = body.Child(0);
-            if (IsStoppedClass(first)) return FindStoppedPrefix(scope, null);
+            if (IsStoppedClass(first, limitUnfoldedProduct: !topFold)) return FindStoppedPrefix(scope, null);
             if (Transparent(first) && first.ChildCount == 1 && IsStoppedClass(first.Child(0)))
                 return FindStoppedPrefix(scope, null, wrappedClass: true);
             // This sequence cannot reach the two-scalar prefix minimum.
@@ -54,7 +65,6 @@ internal static class Utf8OwnedPrefixFamilies
         parts.Add(default); // Empty pattern fragment, shared by every empty family.
         families.Add(0);
         var empty = new Family(0, 1, true);
-        var topFold = (options & RegexOptions.IgnoreCase) != 0;
         var unrepresentable = false;
         try
         {
@@ -310,7 +320,7 @@ internal static class Utf8OwnedPrefixFamilies
                 scope.Budget.Checkpoint();
                 var low = ranges[index]; var high = ranges[index + 1];
                 if (low < 0 || high > 0x110000 || low >= high) return empty with { Complete = false };
-                var valid = high - low - Math.Max(0, Math.Min(high, 0xe000) - Math.Max(low, 0xd800));
+                var valid = CountScalars(low, high);
                 // An unfolded interval has distinct members even if other intervals overlap it.
                 // If it cannot fit the parent's product, the stopped empty suffix keeps the same covering prefix.
                 if (valid > MaxClassMembers - count || valid > maxClassMembers) return empty with { Complete = false };
@@ -601,10 +611,18 @@ internal static class Utf8OwnedPrefixFamilies
             Utf8TreeNodeKind.NonBoundary or Utf8TreeNodeKind.ECMABoundary or Utf8TreeNodeKind.NonECMABoundary or
             Utf8TreeNodeKind.PositiveLookaround or Utf8TreeNodeKind.NegativeLookaround;
 
-    private static bool IsStoppedClass(Utf8TreeNode node) =>
-        (node.Kind == Utf8TreeNodeKind.Set ||
-         node.Kind is Utf8TreeNodeKind.Setloop or Utf8TreeNodeKind.Setlazy && (node.M != 0 || node.N != 0)) &&
-        GetPlainClassRanges(node).IsEmpty;
+    private static bool IsStoppedClass(Utf8TreeNode node, bool limitUnfoldedProduct = false)
+    {
+        if (node.Kind != Utf8TreeNodeKind.Set &&
+            !(node.Kind is Utf8TreeNodeKind.Setloop or Utf8TreeNodeKind.Setlazy && (node.M != 0 || node.N != 0)))
+            return false;
+        var ranges = GetPlainClassRanges(node);
+        return ranges.IsEmpty || limitUnfoldedProduct && !node.MatchCaseInsensitive &&
+            ranges[0] >= 0 && ranges[1] <= 0x110000 && CountScalars(ranges[0], ranges[1]) > MaxProductMembers;
+    }
+
+    private static int CountScalars(int low, int high) =>
+        high - low - Math.Max(0, Math.Min(high, 0xe000) - Math.Max(low, 0xd800));
 
     private static byte[][]? FindStoppedPrefix(Utf8ConstructionScope scope, byte[]? literal, bool wrappedClass = false)
     {
