@@ -2248,13 +2248,12 @@ internal static class Utf8SliceLowerer
                     return EmitOwnedCounterRepeat(term, null, mask);
                 }
 
-                // Complete shorthands have no subtrees or per-pattern tables to decode.
-                // Keep the conversion checkpoint before decoding their static operands.
-                if (data.Length is 4 or 13 && data[1] == 0)
+                // A short set with a single shorthand can emit its scalar mask directly.
+                if (data is [_, >= 0 and <= 16, 1 or 10, ..])
                 {
                     Budget.Checkpoint();
-                    if (Utf8OwnedTreeSliceLowerer.GetCompleteUnicodeShorthand(data,
-                            term.MatchCaseInsensitive) is { } shorthand)
+                    if (Utf8OwnedTreeSliceLowerer.GetUnicodeShorthand(data,
+                            term.MatchCaseInsensitive, arena) is { } shorthand)
                     {
                         if (term.Kind == Utf8TreeNodeKind.Set) return EmitBoundedNode(shorthand);
                         canMatchEmpty = term.M == 0;

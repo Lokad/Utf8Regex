@@ -79,17 +79,36 @@ internal static class Utf8OwnedTreeSliceLowerer
         ? (Utf8AsciiBytePredicates.WhitespaceMask, 0UL)
         : (~Utf8AsciiBytePredicates.WhitespaceMask, ulong.MaxValue);
 
-    internal static Utf8SliceNode? GetCompleteUnicodeShorthand(ReadOnlySpan<int> data, bool foldCase)
+    internal static Utf8SliceNode? GetUnicodeShorthand(ReadOnlySpan<int> data, bool foldCase, Utf8ConstructionArena arena)
     {
-        if (data.Length is not (4 or 13) || data[1] != 0 || data[2] != data.Length - 3 ||
-            !Utf8ScalarAsciiProjector.TryGetShorthand(data[3..], out var shorthand, out var categoryNegated))
+        if (data is not [_, >= 0 and <= 16, 1 or 10, ..] ||
+            (data[1] & 1) != 0 || data.Length != 3 + data[1] + data[2] ||
+            !Utf8ScalarAsciiProjector.TryGetShorthand(data[(3 + data[1])..], out var shorthand, out var categoryNegated))
             return null;
 
         var negated = data[0] != 0;
-        return shorthand == Utf8ScalarAsciiProjector.Shorthand.Whitespace
-            ? UnicodeWhitespaceSets.Get(categoryNegated, negated)
-            : UnicodeCategorySets.Get(shorthand == Utf8ScalarAsciiProjector.Shorthand.Word,
-                categoryNegated, negated, foldCase);
+        var rangeLength = data[1];
+        if (shorthand == Utf8ScalarAsciiProjector.Shorthand.Whitespace)
+            return rangeLength == 0 ? UnicodeWhitespaceSets.Get(categoryNegated, negated) : null;
+
+        var category = UnicodeCategorySets.Get(shorthand == Utf8ScalarAsciiProjector.Shorthand.Word,
+            categoryNegated, negated, foldCase);
+        if (rangeLength == 0) return category;
+        if (foldCase) return null;
+
+        var ranges = data.Slice(3, rangeLength);
+        if (!Utf8ScalarAsciiProjector.TryProjectRanges(ranges, 128, out var ascii)) return null;
+        for (var index = 2; index < ranges.Length; index += 2)
+            if (ranges[index] < ranges[index - 2]) return null;
+
+        // The fixed node already carries the completed ASCII predicate for
+        // positive classes. Negated classes keep the explicit ranges alone.
+        var mask = arena.Allocate<byte>(16, true);
+        BinaryPrimitives.WriteUInt64LittleEndian(mask,
+            ascii.LowMask | BinaryPrimitives.ReadUInt64LittleEndian(category.Mask16));
+        BinaryPrimitives.WriteUInt64LittleEndian(mask.AsSpan(8),
+            ascii.HighMask | BinaryPrimitives.ReadUInt64LittleEndian(category.Mask16.AsSpan(8)));
+        return category with { Mask16 = mask };
     }
 
     private struct ConversionFrame(Utf8TreeNode node, bool measureWidth)
@@ -602,8 +621,7 @@ internal static class Utf8OwnedTreeSliceLowerer
             var data = scalarClass.Data;
             if (data.SequenceEqual([0, 2, 0, 0, 0x110000])) return new Utf8SliceNode.DotNode(true);
             if (data.SequenceEqual([1, 2, 0, '\n', '\n' + 1])) return new Utf8SliceNode.DotNode(false);
-            // A complete, range-free shorthand needs no category or range builders.
-            if (GetCompleteUnicodeShorthand(data, foldCase) is { } shorthand) return shorthand;
+            if (GetUnicodeShorthand(data, foldCase, arena) is { } shorthand) return shorthand;
             // A complete ASCII definition needs only the published mask.
             // The final endpoint cheaply screens the usual wider definitions.
             if (data.Length > 3 && data[^1] <= 128 && Utf8ScalarAsciiProjector.TryProjectPositiveAsciiDefinition(scalarClass, out var ascii))
