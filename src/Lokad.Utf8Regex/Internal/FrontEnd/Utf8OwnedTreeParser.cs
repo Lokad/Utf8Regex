@@ -656,7 +656,7 @@ internal static class Utf8OwnedTreeParser
                 AddConcatenationChild(state.Storage, ref frame, atom);
             }
 
-            FlushRun(state, ref frame, run, context.CompactFoldedAlternation);
+            FlushRun(state, ref frame, run, context.CompactFoldedAlternation, final: true);
             if (frame.SecondNode is not null)
                 frame.Nodes = StartConcatenationChildren(state.Storage, ref frame, 2);
             var node = frame.Nodes is { } children
@@ -666,7 +666,8 @@ internal static class Utf8OwnedTreeParser
             return false;
         }
 
-        static void AddConcatenationChild(Utf8ConstructionSession storage, ref OwnedParseFrame frame, Utf8TreeNode child)
+        static void AddConcatenationChild(Utf8ConstructionSession storage, ref OwnedParseFrame frame, Utf8TreeNode child,
+            bool final = false)
         {
             if (frame.Nodes is { } children)
             {
@@ -685,8 +686,9 @@ internal static class Utf8OwnedTreeParser
                 return;
             }
 
-            // Start at the growth boundary a two-entry vector would reach.
-            frame.Nodes = StartConcatenationChildren(storage, ref frame, 4);
+            // A final third child needs no spare slot. Keep the mutable
+            // buffer for fixups and let finalization transfer its array.
+            frame.Nodes = StartConcatenationChildren(storage, ref frame, final ? 3 : 4);
             frame.Nodes.Add(child);
         }
 
@@ -714,7 +716,7 @@ internal static class Utf8OwnedTreeParser
             if (length < minimum) return false;
 
             var end = start + length;
-            if (minimum == 2 && run.Length == 0 && EndsAsciiRun(state.Pattern, end))
+            if (minimum == 2 && run.Length == 0 && EndsAsciiRun(state.Pattern, end, out var final))
             {
                 // This token would flush the run before any quantifier or
                 // lexical transformation can change its source slice.
@@ -729,7 +731,7 @@ internal static class Utf8OwnedTreeParser
                     literal = Utf8TreeNode.CreateUtf8Literal(state.Options, bytes);
                 }
                 else literal = Multi(state, budget.CopyText(state.Pattern.Text.AsSpan(start, length)));
-                AddConcatenationChild(state.Storage, ref frame, literal);
+                AddConcatenationChild(state.Storage, ref frame, literal, final);
                 state.Position = end;
                 return true;
             }
@@ -741,9 +743,13 @@ internal static class Utf8OwnedTreeParser
             return true;
         }
 
-        static bool EndsAsciiRun(Utf8ConstructionPattern pattern, int end) =>
-            end == pattern.Length || pattern[end] is '|' or ')' or '.' or '[' or '^' or '$' ||
-            pattern[end] == '\\' && end + 1 < pattern.Length && Utf8ScalarClass.GetUnicodeShorthand(pattern[end + 1]) is not null;
+        static bool EndsAsciiRun(Utf8ConstructionPattern pattern, int end, out bool final)
+        {
+            var next = end == pattern.Length ? -1 : pattern[end];
+            final = next is -1 or '|' or ')';
+            return final || next is '.' or '[' or '^' or '$' ||
+                next == '\\' && end + 1 < pattern.Length && Utf8ScalarClass.GetUnicodeShorthand(pattern[end + 1]) is not null;
+        }
 
         static bool HasWidePlainAsciiAlternation(Utf8ConstructionPattern source, Utf8ConstructionBudget budget)
         {
@@ -775,7 +781,7 @@ internal static class Utf8OwnedTreeParser
         }
 
         static void FlushRun(in ParserState state, ref OwnedParseFrame frame, OwnedLiteralRun run,
-            bool compactFoldedAlternation = false)
+            bool compactFoldedAlternation = false, bool final = false)
         {
             if (run.Length == 0)
             {
@@ -789,7 +795,7 @@ internal static class Utf8OwnedTreeParser
                 ? Utf8TreeNode.CreateUtf8Literal(state.Options, run.ToUtf8(state.Storage),
                     isCompactFoldedUtf8Run: compactFoldedAlternation && run.Length >= AsciiLiteralRunLength)
                 : run.Length == 1 ? One(state, run[0]) : Multi(state, run.ToText());
-            AddConcatenationChild(state.Storage, ref frame, literal);
+            AddConcatenationChild(state.Storage, ref frame, literal, final);
             run.Clear();
         }
 
