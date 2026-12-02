@@ -75,12 +75,18 @@ internal sealed class Utf8NonBacktrackingSearchState
             Span<int> order = wide ? result : stackalloc int[instructions.Length];
             if (!wide) budget.Checkpoint();
             var written = 0;
-            using var frames = new Utf8ConstructionBuffer<(int Pc, bool Complete)>(budget);
+            // A newly visited instruction adds at most two pending frames
+            // after its visit is popped. Compact graphs have at most 64 such
+            // visits. Wide graphs keep their admitted, incremental growth.
+            Span<(int Pc, bool Complete)> compactFrames =
+                wide ? [] : stackalloc (int, bool)[2 * instructions.Length + 1];
+            using var frames = wide ? new Utf8ConstructionBuffer<(int Pc, bool Complete)>(budget) : null;
+            var pending = 0;
             for (var pc = 0; pc < instructions.Length; pc++)
             {
                 if (colors[pc] == 2) continue;
-                frames.Push((pc, false));
-                while (frames.TryPop(out var frame))
+                Push(compactFrames, frames, ref pending, (pc, false));
+                while (TryPop(compactFrames, frames, ref pending, out var frame))
                 {
                     if (frame.Complete)
                     {
@@ -92,22 +98,22 @@ internal sealed class Utf8NonBacktrackingSearchState
                     if (colors[frame.Pc] == 1)
                         throw new InvalidOperationException("A nullable NonBacktracking cycle escaped scalar lowering.");
                     colors[frame.Pc] = 1;
-                    frames.Push((frame.Pc, true));
+                    Push(compactFrames, frames, ref pending, (frame.Pc, true));
                     var instruction = instructions[frame.Pc];
                     switch (instruction.Kind)
                     {
                         case Utf8SliceInstructionKind.Fork:
-                            frames.Push((instruction.A, false));
-                            frames.Push((frame.Pc + 1, false));
+                            Push(compactFrames, frames, ref pending, (instruction.A, false));
+                            Push(compactFrames, frames, ref pending, (frame.Pc + 1, false));
                             break;
                         case Utf8SliceInstructionKind.Jump:
-                            frames.Push((instruction.A, false));
+                            Push(compactFrames, frames, ref pending, (instruction.A, false));
                             break;
                         case Utf8SliceInstructionKind.CaptureStart:
                         case Utf8SliceInstructionKind.CaptureEnd:
                         case Utf8SliceInstructionKind.Anchor:
                         case Utf8SliceInstructionKind.Boundary:
-                            frames.Push((frame.Pc + 1, false));
+                            Push(compactFrames, frames, ref pending, (frame.Pc + 1, false));
                             break;
                     }
                 }
@@ -153,6 +159,22 @@ internal sealed class Utf8NonBacktrackingSearchState
         finally
         {
             budget.ReleaseArray(colorStorage, false);
+        }
+
+        static void Push(Span<(int Pc, bool Complete)> compact, Utf8ConstructionBuffer<(int Pc, bool Complete)>? wide,
+            ref int pending, (int Pc, bool Complete) frame)
+        {
+            if (wide is not null) wide.Push(frame);
+            else compact[pending++] = frame;
+        }
+
+        static bool TryPop(Span<(int Pc, bool Complete)> compact, Utf8ConstructionBuffer<(int Pc, bool Complete)>? wide,
+            ref int pending, out (int Pc, bool Complete) frame)
+        {
+            if (wide is not null) return wide.TryPop(out frame);
+            if (pending == 0) { frame = default; return false; }
+            frame = compact[--pending];
+            return true;
         }
     }
 
