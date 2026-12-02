@@ -10,6 +10,7 @@ public sealed class Utf8OwnedFeatureTests
     {
         yield return ["", 512, "Capture,Concatenate"];
         yield return ["abc", 512, "Capture,Multi"];
+        yield return ["(?x)abc [a-z]+ xyz # trailer", 512, "Capture,Concatenate,Multi,Setloop,Multi"];
         yield return ["a|b", 512, "Capture,Alternate,One,One"];
         yield return ["(a|b)", 512, "Capture,Capture,Alternate,One,One"];
         yield return ["(a|b|c)", 512, "Capture,Capture,Alternate,One,One,One"];

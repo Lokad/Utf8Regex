@@ -146,13 +146,10 @@ internal static class Utf8OwnedTreeParser
                 top.N = root.N;
                 top.Children = root.Children;
                 root.Children = null;
-                if (top.Children is Utf8ConstructionBuffer<Utf8TreeNode> topChildren)
+                for (var index = 0; index < top.ChildCount; index++)
                 {
-                    foreach (var topChild in topChildren)
-                    {
-                        Utf8ConstructionScope.Checkpoint();
-                        topChild.Parent = top;
-                    }
+                    Utf8ConstructionScope.Checkpoint();
+                    top.Child(index).Parent = top;
                 }
 
                 root = top;
@@ -700,6 +697,27 @@ internal static class Utf8OwnedTreeParser
             if (frame.SecondNode is null)
             {
                 frame.SecondNode = child;
+                return;
+            }
+
+            // A completed literal, class repeat, literal sequence has no
+            // adjacent runs to merge, empty child to remove, or reference to fix up.
+            if (final && frame.SecondNode is { Kind: Utf8TreeNodeKind.Setloop or Utf8TreeNodeKind.Setlazy, N: > 0 }
+                && IsMergeableLiteral(frame.FirstNode) && IsMergeableLiteral(child))
+            {
+                var finished = storage.Allocate<Utf8TreeNode>(3);
+                finished[0] = frame.FirstNode;
+                finished[1] = frame.SecondNode;
+                finished[2] = child;
+                var node = Utf8TreeNode.Create(Utf8TreeNodeKind.Concatenate, frame.EntryOptions);
+                node.Children = finished;
+                foreach (var member in finished)
+                {
+                    storage.Budget.Checkpoint();
+                    member.Parent = node;
+                }
+                frame.FirstNode = node;
+                frame.SecondNode = null;
                 return;
             }
 
