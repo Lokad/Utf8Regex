@@ -2217,7 +2217,21 @@ internal static class Utf8SliceLowerer
                         }
                         if (candidateBody is Utf8SliceNode.ConcatNode or Utf8SliceNode.AlternationNode or Utf8SliceNode.LiteralRunNode &&
                             !candidateBody.Facts.CanMatchEmpty && IsSmallPureBody(candidateBody, ref remaining, fixedOuter: true))
+                        {
                             frame.Stage = 2;
+                            if (Instructions.Capacity < 32 && !Budget.HasMemoryAllowance &&
+                                Budget.MaximumBytes == Utf8ConstructionScope.DefaultBufferBytes &&
+                                Budget.Maximum == Utf8ConstructionScope.DefaultInstructionCapacity)
+                            {
+                                // The proof already bounds the number of instructions
+                                // in each copy. Skip the small geometric growth steps.
+                                var upper = (uint)(Instructions.Count + repeat.Minimum * (32 - remaining));
+                                var capacity = (int)BitOperations.RoundUpToPowerOf2(upper);
+                                if ((ulong)capacity <= Budget.Maximum - Budget.Reserved &&
+                                    capacity <= Budget.AvailableArrayCapacity<Utf8SliceInstruction>())
+                                    Instructions.EnsureCapacity(capacity, exact: true);
+                            }
+                        }
                     }
                     if (frame.Stage == 2)
                     {
