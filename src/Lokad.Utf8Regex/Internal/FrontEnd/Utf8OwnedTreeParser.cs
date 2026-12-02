@@ -157,25 +157,20 @@ internal static class Utf8OwnedTreeParser
                 return null;
             }
 
-            // Merging drains the stack. Freezing admits its own root depth
-            // and reuses any spill storage acquired during merging.
             var finalization = new FinalizationFrames(budget);
-            Utf8TreeNode tree;
             Utf8RegexFeatures features;
             (bool HasImpossibleAtom, bool SupportsFiniteLiteral) literalEligibility;
             try
             {
                 finalization.Push(root);
-                root = MergeLiteralRuns(storage, root, pattern.IsUtf8, ref finalization);
-                tree = Utf8TreeNode.Create(Utf8TreeNodeKind.Capture, treeOptions & ~RegexOptions.IgnoreCase);
-                tree.M = 0;
-                tree.N = -1;
-                tree.Children = root;
-                root.Parent = tree;
-                finalization.Push(tree);
-                (features, literalEligibility) = FreezeChildren(storage, ref finalization);
+                (root, features, literalEligibility) = FinalizeTree(storage, root, pattern.IsUtf8, ref finalization);
             }
             finally { finalization.Dispose(); }
+            var tree = Utf8TreeNode.Create(Utf8TreeNodeKind.Capture, treeOptions & ~RegexOptions.IgnoreCase);
+            tree.M = 0;
+            tree.N = -1;
+            tree.Children = root;
+            root.Parent = tree;
             var culture = state.ConstructionCulture;
             var result = Utf8OwnedRegexTree.Create(tree, captureCount, captureNames, captureNameToNumber,
                 captureSparseMapping, treeOptions, culture, state.CaptureCatalog,
@@ -2414,10 +2409,15 @@ internal static class Utf8OwnedTreeParser
             parent.Children = copied;
         }
 
-        static Utf8TreeNode MergeLiteralRuns(Utf8ConstructionSession storage, Utf8TreeNode node, bool native,
+        static (Utf8TreeNode Root, Utf8RegexFeatures Features, (bool, bool) LiteralEligibility)
+            FinalizeTree(Utf8ConstructionSession storage, Utf8TreeNode node, bool native,
             ref FinalizationFrames frames)
         {
             var budget = storage.Budget;
+            var hasAbsoluteStart = false;
+            var hasCaptureNodes = false;
+            var hasImpossibleAtom = false;
+            var supportsFiniteLiteral = true;
             while (frames.Count > 0)
             {
                 budget.Checkpoint();
@@ -2443,8 +2443,30 @@ internal static class Utf8OwnedTreeParser
                     ReplaceMergedChild(current, childIndex, child, MergeNode(storage, child, native));
                     continue;
                 }
-                frames.Pop();
                 var merged = MergeNode(storage, current, native);
+                var finalizedChildCount = merged.ChildCount;
+                if (ReferenceEquals(merged, current) && finalizedChildCount != 0)
+                {
+                    budget.Checkpoint();
+                    Observe(merged);
+                    for (var index = 0; index < finalizedChildCount; index++)
+                    {
+                        budget.Checkpoint();
+                        var child = merged.Child(index);
+                        if (child.ChildCount != 0) continue;
+                        // The parent can merge or discard its direct terminals.
+                        // Observe only the surviving ones after its last rewrite.
+                        budget.EnterDepth();
+                        try { Observe(child); }
+                        finally { budget.LeaveDepth(); }
+                    }
+                }
+                else if (frames.Count == 1 && finalizedChildCount == 0)
+                {
+                    budget.Checkpoint();
+                    Observe(merged);
+                }
+                frames.Pop();
                 if (frames.Count == 0) node = merged;
                 else
                 {
@@ -2452,7 +2474,19 @@ internal static class Utf8OwnedTreeParser
                     ReplaceMergedChild(parent.Node, parent.NextChild - 1, current, merged);
                 }
             }
-            return node;
+            return (node, new(hasAbsoluteStart, hasCaptureNodes), (hasImpossibleAtom, supportsFiniteLiteral && !hasImpossibleAtom));
+
+            void Observe(Utf8TreeNode final)
+            {
+                hasAbsoluteStart |= final.Kind is Utf8TreeNodeKind.Bol or Utf8TreeNodeKind.Beginning;
+                hasCaptureNodes |= final.Kind == Utf8TreeNodeKind.Capture && final.M > 0;
+                if (!hasImpossibleAtom)
+                    hasImpossibleAtom = IsImpossibleLiteralAtom(final, budget, ref supportsFiniteLiteral);
+                if (supportsFiniteLiteral)
+                    supportsFiniteLiteral = SupportsFiniteLiteralNode(final);
+                if (final.Children is Utf8ConstructionBuffer<Utf8TreeNode> children)
+                    final.Children = storage.Take(children);
+            }
 
             static void ReplaceMergedChild(Utf8TreeNode parent, int index, Utf8TreeNode child, Utf8TreeNode merged)
             {
@@ -3394,64 +3428,6 @@ internal static class Utf8OwnedTreeParser
         }
     }
 
-    private static (Utf8RegexFeatures Features, (bool HasImpossibleAtom, bool SupportsFiniteLiteral) LiteralEligibility)
-        FreezeChildren(Utf8ConstructionSession storage, ref FinalizationFrames frames)
-    {
-        var budget = storage.Budget;
-        var hasAbsoluteStart = false;
-        var hasCaptureNodes = false;
-        var hasImpossibleAtom = false;
-        var supportsFiniteLiteral = true;
-        while (frames.Count > 0)
-        {
-            budget.Checkpoint();
-            ref var frame = ref FinalizationFrames.Peek(ref frames);
-            var node = frame.Node;
-            if (frame.NextChild == 0)
-                FreezeNode(node, frames.Count == 1);
-            if (frame.NextChild == node.ChildCount)
-            {
-                frames.Pop();
-                continue;
-            }
-
-            var child = node.Child(frame.NextChild++);
-            if (child.ChildCount != 0)
-            {
-                frames.Push(child);
-                continue;
-            }
-
-            // A terminal still enters the same depth and checks interruption.
-            // Only nodes that can suspend need a continuation slot.
-            budget.EnterDepth();
-            try
-            {
-                budget.Checkpoint();
-                FreezeNode(child, isRoot: false);
-            }
-            finally { budget.LeaveDepth(); }
-        }
-        return (new(hasAbsoluteStart, hasCaptureNodes), (hasImpossibleAtom, supportsFiniteLiteral && !hasImpossibleAtom));
-
-        void FreezeNode(Utf8TreeNode node, bool isRoot)
-        {
-            // Only the final tree represents live captures and anchors.
-            hasAbsoluteStart |= node.Kind is Utf8TreeNodeKind.Bol or Utf8TreeNodeKind.Beginning;
-            hasCaptureNodes |= node.Kind == Utf8TreeNodeKind.Capture && node.M > 0;
-            // A failed finite-expansion proof does not make the raw native
-            // shortcuts safe. Continue checking for impossible atoms.
-            if (!hasImpossibleAtom)
-                hasImpossibleAtom = IsImpossibleLiteralAtom(node, budget, ref supportsFiniteLiteral);
-            if (supportsFiniteLiteral && !isRoot)
-                supportsFiniteLiteral = SupportsFiniteLiteralNode(node);
-            // Numbering and subtree rewrites have finished. Each live
-            // child vector belongs to this node and can transfer its array.
-            if (node.Children is Utf8ConstructionBuffer<Utf8TreeNode> children)
-                node.Children = storage.Take(children);
-        }
-    }
-
     private static bool IsImpossibleLiteralAtom(Utf8TreeNode node, Utf8ConstructionBudget budget, ref bool supportsFiniteLiteral)
     {
         if (node.Kind == Utf8TreeNodeKind.Nothing) return true;
@@ -3519,7 +3495,7 @@ internal static class Utf8OwnedTreeParser
         _ => false,
     };
 
-    // Both finalization passes keep the ordinary root and body local.
+    // Finalization keeps the ordinary root and body local.
     // Depth is admitted even when a frame needs no heap storage.
     private struct FinalizationFrames(Utf8ConstructionBudget budget)
     {
