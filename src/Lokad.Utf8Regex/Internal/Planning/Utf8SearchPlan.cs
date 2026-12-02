@@ -318,23 +318,14 @@ internal readonly struct Utf8SearchPlan
                 if ((overlap & Utf8AlternateLiteralOverlapKind.SameStartPrefix) == 0 &&
                     i != j &&
                     candidate.Length != alternate.Length &&
-                    HaveCommonStart(candidate, 0, alternate))
+                    HaveCommonStart(candidate, alternate))
                 {
                     overlap |= Utf8AlternateLiteralOverlapKind.SameStartPrefix;
                 }
 
-                if ((overlap & Utf8AlternateLiteralOverlapKind.ProperStart) == 0)
-                {
-                    for (var offset = 1; offset < candidate.Length; offset++)
-                    {
-                        Utf8ConstructionScope.Checkpoint();
-                        if (HaveCommonStart(candidate, offset, alternate))
-                        {
-                            overlap |= Utf8AlternateLiteralOverlapKind.ProperStart;
-                            break;
-                        }
-                    }
-                }
+                if ((overlap & Utf8AlternateLiteralOverlapKind.ProperStart) == 0 &&
+                    candidate.Length > 1 && HasProperStartOverlap(candidate.AsSpan(1), alternate))
+                    overlap |= Utf8AlternateLiteralOverlapKind.ProperStart;
 
                 if (overlap == (Utf8AlternateLiteralOverlapKind.SameStartPrefix | Utf8AlternateLiteralOverlapKind.ProperStart))
                 {
@@ -346,12 +337,37 @@ internal readonly struct Utf8SearchPlan
         return overlap;
     }
 
-    private static bool HaveCommonStart(byte[] first, int offset, byte[] second)
+    private static bool HasProperStartOverlap(ReadOnlySpan<byte> interior, ReadOnlySpan<byte> alternate)
     {
-        // These are preparation-owned literals, never a subject input surface.
-        Utf8ConstructionScope.Checkpoint();
-        var suffix = first.AsSpan(offset);
-        return suffix.StartsWith(second) || second.AsSpan().StartsWith(suffix);
+        if (alternate.IsEmpty) return true;
+        // An overlap needs the first byte of the other literal. Search bounded
+        // blocks and compare only the suffixes which can actually overlap.
+        while (!interior.IsEmpty)
+        {
+            Utf8ConstructionScope.Checkpoint();
+            var length = Math.Min(2048, interior.Length);
+            var found = interior[..length].IndexOf(alternate[0]);
+            if (found >= 0)
+            {
+                if (HaveCommonStart(interior[found..], alternate)) return true;
+                length = found + 1;
+            }
+            interior = interior[length..];
+        }
+        return false;
+    }
+
+    private static bool HaveCommonStart(ReadOnlySpan<byte> first, ReadOnlySpan<byte> second)
+    {
+        var common = Math.Min(first.Length, second.Length);
+        for (var offset = 0; offset < common;)
+        {
+            Utf8ConstructionScope.Checkpoint();
+            var length = Math.Min(2048, common - offset);
+            if (!first.Slice(offset, length).SequenceEqual(second.Slice(offset, length))) return false;
+            offset += length;
+        }
+        return true;
     }
 }
 

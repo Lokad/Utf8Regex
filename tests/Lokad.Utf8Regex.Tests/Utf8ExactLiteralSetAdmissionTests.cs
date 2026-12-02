@@ -58,7 +58,8 @@ public sealed class Utf8ExactLiteralSetAdmissionTests
     private static ulong DataLoan(AsciiExactLiteralSearchData data) => SearchLoan(data.FirstByteSearch)
         + Utf8ConstructionBudget.ArrayBytes<int>(data.BucketIndexMap.Length) + Utf8ConstructionBudget.ArrayBytes<AsciiExactLiteralBucket>(data.Buckets.Length)
         + data.Buckets.Aggregate(0ul, (sum, b) => sum + Utf8ConstructionBudget.ArrayBytes<byte[]>(b.Literals.Length)
-            + Utf8ConstructionBudget.ArrayBytes<byte>(b.CommonPrefix.Length) + Utf8ConstructionBudget.ArrayBytes<byte>(b.SecondByteCandidates?.Length ?? 0)
+            + (ReferenceEquals(b.Literals[0], b.CommonPrefix) ? 0 : Utf8ConstructionBudget.ArrayBytes<byte>(b.CommonPrefix.Length))
+            + Utf8ConstructionBudget.ArrayBytes<byte>(b.SecondByteCandidates?.Length ?? 0)
             + (b.PrefixDiscriminator.HasValue ? Utf8ConstructionBudget.ArrayBytes<ushort>(256) : 0));
     private static object? Property(PreparedLiteralSetSearch search, string name) => typeof(PreparedLiteralSetSearch).GetProperty(name, BindingFlags.Instance | BindingFlags.NonPublic)?.GetValue(search);
     private static ulong ExtraLoan(PreparedLiteralSetSearch search)
@@ -92,6 +93,8 @@ public sealed class Utf8ExactLiteralSetAdmissionTests
             Assert.Equal(expected.Length, bucket.Literals.Length);
             for (var i = 0; i < expected.Length; i++) Assert.Same(expected[i], bucket.Literals[i]);
             Assert.Equal(prefix, bucket.CommonPrefix); Assert.Equal(Seconds(expected), bucket.SecondByteCandidates);
+            if (prefix.Length > 1 && prefix.Length == expected[0].Length)
+                Assert.Same(expected[0], bucket.CommonPrefix);
             var discriminator = expected.Length > 1 && prefix.Length > 0 && prefix.Length < expected.Min(v => v.Length)
                 && expected.Select(v => v[prefix.Length]).Distinct().Count() == expected.Length;
             Assert.Equal(discriminator, bucket.PrefixDiscriminator.HasValue);

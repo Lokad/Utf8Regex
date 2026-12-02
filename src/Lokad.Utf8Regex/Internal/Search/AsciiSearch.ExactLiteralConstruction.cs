@@ -113,6 +113,8 @@ internal static partial class AsciiSearch
         }
         prefixLength = length <= 1 ? 0 : length;
         if (prefixLength == 0 || !retain) return [];
+        // Every bucket already holds its immutable first literal.
+        if (length == first.Length) return first;
         var prefix = budget.AllocateArray<byte>(length, false);
         budget.Checkpoint();
         first.AsSpan(0, length).CopyTo(prefix);

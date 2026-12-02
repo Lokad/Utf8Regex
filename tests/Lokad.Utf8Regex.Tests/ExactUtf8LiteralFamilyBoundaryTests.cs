@@ -105,6 +105,16 @@ public sealed class ExactUtf8LiteralFamilyBoundaryTests
     }
 
     [Fact]
+    public void ProperStartOverlapChecksTheCompleteSuffixAcrossSearchBlocks()
+    {
+        var literal = Encoding.UTF8.GetBytes("q" + new string('a', 2047) + "xyz");
+        Assert.Equal(Utf8AlternateLiteralOverlapKind.None,
+            Utf8SearchPlan.GetLiteralOverlap([literal, "xyw"u8.ToArray()]));
+        Assert.Equal(Utf8AlternateLiteralOverlapKind.ProperStart,
+            Utf8SearchPlan.GetLiteralOverlap([literal, "xyzw"u8.ToArray()]));
+    }
+
+    [Fact]
     public void CompiledAsciiBoundaryFamiliesUseTheNativeLiteralRuntime()
     {
         var prefix = new Utf8Regex(            @"\b(?:foo|foobar|baz)\b", options:             RegexOptions.CultureInvariant | RegexOptions.Compiled);
