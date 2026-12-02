@@ -28,6 +28,23 @@ public sealed class Utf8ScalarClassRepresentationTests
     }
 
     [Fact]
+    public void ShortAsciiClassesPublishEscapedSingletons()
+    {
+        const string pattern = @"[^""\n\]\-]";
+        const RegexOptions options = RegexOptions.CultureInvariant;
+        int[] expected = [1, 8, 0, '\n', '\n' + 1, '"', '"' + 1, '-', '-' + 1, ']', ']' + 1];
+        foreach (var tree in new[]
+        {
+            Utf8OwnedTreeParser.TryParse(pattern, options),
+            Utf8OwnedTreeParser.TryParse(Encoding.UTF8.GetBytes(pattern), options, out _),
+        })
+        {
+            Assert.NotNull(tree);
+            Assert.Equal(expected, tree.Root.Child(0).ScalarClass!.Data.ToArray());
+        }
+    }
+
+    [Fact]
     public void CanonicalAtomProducersKeepCompleteScalarByteRanges()
     {
         (string Pattern, RegexOptions Extra, string Subject, (int, int)[] Ranges)[] cases =

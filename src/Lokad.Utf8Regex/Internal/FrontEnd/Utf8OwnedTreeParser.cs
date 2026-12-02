@@ -1020,27 +1020,28 @@ internal static class Utf8OwnedTreeParser
                 var start = state.Position + 1;
                 var negated = start < state.Pattern.Length && state.Pattern[start] == '^';
                 if (negated) start++;
-                if (state.Pattern.Length - start >= 4 && state.Pattern[start + 1] == '-')
+                var end = start;
+                var firstLow = 0;
+                var firstEnd = 0;
+                if (state.Pattern.Length - start >= 4 && state.Pattern[start + 1] == '-' &&
+                    IsPlainAsciiInterval(state.Pattern[start], state.Pattern[start + 2]))
                 {
-                    var low = state.Pattern[start];
-                    var high = state.Pattern[start + 2];
-                    if (IsPlainAsciiInterval(low, high))
-                    {
-                        var end = start + 3;
-                        Utf8ScalarClass? definition;
-                        if (state.Pattern[end] == ']')
-                        {
-                            Utf8ConstructionScope.Checkpoint();
-                            definition = Utf8ScalarClass.Create([negated ? 1 : 0, 2, 0, low, high + 1]);
-                        }
-                        else definition = TryReadShortAsciiClass(state.Pattern, low, high + 1, negated, ref end);
-                        if (definition is not null)
-                        {
-                            node = Utf8TreeNode.Create(Utf8TreeNodeKind.Set, state.Options, definition);
-                            state.Position = end + 1;
-                            return true;
-                        }
-                    }
+                    firstLow = state.Pattern[start];
+                    firstEnd = state.Pattern[start + 2] + 1;
+                    end += 3;
+                }
+                Utf8ScalarClass? definition;
+                if (firstEnd != 0 && state.Pattern[end] == ']')
+                {
+                    Utf8ConstructionScope.Checkpoint();
+                    definition = Utf8ScalarClass.Create([negated ? 1 : 0, 2, 0, firstLow, firstEnd]);
+                }
+                else definition = TryReadShortAsciiClass(state, firstLow, firstEnd, negated, ref end);
+                if (definition is not null)
+                {
+                    node = Utf8TreeNode.Create(Utf8TreeNodeKind.Set, state.Options, definition);
+                    state.Position = end + 1;
+                    return true;
                 }
             }
             node = null;
@@ -1079,26 +1080,44 @@ internal static class Utf8OwnedTreeParser
             node.MatchCaseInsensitive = (state.Options & RegexOptions.IgnoreCase) != 0;
             return true;
 
-            static bool IsPlainAsciiInterval(char low, char high) => low <= high && high < 128 &&
+            static bool IsPlainAsciiInterval(int low, int high) => low <= high && high < 128 &&
                 IsPlainClassEndpoint(low) && IsPlainClassEndpoint(high);
 
-            static bool IsPlainClassEndpoint(char value) => value is not ('[' or ']' or '\\' or '-' or '^');
+            static bool IsPlainClassEndpoint(int value) => value is not ('[' or ']' or '\\' or '-' or '^');
 
-            static Utf8ScalarClass? TryReadShortAsciiClass(Utf8ConstructionPattern pattern,
+            static Utf8ScalarClass? TryReadShortAsciiClass(in ParserState state,
                 int firstLow, int firstEnd, bool negated, ref int end)
             {
                 const int maxMembers = 8;
+                var pattern = state.Pattern;
                 Span<(int Low, int High)> ranges = stackalloc (int, int)[maxMembers];
-                ranges[0] = (firstLow, firstEnd);
-                var count = 1;
+                var count = 0;
+                if (firstEnd != 0) ranges[count++] = (firstLow, firstEnd);
                 var cursor = end;
                 while (cursor < pattern.Length && pattern[cursor] != ']')
                 {
                     if (count == maxMembers) return null;
-                    var low = pattern[cursor++];
+                    int low = pattern[cursor++];
                     var high = low;
                     if (low >= 128) return null;
-                    if (low == '-')
+                    if (low == '\\')
+                    {
+                        // Only two-unit literal escapes belong in this probe.
+                        // Set escapes, encoded ranges and their diagnostics
+                        // remain with the general class scanner.
+                        if (cursor >= pattern.Length ||
+                            pattern[cursor] is not ('a' or 'b' or 'e' or 'f' or 'n' or 'r' or 't' or 'v' or
+                                '.' or '[' or ']' or '-' or '+' or '^' or '\\'))
+                            return null;
+                        var probe = state;
+                        probe.Position = cursor - 1;
+                        if (!DecodeClassEscape(ref probe, out low, out _)) return null;
+                        high = low;
+                        cursor = probe.Position;
+                        if (pattern.Length - cursor >= 2 && pattern[cursor] == '-' && pattern[cursor + 1] != ']')
+                            return null;
+                    }
+                    else if (low == '-')
                     {
                         if (cursor == pattern.Length || pattern[cursor] != ']') return null;
                     }
@@ -1121,7 +1140,7 @@ internal static class Utf8OwnedTreeParser
                     }
                     ranges[position] = (low, high + 1);
                 }
-                if (cursor == pattern.Length) return null;
+                if (count == 0 || cursor == pattern.Length) return null;
 
                 Span<int> data = stackalloc int[3 + maxMembers * 2];
                 data[0] = negated ? 1 : 0;
