@@ -1858,11 +1858,9 @@ internal static class Utf8SliceLowerer
                 throw new ArgumentException("Slice set masks cover 16 bytes (128 ASCII bits).", nameof(node));
             }
 
-            var maskIndex = AddClassTable(ref _setMasks, node.Mask16);
             if (node.Members.Length == 0)
             {
-                var range = !node.Negated && !node.FoldCase ? GetAsciiRange(node.Mask16) : 0;
-                Emit(new Utf8SliceInstruction(Utf8SliceInstructionKind.Set, maskIndex, node.Negated ? 1 : 0, node.FoldCase ? 1 : 0, range));
+                EmitPureSet(node.Mask16, node.Negated, node.FoldCase);
             }
             else
             {
@@ -1876,8 +1874,48 @@ internal static class Utf8SliceLowerer
                     memberMask |= 1 << (int)member;
                 }
 
+                var maskIndex = AddClassTable(ref _setMasks, node.Mask16);
                 Emit(new Utf8SliceInstruction(Utf8SliceInstructionKind.Hybrid, maskIndex, node.Negated ? 1 : 0, memberMask, node.FoldCase ? 1 : 0));
             }
+        }
+
+        private void EmitPureSet(byte[] mask, bool negated, bool folded)
+        {
+            var maskIndex = AddClassTable(ref _setMasks, mask);
+            var range = !negated && !folded ? GetAsciiRange(mask) : 0;
+            Emit(new(Utf8SliceInstructionKind.Set, maskIndex, negated ? 1 : 0, folded ? 1 : 0, range));
+        }
+
+        private byte[] PrepareOwnedAsciiMask(AsciiCharClass ascii, Utf8ConstructionArena arena)
+        {
+            // The most recent table is already owned and immutable. This
+            // also keeps the existing consecutive-ordinal reuse in effect.
+            Budget.Checkpoint();
+            var previous = _setMasks switch
+            {
+                byte[] first => first,
+                Utf8ConstructionBuffer<byte[]> tables => tables[tables.Count - 1],
+                _ => null,
+            };
+            if (previous is not null && BinaryPrimitives.ReadUInt64LittleEndian(previous) == ascii.LowMask &&
+                BinaryPrimitives.ReadUInt64LittleEndian(previous.AsSpan(8)) == ascii.HighMask)
+                return previous;
+
+            var mask = arena.Allocate<byte>(16, true);
+            BinaryPrimitives.WriteUInt64LittleEndian(mask, ascii.LowMask);
+            BinaryPrimitives.WriteUInt64LittleEndian(mask.AsSpan(8), ascii.HighMask);
+            return mask;
+        }
+
+        private void EmitBoundedAsciiSet(byte[] mask)
+        {
+            Budget.EnterDepth();
+            try
+            {
+                Budget.Checkpoint();
+                EmitPureSet(mask, negated: false, folded: false);
+            }
+            finally { Budget.LeaveDepth(); }
         }
 
         private void EmitLiteralRun(object source, int scalarCount, bool foldCase, bool rightToLeft,
@@ -2084,6 +2122,21 @@ internal static class Utf8SliceLowerer
                 return true;
             }
 
+            if (term is { Kind: Utf8TreeNodeKind.Set or Utf8TreeNodeKind.Setloop or Utf8TreeNodeKind.Setlazy,
+                    MatchCaseInsensitive: false, ScalarClass: { } scalar } &&
+                scalar.Data is [0, > 0, 0, .., <= 128] &&
+                Utf8ScalarAsciiProjector.TryProjectPositiveAsciiDefinition(scalar, out var ascii))
+            {
+                var mask = PrepareOwnedAsciiMask(ascii, arena);
+                if (term.Kind == Utf8TreeNodeKind.Set)
+                {
+                    EmitBoundedAsciiSet(mask);
+                    return true;
+                }
+                canMatchEmpty = term.M == 0;
+                return EmitOwnedCounterRepeat(term, null, mask);
+            }
+
             var hasBalancing = false;
             var hasCaptureWritingLazyRange = false;
             // A repeat is one prefix atom. Only its total width escapes the
@@ -2131,7 +2184,7 @@ internal static class Utf8SliceLowerer
             finally { Budget.LeaveDepth(); }
         }
 
-        private bool EmitOwnedCounterRepeat(Utf8TreeNode term, Utf8SliceNode atom)
+        private bool EmitOwnedCounterRepeat(Utf8TreeNode term, Utf8SliceNode? atom, byte[]? asciiMask = null)
         {
             // These atom bodies have no captures and cannot match empty.
             // Keep the repeat and its body at their original live depths.
@@ -2142,7 +2195,8 @@ internal static class Utf8SliceLowerer
                 var maximum = term.IsUnboundedRepeat ? long.MaxValue : term.N;
                 ValidateRepeatBounds(term.M, maximum);
                 var mark = BeginCounterRepeat(out var counter);
-                if (!EmitBoundedNode(atom)) return false;
+                if (asciiMask is not null) EmitBoundedAsciiSet(asciiMask);
+                else if (!EmitBoundedNode(atom!)) return false;
                 Budget.Checkpoint();
                 var kind = term.Kind is Utf8TreeNodeKind.Onelazy or Utf8TreeNodeKind.Setlazy
                     ? Utf8SliceInstructionKind.RepeatLazy : Utf8SliceInstructionKind.RepeatGreedy;

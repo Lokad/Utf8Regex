@@ -128,9 +128,28 @@ public sealed class Utf8OwnedTreeSliceLoweringTests
                 false, prepareUnbranchedSearch: true);
 
             Assert.NotNull(expected);
-            Assert.Equal(expected.Instructions, actual.Instructions);
+            Assert.Equal(expected.Instructions.Length, actual.Instructions.Length);
+            for (var index = 0; index < expected.Instructions.Length; index++)
+            {
+                var stagedInstruction = expected.Instructions[index];
+                var streamedInstruction = actual.Instructions[index];
+                Assert.Equal(stagedInstruction.Kind, streamedInstruction.Kind);
+                if (stagedInstruction.Kind is Utf8SliceInstructionKind.Set or Utf8SliceInstructionKind.Hybrid or
+                    Utf8SliceInstructionKind.CategorySet)
+                {
+                    // The streamed program can share equal masks. Resolve
+                    // the referenced payload before comparing other operands.
+                    Assert.Equal(expected.SetMasks[stagedInstruction.A], actual.SetMasks[streamedInstruction.A]);
+                    streamedInstruction = new(streamedInstruction.Kind, stagedInstruction.A,
+                        streamedInstruction.B, streamedInstruction.C, streamedInstruction.D,
+                        streamedInstruction.IsLiteralChoice, streamedInstruction.IsDecimalDigitSet)
+                        { HasSingleAtomBody = streamedInstruction.HasSingleAtomBody };
+                }
+                Assert.Equal(stagedInstruction, streamedInstruction);
+            }
             Assert.Equal(expected.CanMatchEmpty, actual.CanMatchEmpty);
-            Assert.Equal(expected.SetMasks.Select(Convert.ToHexString), actual.SetMasks.Select(Convert.ToHexString));
+            Assert.Equal(expected.SetMasks.Select(Convert.ToHexString).Distinct(),
+                actual.SetMasks.Select(Convert.ToHexString).Distinct());
             var stagedFacts = Utf8OwnedFindOptimizations.MeasureByteFacts(tree.Root, selectFixedLiteral: true);
             Assert.Equal(stagedFacts.Width, actualFacts.Width);
             Assert.Equal(stagedFacts.FixedLiteral, actualFacts.FixedLiteral);
