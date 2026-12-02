@@ -975,6 +975,28 @@ internal static class Utf8OwnedTreeParser
 
         static bool ParseClass(ref ParserState state, out Utf8TreeNode? node)
         {
+            // An unescaped ASCII interval needs no mutable segment, sorted
+            // ranges or categories. Publish the same half-open class data.
+            if ((state.Options & RegexOptions.IgnoreCase) == 0)
+            {
+                var start = state.Position + 1;
+                var negated = start < state.Pattern.Length && state.Pattern[start] == '^';
+                if (negated) start++;
+                if (state.Pattern.Length - start >= 4 && state.Pattern[start + 1] == '-' &&
+                    state.Pattern[start + 3] == ']')
+                {
+                    var low = state.Pattern[start];
+                    var high = state.Pattern[start + 2];
+                    if (low <= high && high < 128 && IsPlainClassEndpoint(low) && IsPlainClassEndpoint(high))
+                    {
+                        Utf8ConstructionScope.Checkpoint();
+                        var definition = Utf8ScalarClass.Create([negated ? 1 : 0, 2, 0, low, high + 1]);
+                        node = Utf8TreeNode.Create(Utf8TreeNodeKind.Set, state.Options, definition);
+                        state.Position = start + 4;
+                        return true;
+                    }
+                }
+            }
             node = null;
             using var data = Utf8ConstructionBuffer<int>.Create(Utf8ConstructionScope.CurrentBudget);
             var remainingClosers = 0;
@@ -1010,6 +1032,8 @@ internal static class Utf8OwnedTreeParser
             node = Utf8TreeNode.Create(Utf8TreeNodeKind.Set, state.Options & ~RegexOptions.IgnoreCase, Utf8ScalarClass.Create(data));
             node.MatchCaseInsensitive = (state.Options & RegexOptions.IgnoreCase) != 0;
             return true;
+
+            static bool IsPlainClassEndpoint(char value) => value is not ('[' or ']' or '\\' or '-' or '^');
         }
 
         static bool ParseClassSegment(ref ParserState state, Utf8ConstructionBuffer<int> data, out bool subtracted)
