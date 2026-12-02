@@ -1531,7 +1531,8 @@ internal static class Utf8SliceLowerer
 
     // Flat forward sequences can emit each term as soon as it is translated.
     // Only the ordinary scalar emitter can publish its instruction stream.
-    internal static Utf8SliceProgram? LowerOwnedBody(Utf8OwnedRegexTree tree, Utf8TreeNode body, int instructionReservation,
+    internal static Utf8SliceProgram? LowerOwnedBody(Utf8OwnedRegexTree tree, Utf8TreeNode body,
+        (int Instructions, int SetMasks) reservation,
         RegexOptions options, Utf8CaptureCatalog catalog, Utf8ScalarCaseBehavior caseBehavior,
         Utf8ConstructionArena arena, Utf8BoundedProgramEmitter.Compilation proofCompilation,
         ref Utf8OwnedFindOptimizations.ByteFacts byteFacts)
@@ -1544,12 +1545,18 @@ internal static class Utf8SliceLowerer
         {
             // Keep the original admission sequence under tight or funded
             // capacities. A hint can exceed the Unicode scalar count.
-            if (instructionReservation != 0 && !budget.HasMemoryAllowance &&
+            if (reservation.Instructions != 0 && !budget.HasMemoryAllowance &&
                 budget.MaximumBytes == Utf8ConstructionScope.DefaultBufferBytes &&
                 budget.Maximum == Utf8ConstructionScope.DefaultInstructionCapacity &&
-                (ulong)instructionReservation <= budget.Maximum - budget.Reserved &&
-                instructionReservation <= budget.AvailableArrayCapacity<Utf8SliceInstruction>())
-                lowerer.Instructions.EnsureCapacity(instructionReservation, exact: true);
+                (ulong)reservation.Instructions <= budget.Maximum - budget.Reserved &&
+                reservation.Instructions <= budget.AvailableArrayCapacity<Utf8SliceInstruction>())
+            {
+                lowerer.Instructions.EnsureCapacity(reservation.Instructions, exact: true);
+                if (reservation.SetMasks >= 3 && budget.MaximumDepth == Utf8ConstructionScope.DefaultDepth &&
+                    !budget.CancellationToken.CanBeCanceled && budget.Deadline.IsInfinite &&
+                    reservation.SetMasks <= budget.AvailableArrayCapacity<byte[]>())
+                    lowerer.ReserveSetMasks(reservation.SetMasks);
+            }
             if (byteFacts.Enabled) byteFacts.Enter(tree.Root, 0);
             if (!lowerer.EmitOwnedNode(body, catalog, arena, 1, ref byteFacts, out var width, out var empty))
                 return null;
@@ -1813,6 +1820,13 @@ internal static class Utf8SliceLowerer
 
         internal byte[][] TakeSetMasks() => TakeClassTables<byte>(_setMasks);
 
+        internal void ReserveSetMasks(int count)
+        {
+            var masks = new Utf8ConstructionBuffer<byte[]>(Budget);
+            masks.EnsureCapacity(count, exact: true);
+            _setMasks = masks;
+        }
+
         internal Utf8SliceNode.CategorySetMember[][] TakeCategorySetMembers() =>
             TakeClassTables<Utf8SliceNode.CategorySetMember>(_categorySetMembers);
 
@@ -1846,7 +1860,7 @@ internal static class Utf8SliceLowerer
             var index = buffer.Count;
             // Repeated atoms can borrow the last immutable table. Matching
             // flags belong to the instruction and can differ between uses.
-            if (ReferenceEquals(buffer[index - 1], table)) return index - 1;
+            if (index != 0 && ReferenceEquals(buffer[index - 1], table)) return index - 1;
             buffer.Add(table);
             return index;
         }
@@ -1972,7 +1986,7 @@ internal static class Utf8SliceLowerer
             var previous = _setMasks switch
             {
                 byte[] first => first,
-                Utf8ConstructionBuffer<byte[]> tables => tables[tables.Count - 1],
+                Utf8ConstructionBuffer<byte[]> { Count: > 0 } tables => tables[tables.Count - 1],
                 _ => null,
             };
             if (previous is not null && BinaryPrimitives.ReadUInt64LittleEndian(previous) == ascii.LowMask &&

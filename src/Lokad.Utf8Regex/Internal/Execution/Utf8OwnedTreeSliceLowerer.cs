@@ -135,9 +135,9 @@ internal static class Utf8OwnedTreeSliceLowerer
             proofCompilation = proofCompilation == Utf8BoundedProgramEmitter.Compilation.Tiered
                 ? Utf8BoundedProgramEmitter.Compilation.EagerOrTiered : Utf8BoundedProgramEmitter.Compilation.Eager;
         if ((options & (RegexOptions.RightToLeft | RegexOptions.NonBacktracking)) == 0 &&
-            GetStreamableBody(tree.Root, budget, out var instructionReservation) is { } body)
+            GetStreamableBody(tree.Root, budget, out var reservation) is { } body)
         {
-            var flat = Utf8SliceLowerer.LowerOwnedBody(tree, body, instructionReservation, options, catalog, caseBehavior,
+            var flat = Utf8SliceLowerer.LowerOwnedBody(tree, body, reservation, options, catalog, caseBehavior,
                 arena, proofCompilation, ref byteFacts);
             if (flat is not null) { arena.Complete(); construction?.Complete(); }
             return flat;
@@ -155,24 +155,26 @@ internal static class Utf8OwnedTreeSliceLowerer
         return program;
     }
 
-    private static Utf8TreeNode? GetStreamableBody(Utf8TreeNode root, Utf8ConstructionBudget budget, out int instructionReservation)
+    private static Utf8TreeNode? GetStreamableBody(Utf8TreeNode root, Utf8ConstructionBudget budget,
+        out (int Instructions, int SetMasks) reservation)
     {
         // The last instruction is Accept. Collect the small capacity hint in
         // the existing bounded shape walk, without scanning literal payloads.
         var instructions = 1;
-        instructionReservation = 0;
+        reservation = default;
         if (root is not { Kind: Utf8TreeNodeKind.Capture, M: 0, N: < 0, ChildCount: 1 }) return null;
         var body = root.Child(0);
         if (body.Kind is not (Utf8TreeNodeKind.Concatenate or Utf8TreeNodeKind.Alternate or Utf8TreeNodeKind.Group)) return null;
         var remaining = 32;
-        if (!CanStream(body, budget, 4, ref remaining, ref instructions)) return null;
-        if (instructions <= MaxStreamedInstructionReservation) instructionReservation = instructions;
+        if (!CanStream(body, budget, 4, ref remaining, ref instructions, out var setMasks)) return null;
+        if (instructions <= MaxStreamedInstructionReservation) reservation = (instructions, setMasks);
         return body;
     }
 
     private static bool CanStream(Utf8TreeNode node, Utf8ConstructionBudget budget, int depth, ref int remaining,
-        ref int instructions)
+        ref int instructions, out int setMasks)
     {
+        setMasks = 0;
         if (remaining-- == 0) return false;
         budget.Checkpoint();
         if (node.ChildCount == 0)
@@ -203,18 +205,18 @@ internal static class Utf8OwnedTreeSliceLowerer
             // The one-instruction body is compiled with its own Accept.
             if ((node.Options & RegexOptions.RightToLeft) == 0)
                 instructions += node.Kind == Utf8TreeNodeKind.PositiveLookaround ? 4 : 3;
-            return CanStream(assertion, budget, depth - 1, ref remaining, ref instructions);
+            return CanStream(assertion, budget, depth - 1, ref remaining, ref instructions, out _);
         }
         if (node is { Kind: Utf8TreeNodeKind.Capture, M: > 0, N: < 0, ChildCount: 1 })
         {
             instructions += 2;
-            return CanStream(node.Child(0), budget, depth - 1, ref remaining, ref instructions);
+            return CanStream(node.Child(0), budget, depth - 1, ref remaining, ref instructions, out _);
         }
         // A noncapturing group around a sequence or choice emits only its
         // children. Groups around atoms can expose adjacent simplifications.
         if (node is { Kind: Utf8TreeNodeKind.Group, ChildCount: 1 } &&
             node.Child(0) is { Kind: Utf8TreeNodeKind.Concatenate or Utf8TreeNodeKind.Alternate } grouped)
-            return CanStream(grouped, budget, depth - 1, ref remaining, ref instructions);
+            return CanStream(grouped, budget, depth - 1, ref remaining, ref instructions, out _);
         if (node is { Kind: Utf8TreeNodeKind.Loop or Utf8TreeNodeKind.Lazyloop, ChildCount: 1 })
         {
             var body = node.Child(0);
@@ -235,7 +237,7 @@ internal static class Utf8OwnedTreeSliceLowerer
                 instructions = MaxStreamedInstructionReservation + 1;
             }
             else return false;
-            return CanStream(body, budget, depth - 1, ref remaining, ref instructions);
+            return CanStream(body, budget, depth - 1, ref remaining, ref instructions, out _);
         }
         if (node.Kind is not (Utf8TreeNodeKind.Concatenate or Utf8TreeNodeKind.Alternate) ||
             node.ChildCount is < 2 or > 8) return false;
@@ -245,6 +247,8 @@ internal static class Utf8OwnedTreeSliceLowerer
 
         if (node.Kind == Utf8TreeNodeKind.Alternate) instructions += 2 * (node.ChildCount - 1);
         var previousNegatedRepeat = false;
+        var countMasks = depth == 4 && node.Kind == Utf8TreeNodeKind.Concatenate && node.ChildCount >= 3;
+        Utf8ScalarClass? previousAscii = null;
         for (var index = 0; index < node.ChildCount; index++)
         {
             var child = node.Child(index);
@@ -252,9 +256,19 @@ internal static class Utf8OwnedTreeSliceLowerer
             var negatedRepeat = node.Kind == Utf8TreeNodeKind.Concatenate &&
                 child is { Kind: Utf8TreeNodeKind.Setloop, M: 1, IsUnboundedRepeat: true,
                 ScalarClass.Data: [not 0, ..] };
-            if (previousNegatedRepeat && negatedRepeat || !CanStream(child, budget, depth - 1, ref remaining, ref instructions))
+            if (previousNegatedRepeat && negatedRepeat ||
+                !CanStream(child, budget, depth - 1, ref remaining, ref instructions, out _))
                 return false;
             previousNegatedRepeat = negatedRepeat;
+            // Count small projected definitions in a flat sequence. Repeated
+            // definitions can already share one table through the emitter.
+            if (countMasks && child is { Kind: Utf8TreeNodeKind.Set or Utf8TreeNodeKind.Setloop or Utf8TreeNodeKind.Setlazy,
+                    MatchCaseInsensitive: false, ScalarClass: { } ascii } &&
+                ascii.Data is [0, > 0 and <= 16, 0, .., <= 128])
+            {
+                if (previousAscii is null || !ascii.Data.SequenceEqual(previousAscii.Data)) setMasks++;
+                previousAscii = ascii;
+            }
         }
         return true;
 
