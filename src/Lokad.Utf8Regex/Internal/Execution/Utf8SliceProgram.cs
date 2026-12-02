@@ -2332,9 +2332,25 @@ internal static class Utf8SliceLowerer
                             BinaryPrimitives.WriteUInt64LittleEndian(categoryMask.AsSpan(8), high);
                         }
                     }
-                    else if (!categorySet.Negated && !foldCategorySet && pureCategory != 0 &&
-                        (pureCategory != Utf8SliceScalarClasses.WordCategories ||
-                         !ReferenceEquals(categoryMask, Utf8SliceCategoryTable.UnicodeWordAsciiMask)))
+                    else if (!categorySet.Negated && !foldCategorySet && pureCategory == Utf8SliceScalarClasses.WordCategories)
+                    {
+                        if (!ReferenceEquals(categoryMask, Utf8SliceCategoryTable.UnicodeWordAsciiMask))
+                        {
+                            Budget.Checkpoint();
+                            var low = BinaryPrimitives.ReadUInt64LittleEndian(categoryMask);
+                            var high = BinaryPrimitives.ReadUInt64LittleEndian(categoryMask.AsSpan(8));
+                            var word = Utf8AsciiBytePredicates.WordSearch;
+                            var completeLow = low | word.Mask0;
+                            var completeHigh = high | word.Mask1;
+                            if (completeLow != low || completeHigh != high)
+                            {
+                                categoryMask = Budget.AllocateArray<byte>(16, false);
+                                BinaryPrimitives.WriteUInt64LittleEndian(categoryMask, completeLow);
+                                BinaryPrimitives.WriteUInt64LittleEndian(categoryMask.AsSpan(8), completeHigh);
+                            }
+                        }
+                    }
+                    else if (!categorySet.Negated && !foldCategorySet && pureCategory != 0)
                     {
                         // Complete the existing positive ASCII mask once. Runtime
                         // scalar tables still govern wider characters and misses.
