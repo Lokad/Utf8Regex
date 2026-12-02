@@ -51,7 +51,7 @@ internal static class Utf8FrontEndSearchAnalyzer
             PrepareAsciiLiteral(fixedText, requiredLiteral, budget) is { Length: > 0 } fixedBytes)
             return facts with { Kind = Utf8SearchKind.FixedDistanceAsciiLiteral, LiteralUtf8 = fixedBytes };
 
-        var prefixes = Utf8OwnedFindOptimizations.FindAlternatePrefixes(root, tree.Options);
+        var prefixes = Utf8OwnedFindOptimizations.FindAlternatePrefixes(root, tree.Options, budget);
         if (!invariantIgnoreCase && prefixes is { Length: > 1 })
         {
             var kind = prefixes.Any(static literal => literal.Any(static b => b > 0x7F))

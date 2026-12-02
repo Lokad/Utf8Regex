@@ -679,8 +679,8 @@ internal static class Utf8OwnedFindOptimizations
 
     // A covering family is proved from the canonical logical tree. Partial
     // prefixes cover every alternative and never authorize a following suffix.
-    public static byte[][]? FindAlternatePrefixes(Utf8TreeNode node, RegexOptions options)
-        => Utf8OwnedPrefixFamilies.Find(node, options);
+    public static byte[][]? FindAlternatePrefixes(Utf8TreeNode node, RegexOptions options, Utf8ConstructionBudget? budget = null)
+        => Utf8OwnedPrefixFamilies.Find(node, options, budget);
 
     private struct LongestLiteralFrame(Utf8TreeNode node)
     {

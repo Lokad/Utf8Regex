@@ -270,7 +270,7 @@ public sealed class Utf8FindByteFactsTests
             var semantic = new Utf8SemanticRegex(pattern, tree.Options, 0, tree.Options, tree);
             object? Produce(bool facts) => facts
                 ? Utf8FrontEndSearchAnalyzer.Analyze(semantic)
-                : Utf8OwnedFindOptimizations.FindAlternatePrefixes(tree.Root, tree.Options);
+                : Utf8OwnedFindOptimizations.FindAlternatePrefixes(tree.Root, tree.Options, Utf8ConstructionScope.CurrentBudget);
 
             foreach (var facts in new[] { false, true })
             {
@@ -305,7 +305,7 @@ public sealed class Utf8FindByteFactsTests
         using var recovery = new Utf8ConstructionScope(0, ulong.MaxValue, ulong.MaxValue);
         var held = recovery.Budget.AllocateObject(17, static value => new ParentValue(value));
         var heldCheckpoint = recovery.Budget.ReservedBytes;
-        Assert.Null(Utf8OwnedFindOptimizations.FindAlternatePrefixes(declined.Root, declined.Options)?.Select(Encoding.UTF8.GetString).ToArray());
+        Assert.Null(Utf8OwnedFindOptimizations.FindAlternatePrefixes(declined.Root, declined.Options, recovery.Budget));
         Assert.Equal(128ul, recovery.Budget.ReservedBytes);
         Assert.Equal(heldCheckpoint, recovery.Budget.ReservedBytes);
         Assert.Equal(0ul, recovery.Budget.Depth);

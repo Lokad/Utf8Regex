@@ -20,9 +20,29 @@ internal static class Utf8OwnedPrefixFamilies
     private readonly record struct Frame(Utf8TreeNode Node, int Next, Family Accumulated, int BaseScalars,
         Utf8ConstructionBuffer<int>? UnionMembers);
 
-    internal static byte[][]? Find(Utf8TreeNode root, RegexOptions options)
+    internal static byte[][]? Find(Utf8TreeNode root, RegexOptions options, Utf8ConstructionBudget? budget)
     {
-        using var scope = Utf8ConstructionScope.Enter();
+        using var scope = budget is null ? Utf8ConstructionScope.Enter() : null;
+        budget ??= scope!.Budget;
+        var slots = budget.Reserved;
+        var bytes = budget.ReservedBytes;
+        var depth = budget.Depth;
+        byte[][]? prefixes = null;
+        try
+        {
+            prefixes = FindCore(root, options, budget);
+            if (prefixes is not null) scope?.Complete();
+            return prefixes;
+        }
+        finally
+        {
+            // Declined or interrupted analysis publishes no loans.
+            if (prefixes is null && scope is null) budget.Rollback(slots, bytes, depth);
+        }
+    }
+
+    private static byte[][]? FindCore(Utf8TreeNode root, RegexOptions options, Utf8ConstructionBudget budget)
+    {
         var singleCapture = root is { Kind: Utf8TreeNodeKind.Capture, ChildCount: 1 };
         var body = singleCapture ? root.Child(0) : root;
         var topFold = (options & RegexOptions.IgnoreCase) != 0;
@@ -32,36 +52,36 @@ internal static class Utf8OwnedPrefixFamilies
         {
             // The first branch cannot supply a nonempty prefix. Admit the
             // alternation frame and branch path without allocating union scratch.
-            scope.Budget.EnterDepth();
-            scope.Budget.Checkpoint();
-            return FindStoppedPrefix(scope, null);
+            budget.EnterDepth();
+            budget.Checkpoint();
+            return FindStoppedPrefix(budget, null);
         }
         if (body.Kind == Utf8TreeNodeKind.Set)
         {
             // Outside an alternation, a prefix needs two scalars. A single
             // class cannot meet that minimum, even if its ranges enumerate.
-            scope.Budget.EnterDepth();
-            scope.Budget.Checkpoint();
+            budget.EnterDepth();
+            budget.Checkpoint();
             return null;
         }
         if (singleCapture && body is { Kind: Utf8TreeNodeKind.Concatenate, ChildCount: > 0 })
         {
             var first = body.Child(0);
-            if (IsStoppedClass(first, limitUnfoldedProduct: !topFold)) return FindStoppedPrefix(scope, null);
+            if (IsStoppedClass(first, limitUnfoldedProduct: !topFold)) return FindStoppedPrefix(budget, null);
             if (Transparent(first) && first.ChildCount == 1 && IsStoppedClass(first.Child(0)))
-                return FindStoppedPrefix(scope, null, wrappedClass: true);
+                return FindStoppedPrefix(budget, null, wrappedClass: true);
             // This sequence cannot reach the two-scalar prefix minimum.
             if (first.Kind == Utf8TreeNodeKind.One && body.ChildCount > 1 && IsStoppedClass(body.Child(1)))
-                return FindStoppedPrefix(scope, null);
+                return FindStoppedPrefix(budget, null);
             if (first is { Kind: Utf8TreeNodeKind.Multi, MatchCaseInsensitive: false,
                     LiteralUtf8: { Length: > 0 } literal } && body.ChildCount > 1 && IsStoppedClass(body.Child(1)))
-                return FindStoppedPrefix(scope, literal);
-            if (IsEmptyPrefix(first.Kind) && StartsWithStoppedClass(body, !topFold, scope.Budget))
+                return FindStoppedPrefix(budget, literal);
+            if (IsEmptyPrefix(first.Kind) && StartsWithStoppedClass(body, !topFold, budget))
                 return null;
         }
-        using var frames = Utf8ConstructionFrames<Frame>.Create(scope.Budget, new(root, -1, default, 0, null));
-        using var parts = Utf8ConstructionBuffer<Part>.Create(scope.Budget);
-        using var families = Utf8ConstructionBuffer<int>.Create(scope.Budget);
+        using var frames = Utf8ConstructionFrames<Frame>.Create(budget, new(root, -1, default, 0, null));
+        using var parts = Utf8ConstructionBuffer<Part>.Create(budget);
+        using var families = Utf8ConstructionBuffer<int>.Create(budget);
         parts.Add(default); // Empty pattern fragment, shared by every empty family.
         families.Add(0);
         var empty = new Family(0, 1, true);
@@ -71,14 +91,14 @@ internal static class Utf8OwnedPrefixFamilies
             var unionRoot = root;
             while (Transparent(unionRoot) && unionRoot.ChildCount == 1)
             {
-                scope.Budget.Checkpoint();
+                budget.Checkpoint();
                 unionRoot = unionRoot.Child(0);
             }
             var result = empty;
             var haveResult = false;
             while (frames.Count != 0)
             {
-                scope.Budget.Checkpoint();
+                budget.Checkpoint();
                 var index = frames.Count - 1;
                 var frame = frames[index];
                 var node = frame.Node;
@@ -86,7 +106,7 @@ internal static class Utf8OwnedPrefixFamilies
                 {
                     while (Transparent(node) && node.ChildCount == 1)
                     {
-                        scope.Budget.Checkpoint();
+                        budget.Checkpoint();
                         node = node.Child(0);
                     }
                     frame = frame with { Node = node };
@@ -100,7 +120,7 @@ internal static class Utf8OwnedPrefixFamilies
                         {
                             frames[index] = frame with { Next = 1,
                                 Accumulated = node.Kind == Utf8TreeNodeKind.Alternate ? new(0, 0, true) : empty,
-                                UnionMembers = node.Kind == Utf8TreeNodeKind.Alternate ? Utf8ConstructionBuffer<int>.Create(scope.Budget) : null };
+                                UnionMembers = node.Kind == Utf8TreeNodeKind.Alternate ? Utf8ConstructionBuffer<int>.Create(budget) : null };
                             frames.Push(new(node.Child(0), -1, default, frame.BaseScalars, null));
                             continue;
                         }
@@ -150,16 +170,15 @@ internal static class Utf8OwnedPrefixFamilies
             var minimum = unionRoot.Kind == Utf8TreeNodeKind.Alternate ? 1 : 2;
             for (var index = 0; index < result.Count; index++)
             {
-                scope.Budget.Checkpoint();
+                budget.Checkpoint();
                 if (GetPart(families[result.Start + index]).ScalarLength < minimum) return null;
             }
-            var output = scope.Budget.AllocateArray<byte[]>(result.Count, false);
+            var output = budget.AllocateArray<byte[]>(result.Count, false);
             for (var index = 0; index < result.Count; index++)
             {
-                scope.Budget.Checkpoint();
+                budget.Checkpoint();
                 output[index] = Render(families[result.Start + index]);
             }
-            scope.Complete();
             return output;
         }
         finally
@@ -174,7 +193,7 @@ internal static class Utf8OwnedPrefixFamilies
             var members = frame.UnionMembers ?? throw new InvalidOperationException("Union scratch is missing.");
             for (var index = 0; index < right.Count; index++)
             {
-                scope.Budget.Checkpoint();
+                budget.Checkpoint();
                 members.Add(families[right.Start + index]);
             }
             return new(0, members.Count, frame.Accumulated.Complete && right.Complete);
@@ -186,7 +205,7 @@ internal static class Utf8OwnedPrefixFamilies
             var start = families.Count;
             for (var index = 0; index < members.Count; index++)
             {
-                scope.Budget.Checkpoint();
+                budget.Checkpoint();
                 families.Add(members[index]);
             }
             members.Dispose();
@@ -195,7 +214,7 @@ internal static class Utf8OwnedPrefixFamilies
 
         Family One(int part)
         {
-            scope.Budget.Checkpoint();
+            budget.Checkpoint();
             var start = families.Count;
             families.Add(part);
             return new(start, 1, true);
@@ -203,7 +222,7 @@ internal static class Utf8OwnedPrefixFamilies
 
         int ScalarPart(int scalar)
         {
-            scope.Budget.Checkpoint();
+            budget.Checkpoint();
             // A negative ID carries one ASCII scalar directly. Stored parts
             // still represent wider scalars, borrowed ranges and joins.
             if ((uint)scalar < 128) return ~scalar;
@@ -216,7 +235,7 @@ internal static class Utf8OwnedPrefixFamilies
 
         int SourcePart(object source, int sourceLength, int scalarLength, int byteLength)
         {
-            scope.Budget.Checkpoint();
+            budget.Checkpoint();
             var result = parts.Count;
             parts.Add(new(0, 0, source, 0, byteLength, scalarLength, sourceLength));
             return result;
@@ -224,7 +243,7 @@ internal static class Utf8OwnedPrefixFamilies
 
         int Join(int left, int right)
         {
-            scope.Budget.Checkpoint();
+            budget.Checkpoint();
             if (left == 0) return right;
             if (right == 0) return left;
             var leftPart = GetPart(left);
@@ -240,7 +259,7 @@ internal static class Utf8OwnedPrefixFamilies
 
         Family Product(Family left, Family right)
         {
-            scope.Budget.Checkpoint();
+            budget.Checkpoint();
             if ((long)left.Count * right.Count > MaxProductMembers) return left with { Complete = false };
             // Families are append-only. An empty operand contributes no
             // new parts and preserves the other operand's member ordering.
@@ -250,7 +269,7 @@ internal static class Utf8OwnedPrefixFamilies
             for (var r = 0; r < right.Count; r++)
             for (var l = 0; l < left.Count; l++)
             {
-                scope.Budget.Checkpoint();
+                budget.Checkpoint();
                 families.Add(Join(families[left.Start + l], families[right.Start + r]));
             }
             return new(start, left.Count * right.Count, left.Complete && right.Complete);
@@ -258,17 +277,17 @@ internal static class Utf8OwnedPrefixFamilies
 
         Family Union(Family left, Family right)
         {
-            scope.Budget.Checkpoint();
+            budget.Checkpoint();
             if (left.Count == 0) return right;
             var start = families.Count;
             for (var index = 0; index < left.Count; index++)
             {
-                scope.Budget.Checkpoint();
+                budget.Checkpoint();
                 families.Add(families[left.Start + index]);
             }
             for (var index = 0; index < right.Count; index++)
             {
-                scope.Budget.Checkpoint();
+                budget.Checkpoint();
                 families.Add(families[right.Start + index]);
             }
             return new(start, left.Count + right.Count, left.Complete && right.Complete);
@@ -279,7 +298,7 @@ internal static class Utf8OwnedPrefixFamilies
             var maximum = 0;
             for (var index = 0; index < family.Count; index++)
             {
-                scope.Budget.Checkpoint();
+                budget.Checkpoint();
                 maximum = Math.Max(maximum, GetPart(families[family.Start + index]).ScalarLength);
             }
             return maximum;
@@ -291,10 +310,10 @@ internal static class Utf8OwnedPrefixFamilies
             var last = (lexicalOptions & RegexOptions.CultureInvariant) != 0 ? 0 : 2;
             for (var behavior = 0; behavior <= last; behavior++)
             {
-                scope.Budget.Checkpoint();
+                budget.Checkpoint();
                 foreach (var equivalent in Utf8SliceCaseEquivalences.GetEquivalents((char)value, (Utf8ScalarCaseBehavior)behavior))
                 {
-                    scope.Budget.Checkpoint();
+                    budget.Checkpoint();
                     if (equivalent >= 128) return false;
                 }
             }
@@ -317,7 +336,7 @@ internal static class Utf8OwnedPrefixFamilies
             var count = 0;
             for (var index = 0; index < ranges.Length; index += 2)
             {
-                scope.Budget.Checkpoint();
+                budget.Checkpoint();
                 var low = ranges[index]; var high = ranges[index + 1];
                 if (low < 0 || high > 0x110000 || low >= high) return empty with { Complete = false };
                 var valid = CountScalars(low, high);
@@ -343,7 +362,7 @@ internal static class Utf8OwnedPrefixFamilies
             for (var index = 0; index < ranges.Length; index += 2)
             for (var value = ranges[index]; value < ranges[index + 1]; value++)
             {
-                scope.Budget.Checkpoint();
+                budget.Checkpoint();
                 if (value is >= 0xd800 and < 0xe000) { value = Math.Min(ranges[index + 1], 0xe000) - 1; continue; }
                 var member = topFold ? AsciiSearch.FoldCase((byte)value) : value;
                 AddMember(member);
@@ -379,7 +398,7 @@ internal static class Utf8OwnedPrefixFamilies
             var bytes = 0;
             for (var offset = 0; offset < length; scalars++)
             {
-                scope.Budget.Checkpoint();
+                budget.Checkpoint();
                 Rune scalar; int consumed;
                 var status = native is not null
                     ? Rune.DecodeFromUtf8(native.AsSpan(offset), out scalar, out consumed)
@@ -395,7 +414,7 @@ internal static class Utf8OwnedPrefixFamilies
             // Fiber admission above proved every folded source scalar ASCII.
             for (var offset = 0; offset < length; offset++)
             {
-                scope.Budget.Checkpoint();
+                budget.Checkpoint();
                 result = Product(result, Literal(native is not null ? native[offset] : text![offset], true, node.Options));
                 if (!result.Complete) break;
             }
@@ -405,11 +424,11 @@ internal static class Utf8OwnedPrefixFamilies
         int Clip(int rootPart, int maximum)
         {
             if (GetPart(rootPart).ScalarLength <= maximum) return rootPart;
-            using var pending = Utf8ConstructionFrames<int>.Create(scope.Budget, rootPart);
+            using var pending = Utf8ConstructionFrames<int>.Create(budget, rootPart);
             var result = 0;
             while (pending.Count != 0 && maximum > 0)
             {
-                scope.Budget.Checkpoint();
+                budget.Checkpoint();
                 var id = pending[pending.Count - 1];
                 pending.Pop();
                 var part = GetPart(id);
@@ -423,7 +442,7 @@ internal static class Utf8OwnedPrefixFamilies
                     var bytes = 0;
                     for (var index = 0; index < maximum; index++)
                     {
-                        scope.Budget.Checkpoint();
+                        budget.Checkpoint();
                         Rune scalar; int consumed;
                         if (source is byte[] native) _ = Rune.DecodeFromUtf8(native.AsSpan(offset), out scalar, out consumed);
                         else _ = Rune.DecodeFromUtf16(((string)source).AsSpan(offset), out scalar, out consumed);
@@ -449,13 +468,13 @@ internal static class Utf8OwnedPrefixFamilies
             var complete = true;
             for (var repeat = 0; repeat < minimum; repeat++)
             {
-                scope.Budget.Checkpoint();
+                budget.Checkpoint();
                 var room = Math.Max(0, 8 - Math.Min(8, preceding) - MaximumLength(result));
                 if (room == 0) return result with { Complete = false };
                 var start = families.Count;
                 for (var index = 0; index < factor.Count; index++)
                 {
-                    scope.Budget.Checkpoint();
+                    budget.Checkpoint();
                     var id = families[factor.Start + index];
                     complete &= GetPart(id).ScalarLength <= room;
                     families.Add(Clip(id, room));
@@ -489,14 +508,14 @@ internal static class Utf8OwnedPrefixFamilies
             if (root is { Left: 0, Right: 0, Source: byte[] native } &&
                 root.SourceLength == native.Length && root.ByteLength == native.Length)
             {
-                scope.Budget.Checkpoint();
+                budget.Checkpoint();
                 return native;
             }
 
-            var bytes = scope.Budget.AllocateArray<byte>(root.ByteLength, false);
+            var bytes = budget.AllocateArray<byte>(root.ByteLength, false);
             if (root.Left == 0 && root.Right == 0)
             {
-                scope.Budget.Checkpoint();
+                budget.Checkpoint();
                 WriteLeaf(root, bytes);
                 return bytes;
             }
@@ -510,7 +529,7 @@ internal static class Utf8OwnedPrefixFamilies
             {
                 while (true)
                 {
-                    scope.Budget.Checkpoint();
+                    budget.Checkpoint();
                     if (part.Left == 0)
                     {
                         WriteLeaf(part, bytes.AsSpan(offset));
@@ -544,7 +563,7 @@ internal static class Utf8OwnedPrefixFamilies
                     var deferRight = left.ByteLength <= right.ByteLength;
                     var deferred = deferRight ? (part.Right, middle) : (part.Left, offset);
                     if (pending is { } existing) existing.Push(deferred);
-                    else pending = Utf8ConstructionFrames<(int Part, int Offset)>.Create(scope.Budget, deferred);
+                    else pending = Utf8ConstructionFrames<(int Part, int Offset)>.Create(budget, deferred);
                     part = deferRight ? left : right;
                     if (!deferRight) offset = middle;
                 }
@@ -641,11 +660,10 @@ internal static class Utf8OwnedPrefixFamilies
     private static int CountScalars(int low, int high) =>
         high - low - Math.Max(0, Math.Min(high, 0xe000) - Math.Max(low, 0xd800));
 
-    private static byte[][]? FindStoppedPrefix(Utf8ConstructionScope scope, byte[]? literal, bool wrappedClass = false)
+    private static byte[][]? FindStoppedPrefix(Utf8ConstructionBudget budget, byte[]? literal, bool wrappedClass = false)
     {
         // The class has an empty, incomplete prefix. Preserve the two live
         // traversal depths and the literal's scalar proof without scratch buffers.
-        var budget = scope.Budget;
         budget.EnterDepth();
         budget.Checkpoint();
         budget.EnterDepth();
@@ -671,7 +689,6 @@ internal static class Utf8OwnedPrefixFamilies
         var output = budget.AllocateArray<byte[]>(1, false);
         budget.Checkpoint();
         output[0] = literal;
-        scope.Complete();
         return output;
     }
 
