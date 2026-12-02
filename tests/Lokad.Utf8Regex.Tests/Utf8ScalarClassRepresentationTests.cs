@@ -11,6 +11,23 @@ public sealed class Utf8ScalarClassRepresentationTests
     private sealed class ParentValue(int value) { internal readonly int Value = value; }
 
     [Fact]
+    public void ShortAsciiClassesPublishCanonicalMixedRangesAndSingletons()
+    {
+        const string pattern = "[A-Za-z0-9._%+-]";
+        int[] expected = [0, 16, 0, '%', '%' + 1, '+', '+' + 1, '-', '-' + 1,
+            '.', '.' + 1, '0', '9' + 1, 'A', 'Z' + 1, '_', '_' + 1, 'a', 'z' + 1];
+        var tree = Utf8OwnedTreeParser.TryParse(pattern, RegexOptions.CultureInvariant);
+        Assert.NotNull(tree);
+        Assert.Equal(expected, tree.Root.Child(0).ScalarClass!.Data.ToArray());
+
+        // Overlaps collapse, while adjacent singleton and range endpoints stay separate.
+        var negated = Utf8OwnedTreeParser.TryParse("[^a-fccg-pq-]", RegexOptions.CultureInvariant);
+        Assert.NotNull(negated);
+        int[] expectedNegated = [1, 8, 0, '-', '-' + 1, 'a', 'f' + 1, 'g', 'p' + 1, 'q', 'q' + 1];
+        Assert.Equal(expectedNegated, negated.Root.Child(0).ScalarClass!.Data.ToArray());
+    }
+
+    [Fact]
     public void CanonicalAtomProducersKeepCompleteScalarByteRanges()
     {
         (string Pattern, RegexOptions Extra, string Subject, (int, int)[] Ranges)[] cases =
