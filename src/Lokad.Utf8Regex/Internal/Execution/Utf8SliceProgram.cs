@@ -1891,12 +1891,9 @@ internal static class Utf8SliceLowerer
             if (measureWidth) byteFacts.Enter(node, depth);
             if (node.ChildCount == 0)
             {
-                if (measureWidth)
-                {
-                    nodeWidth = width.Complete(node);
-                    byteFacts.Observe(node, depth, nodeWidth);
-                }
-                return EmitOwnedTerm(node, catalog, arena, out empty);
+                if (!EmitOwnedTerm(node, catalog, arena, measureWidth, out nodeWidth, out empty)) return false;
+                if (measureWidth) byteFacts.Observe(node, depth, nodeWidth);
+                return true;
             }
 
             var alternate = node.Kind == Utf8TreeNodeKind.Alternate;
@@ -1983,14 +1980,10 @@ internal static class Utf8SliceLowerer
         }
 
         private bool EmitOwnedTerm(Utf8TreeNode term, Utf8CaptureCatalog catalog, Utf8ConstructionArena arena,
-            out bool canMatchEmpty)
+            bool measureWidth, out Utf8OwnedFindOptimizations.ByteWidth width, out bool canMatchEmpty)
         {
+            width = default;
             canMatchEmpty = false;
-            if (term.Kind == Utf8TreeNodeKind.One)
-            {
-                EmitLiteral(term.Ch, term.MatchCaseInsensitive);
-                return true;
-            }
             if (term.Kind == Utf8TreeNodeKind.Multi)
             {
                 var source = (object?)term.LiteralUtf8 ?? term.Str;
@@ -2004,10 +1997,26 @@ internal static class Utf8SliceLowerer
                 if (count >= 0)
                 {
                     Budget.Checkpoint();
-                    EmitLiteralRun(source!, count, term.MatchCaseInsensitive, false, term.IsCompactFoldedUtf8Run);
+                    if (!term.MatchCaseInsensitive && !term.IsCompactFoldedUtf8Run)
+                    {
+                        if (measureWidth) width = new(count, count);
+                        EmitUnfoldedAsciiRun(source!, count);
+                    }
+                    else
+                    {
+                        if (measureWidth) width = new Utf8OwnedFindOptimizations.WidthAccumulator(term.Kind).Complete(term);
+                        EmitLiteralRun(source!, count, term.MatchCaseInsensitive, false, term.IsCompactFoldedUtf8Run);
+                    }
                     canMatchEmpty = count == 0;
                     return true;
                 }
+            }
+
+            if (measureWidth) width = new Utf8OwnedFindOptimizations.WidthAccumulator(term.Kind).Complete(term);
+            if (term.Kind == Utf8TreeNodeKind.One)
+            {
+                EmitLiteral(term.Ch, term.MatchCaseInsensitive);
+                return true;
             }
 
             var hasBalancing = false;
@@ -2037,6 +2046,26 @@ internal static class Utf8SliceLowerer
                 }
             }
             finally { Budget.LeaveDepth(); }
+        }
+
+        private void EmitUnfoldedAsciiRun(object source, int count)
+        {
+            Instructions.EnsureCapacity(checked(Instructions.Count + count));
+            if (source is byte[] utf8)
+            {
+                foreach (var value in utf8)
+                {
+                    Budget.Checkpoint();
+                    Emit(new(Utf8SliceInstructionKind.Literal, value, 0, 0, 0));
+                }
+                return;
+            }
+
+            foreach (var value in ((string)source).AsSpan())
+            {
+                Budget.Checkpoint();
+                Emit(new(Utf8SliceInstructionKind.Literal, value, 0, 0, 0));
+            }
         }
 
         internal bool Advance(ref EmissionFrame frame, out EmissionRequest request)

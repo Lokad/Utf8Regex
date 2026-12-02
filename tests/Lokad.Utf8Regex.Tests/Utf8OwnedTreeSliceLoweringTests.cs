@@ -93,6 +93,7 @@ public sealed class Utf8OwnedTreeSliceLoweringTests
     [InlineData(@"[a-z](?<part>foo|foo-bar)(?<part>quux|xyz)")]
     [InlineData(@"(?<head>a*)\s+(?<value>Ω|😀)")]
     [InlineData(@"\b(?:the|and|that|have|for)\b")]
+    [InlineData(@"(?i:Kelvin)\s+literal")]
     public void StreamedBodiesKeepTheStagedProgramAndByteFacts(string pattern)
     {
         const RegexOptions options = RegexOptions.CultureInvariant;
