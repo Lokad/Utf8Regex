@@ -67,7 +67,8 @@ public sealed class Utf8ExactLiteralSetAdmissionTests
         { var anchor = Assert.IsType<PreparedLiteralSetUniqueAnchor>(Property(search, "UniqueAnchor")); return SearchLoan(anchor.AnchorSearch) + Utf8ConstructionBudget.ArrayBytes<ushort>(256); }
         if (search.Strategy != PreparedLiteralSetStrategy.MultiLiteralTrie) return 0;
         var trie = Assert.IsType<PreparedMultiLiteralTrieSearch>(Property(search, "MultiLiteral"));
-        return 384 + SearchLoan(trie.RootSearch) + Utf8ConstructionBudget.ArrayBytes<int>(trie.RootMap.Length)
+        // One construction vector descriptor and the published trie storage.
+        return 256 + SearchLoan(trie.RootSearch) + Utf8ConstructionBudget.ArrayBytes<int>(trie.RootMap.Length)
             + Utf8ConstructionBudget.ArrayBytes<PreparedMultiLiteralTrieNode>(trie.StateCount)
             + Utf8ConstructionBudget.ArrayBytes<byte>(trie.Keys.Length) + Utf8ConstructionBudget.ArrayBytes<int>(trie.Children.Length);
     }

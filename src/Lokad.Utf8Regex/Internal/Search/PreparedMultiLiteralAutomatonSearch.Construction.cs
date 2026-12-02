@@ -13,21 +13,41 @@ internal readonly partial struct PreparedMultiLiteralAutomatonSearch
         using var scope = Utf8ConstructionScope.Enter();
         var budget = scope.Budget;
         budget.EnterDepth();
+        ConstructionState[]? trieStates = null;
         try
         {
             var columns = CreateColumns(literals, trie, budget, out var stride);
-            using var states = Utf8ConstructionBuffer<ConstructionState>.Create(budget);
-            using var transitions = Utf8ConstructionBuffer<int>.Create(budget);
-            budget.Checkpoint();
-            Span<int> emptyRow = stackalloc int[stride];
-            emptyRow.Clear();
-            var (shortestLength, longestLength) = trie.StateCount == 0
-                ? InsertLiteralRows(literals, columns, emptyRow, states, transitions, budget)
-                : (trie.ShortestLength, CopyTrieRows(trie, columns, emptyRow, states, transitions, budget));
+            var fromTrie = trie.StateCount > 0;
+            using var stateBuffer = fromTrie ? null : Utf8ConstructionBuffer<ConstructionState>.Create(budget);
+            using var transitionBuffer = fromTrie ? null : Utf8ConstructionBuffer<int>.Create(budget);
+            Span<ConstructionState> states;
+            Span<int> transitions;
+            int shortestLength, longestLength;
+            int[]? trieTransitions = null;
+            if (fromTrie)
+            {
+                // Trie rows already have final state indices, and newly
+                // allocated transitions already contain the empty edge value.
+                trieStates = budget.AllocateArray<ConstructionState>(trie.StateCount, false);
+                trieTransitions = budget.AllocateArray<int>(checked(trie.StateCount * stride), false);
+                states = trieStates;
+                transitions = trieTransitions;
+                shortestLength = trie.ShortestLength;
+                longestLength = CopyTrieRows(trie, columns, states, transitions, stride, budget);
+            }
+            else
+            {
+                budget.Checkpoint();
+                Span<int> emptyRow = stackalloc int[stride];
+                emptyRow.Clear();
+                (shortestLength, longestLength) = InsertLiteralRows(literals, columns, emptyRow, stateBuffer!, transitionBuffer!, budget);
+                states = stateBuffer!.WritableSpan;
+                transitions = transitionBuffer!.WritableSpan;
+            }
 
             // Each non-root state is queued once. The exact queue is temporary,
             // admitted before acquisition and released before final projection.
-            var queue = budget.AllocateArray<int>(states.Count - 1, false);
+            var queue = budget.AllocateArray<int>(states.Length - 1, false);
             try
             {
                 var head = 0; var tail = 0;
@@ -72,23 +92,27 @@ internal readonly partial struct PreparedMultiLiteralAutomatonSearch
             }
             finally { budget.ReleaseArray(queue, false); }
 
-            var bestOrders = budget.AllocateArray<int>(states.Count, false);
-            var bestLengths = budget.AllocateArray<int>(states.Count, false);
-            var shortestLengths = budget.AllocateArray<int>(states.Count, false);
+            var bestOrders = budget.AllocateArray<int>(states.Length, false);
+            var bestLengths = budget.AllocateArray<int>(states.Length, false);
+            var shortestLengths = budget.AllocateArray<int>(states.Length, false);
             budget.Checkpoint();
-            for (var index = 0; index < states.Count; index++)
+            for (var index = 0; index < states.Length; index++)
             {
                 var state = states[index];
                 bestOrders[index] = state.BestOutputOrder;
                 bestLengths[index] = state.BestOutputLength;
                 shortestLengths[index] = state.ShortestOutputLength;
             }
-            var result = new PreparedMultiLiteralAutomatonSearch(transitions.Take(), columns, BitOperations.Log2((uint)stride),
+            var result = new PreparedMultiLiteralAutomatonSearch(trieTransitions ?? transitionBuffer!.Take(), columns, BitOperations.Log2((uint)stride),
                 bestOrders, bestLengths, shortestLengths, shortestLength, longestLength);
             scope.Complete();
             return result;
         }
-        finally { budget.LeaveDepth(); }
+        finally
+        {
+            if (trieStates is not null) budget.ReleaseArray(trieStates, false);
+            budget.LeaveDepth();
+        }
     }
 
     private static (int Shortest, int Longest) InsertLiteralRows(byte[][] literals, byte[] columns,
@@ -132,23 +156,20 @@ internal readonly partial struct PreparedMultiLiteralAutomatonSearch
     }
 
     private static int CopyTrieRows(in PreparedMultiLiteralTrieSearch trie, byte[] columns,
-        ReadOnlySpan<int> emptyRow, Utf8ConstructionBuffer<ConstructionState> states,
-        Utf8ConstructionBuffer<int> transitions, Utf8ConstructionBudget budget)
+        Span<ConstructionState> states, Span<int> transitions, int stride, Utf8ConstructionBudget budget)
     {
         var nodes = trie.Nodes;
-        states.EnsureCapacity(nodes.Length);
-        transitions.EnsureCapacity(checked(nodes.Length * emptyRow.Length));
         var longestLength = 0;
         var keys = trie.Keys;
         var children = trie.Children;
-        foreach (ref readonly var node in nodes)
+        for (var index = 0; index < nodes.Length; index++)
         {
             budget.Checkpoint();
+            ref readonly var node = ref nodes[index];
             longestLength = Math.Max(longestLength, node.TerminalLength);
             var shortestOutput = node.TerminalOrder >= 0 ? node.TerminalLength : int.MaxValue;
-            states.Add(new(0, node.TerminalOrder, node.TerminalLength, shortestOutput));
-            var row = transitions.Count;
-            transitions.AddRange(emptyRow);
+            states[index] = new(0, node.TerminalOrder, node.TerminalLength, shortestOutput);
+            var row = index * stride;
             var edgeEnd = node.EdgeStart + node.EdgeCount;
             for (var edge = node.EdgeStart; edge < edgeEnd; edge++)
                 transitions[row + columns[keys[edge]]] = children[edge];

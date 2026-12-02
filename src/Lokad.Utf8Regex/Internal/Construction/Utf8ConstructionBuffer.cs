@@ -18,6 +18,7 @@ internal sealed class Utf8ConstructionBuffer<T>(Utf8ConstructionBudget budget, b
     internal int Count { get; private set; }
     internal int Capacity => _items.Length;
     internal ReadOnlySpan<T> Span => _items.AsSpan(0, Count);
+    internal Span<T> WritableSpan => _items.AsSpan(0, Count);
     internal T this[int index] { get => _items[index]; set => _items[index] = value; }
 
     internal void Add(T value)

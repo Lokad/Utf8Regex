@@ -2,10 +2,9 @@ namespace Lokad.Utf8Regex.Internal.Search;
 
 internal readonly partial struct PreparedMultiLiteralTrieSearch
 {
-    // Temporary value rows replace separately allocated nodes and dictionaries.
-    // Each node's sibling chain is bounded by the 256-byte alphabet.
-    private readonly record struct ConstructionNode(int FirstEdge, int TerminalOrder, int TerminalLength);
-    private readonly record struct ConstructionEdge(byte Key, int Child, int Next);
+    // Every non-root node owns one incoming edge. Store its byte and sibling
+    // link with the node during construction. A sibling chain has at most 256 keys.
+    private readonly record struct ConstructionNode(byte Key, int FirstChild, int NextSibling, int TerminalOrder);
     private readonly record struct ConstructionChild(byte Key, int Child);
 
     public static PreparedMultiLiteralTrieSearch Create(byte[][] literals)
@@ -18,8 +17,7 @@ internal readonly partial struct PreparedMultiLiteralTrieSearch
         try
         {
             using var nodes = Utf8ConstructionBuffer<ConstructionNode>.Create(budget);
-            using var edges = Utf8ConstructionBuffer<ConstructionEdge>.Create(budget);
-            nodes.Add(new(-1, -1, 0));
+            nodes.Add(new(0, -1, -1, -1));
             var shortestLength = int.MaxValue;
             for (var order = 0; order < literals.Length; order++)
             {
@@ -31,32 +29,31 @@ internal readonly partial struct PreparedMultiLiteralTrieSearch
                 {
                     budget.Checkpoint();
                     var parent = nodes[nodeIndex];
-                    var edgeIndex = parent.FirstEdge;
-                    while (edgeIndex >= 0)
+                    var child = parent.FirstChild;
+                    while (child >= 0)
                     {
                         budget.Checkpoint();
-                        if (edges[edgeIndex].Key == key) break;
-                        edgeIndex = edges[edgeIndex].Next;
+                        var candidate = nodes[child];
+                        if (candidate.Key == key) break;
+                        child = candidate.NextSibling;
                     }
-                    if (edgeIndex < 0)
+                    if (child < 0)
                     {
-                        var child = nodes.Count;
-                        nodes.Add(new(-1, -1, 0));
-                        edgeIndex = edges.Count;
-                        edges.Add(new(key, child, parent.FirstEdge));
-                        nodes[nodeIndex] = parent with { FirstEdge = edgeIndex };
+                        child = nodes.Count;
+                        nodes.Add(new(key, -1, parent.FirstChild, -1));
+                        nodes[nodeIndex] = parent with { FirstChild = child };
                     }
-                    nodeIndex = edges[edgeIndex].Child;
+                    nodeIndex = child;
                 }
                 budget.Checkpoint();
                 var terminal = nodes[nodeIndex];
                 if (terminal.TerminalOrder < 0 || order < terminal.TerminalOrder)
-                    nodes[nodeIndex] = terminal with { TerminalOrder = order, TerminalLength = literal.Length };
+                    nodes[nodeIndex] = terminal with { TerminalOrder = order };
             }
 
             var flattened = budget.AllocateArray<PreparedMultiLiteralTrieNode>(nodes.Count, false);
-            var keys = budget.AllocateArray<byte>(edges.Count, false);
-            var children = budget.AllocateArray<int>(edges.Count, false);
+            var keys = budget.AllocateArray<byte>(nodes.Count - 1, false);
+            var children = budget.AllocateArray<int>(nodes.Count - 1, false);
             budget.Checkpoint();
             Span<ConstructionChild> ordered = stackalloc ConstructionChild[256];
             var edgeStart = 0;
@@ -65,11 +62,12 @@ internal readonly partial struct PreparedMultiLiteralTrieSearch
                 budget.Checkpoint();
                 var node = nodes[index];
                 var count = 0;
-                for (var edgeIndex = node.FirstEdge; edgeIndex >= 0; edgeIndex = edges[edgeIndex].Next)
+                for (var child = node.FirstChild; child >= 0;)
                 {
                     budget.Checkpoint();
-                    var edge = edges[edgeIndex];
-                    ordered[count++] = new(edge.Key, edge.Child);
+                    var descendant = nodes[child];
+                    ordered[count++] = new(descendant.Key, child);
+                    child = descendant.NextSibling;
                 }
                 Utf8ConstructionSort.Sort(ordered[..count], static (left, right) => left.Key.CompareTo(right.Key), budget);
                 budget.Checkpoint();
@@ -78,7 +76,8 @@ internal readonly partial struct PreparedMultiLiteralTrieSearch
                     keys[edgeStart + child] = ordered[child].Key;
                     children[edgeStart + child] = ordered[child].Child;
                 }
-                flattened[index] = new(edgeStart, count, node.TerminalOrder, node.TerminalLength);
+                var terminalLength = node.TerminalOrder < 0 ? 0 : literals[node.TerminalOrder].Length;
+                flattened[index] = new(edgeStart, count, node.TerminalOrder, terminalLength);
                 edgeStart += count;
             }
 
