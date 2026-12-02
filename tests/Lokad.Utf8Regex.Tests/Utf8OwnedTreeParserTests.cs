@@ -1,5 +1,6 @@
 using System.Text.RegularExpressions;
 using System.Globalization;
+using System.Text;
 using Lokad.Utf8Regex.Internal.FrontEnd;
 
 namespace Lokad.Utf8Regex.Tests;
@@ -14,6 +15,26 @@ namespace Lokad.Utf8Regex.Tests;
 // details outside the comparison.
 public sealed class Utf8OwnedTreeParserTests
 {
+    [Theory]
+    [InlineData("[a-zA-Z]", new[] { 0, 4, 0, 'A', 'Z' + 1, 'a', 'z' + 1 })]
+    [InlineData("[a-fd-z]", new[] { 0, 2, 0, 'a', 'z' + 1 })]
+    [InlineData("[a-fg-z]", new[] { 0, 4, 0, 'a', 'g', 'g', 'z' + 1 })]
+    [InlineData("[^a-c0-9X-Z]", new[] { 1, 6, 0, '0', '9' + 1, 'X', 'Z' + 1, 'a', 'c' + 1 })]
+    [InlineData("[D-FA-ED-D]", new[] { 0, 2, 0, 'A', 'F' + 1 })]
+    public void ShortAsciiIntervalsPublishSortedHalfOpenRanges(string pattern, int[] expected)
+    {
+        const RegexOptions options = RegexOptions.CultureInvariant;
+        var text = Utf8OwnedTreeParser.TryParse(pattern, options);
+        var bytes = Utf8OwnedTreeParser.TryParse(Encoding.UTF8.GetBytes(pattern), options, out _);
+        foreach (var tree in new[] { text, bytes })
+        {
+            Assert.NotNull(tree);
+            var set = tree.Root.Child(0).ScalarClass;
+            Assert.NotNull(set);
+            Assert.Equal(expected, set.Data.ToArray());
+        }
+    }
+
     public static IEnumerable<object?[]> AcceptCases()
     {
         yield return new object?[] { "" };

@@ -996,25 +996,33 @@ internal static class Utf8OwnedTreeParser
 
         static bool ParseClass(ref ParserState state, out Utf8TreeNode? node)
         {
-            // An unescaped ASCII interval needs no mutable segment, sorted
-            // ranges or categories. Publish the same half-open class data.
+            // A short sequence of unescaped ASCII intervals can publish its
+            // half-open class data without mutable segment or category buffers.
             if ((state.Options & RegexOptions.IgnoreCase) == 0)
             {
                 var start = state.Position + 1;
                 var negated = start < state.Pattern.Length && state.Pattern[start] == '^';
                 if (negated) start++;
-                if (state.Pattern.Length - start >= 4 && state.Pattern[start + 1] == '-' &&
-                    state.Pattern[start + 3] == ']')
+                if (state.Pattern.Length - start >= 4 && state.Pattern[start + 1] == '-')
                 {
                     var low = state.Pattern[start];
                     var high = state.Pattern[start + 2];
-                    if (low <= high && high < 128 && IsPlainClassEndpoint(low) && IsPlainClassEndpoint(high))
+                    if (IsPlainAsciiInterval(low, high))
                     {
-                        Utf8ConstructionScope.Checkpoint();
-                        var definition = Utf8ScalarClass.Create([negated ? 1 : 0, 2, 0, low, high + 1]);
-                        node = Utf8TreeNode.Create(Utf8TreeNodeKind.Set, state.Options, definition);
-                        state.Position = start + 4;
-                        return true;
+                        var end = start + 3;
+                        Utf8ScalarClass? definition;
+                        if (state.Pattern[end] == ']')
+                        {
+                            Utf8ConstructionScope.Checkpoint();
+                            definition = Utf8ScalarClass.Create([negated ? 1 : 0, 2, 0, low, high + 1]);
+                        }
+                        else definition = TryReadShortAsciiRangeUnion(state.Pattern, low, high + 1, negated, ref end);
+                        if (definition is not null)
+                        {
+                            node = Utf8TreeNode.Create(Utf8TreeNodeKind.Set, state.Options, definition);
+                            state.Position = end + 1;
+                            return true;
+                        }
                     }
                 }
             }
@@ -1054,7 +1062,58 @@ internal static class Utf8OwnedTreeParser
             node.MatchCaseInsensitive = (state.Options & RegexOptions.IgnoreCase) != 0;
             return true;
 
+            static bool IsPlainAsciiInterval(char low, char high) => low <= high && high < 128 &&
+                IsPlainClassEndpoint(low) && IsPlainClassEndpoint(high);
+
             static bool IsPlainClassEndpoint(char value) => value is not ('[' or ']' or '\\' or '-' or '^');
+
+            static Utf8ScalarClass? TryReadShortAsciiRangeUnion(Utf8ConstructionPattern pattern,
+                int firstLow, int firstEnd, bool negated, ref int end)
+            {
+                var remaining = pattern.Length - end;
+                var count = remaining >= 4 && pattern[end + 3] == ']' ? 2 :
+                    remaining >= 7 && pattern[end + 6] == ']' ? 3 : 0;
+                if (count == 0) return null;
+
+                Span<(int Low, int High)> ranges = stackalloc (int, int)[3];
+                ranges[0] = (firstLow, firstEnd);
+                for (var index = 1; index < count; index++)
+                {
+                    var start = end + (index - 1) * 3;
+                    var low = pattern[start];
+                    var high = pattern[start + 2];
+                    if (pattern[start + 1] != '-' || !IsPlainAsciiInterval(low, high)) return null;
+
+                    var position = index;
+                    while (position > 0 && low < ranges[position - 1].Low)
+                    {
+                        ranges[position] = ranges[position - 1];
+                        position--;
+                    }
+                    ranges[position] = (low, high + 1);
+                }
+
+                Span<int> data = stackalloc int[9];
+                data[0] = negated ? 1 : 0;
+                data[2] = 0;
+                var length = 3;
+                foreach (var range in ranges[..count])
+                {
+                    // The general class builder joins overlaps and keeps
+                    // adjacent intervals separate.
+                    if (length > 3 && range.Low < data[length - 1])
+                        data[length - 1] = Math.Max(data[length - 1], range.High);
+                    else
+                    {
+                        data[length++] = range.Low;
+                        data[length++] = range.High;
+                    }
+                }
+                data[1] = length - 3;
+                Utf8ConstructionScope.Checkpoint();
+                end += (count - 1) * 3;
+                return Utf8ScalarClass.Create(data[..length]);
+            }
         }
 
         static bool ParseClassSegment(ref ParserState state, Utf8ConstructionBuffer<int> data, out bool subtracted)
