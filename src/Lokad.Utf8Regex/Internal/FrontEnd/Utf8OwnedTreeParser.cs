@@ -43,8 +43,9 @@ internal static class Utf8OwnedTreeParser
         };
         try
         {
-            // Tight and funded callers keep their admitted growth sequence.
-            var localFrameCount = !budget.HasMemoryAllowance &&
+            // The ordinary front end supplies its construction owner.
+            // Standalone, tight and funded calls keep their existing admission.
+            var localFrameCount = construction is null && !budget.HasMemoryAllowance &&
                 budget.MaximumBytes == Utf8ConstructionScope.DefaultBufferBytes &&
                 budget.MaximumDepth == Utf8ConstructionScope.DefaultDepth ? 4 : 2;
             var alternation = new OwnedParseFrame(OwnedParseProduction.Alternation, 0);
