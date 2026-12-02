@@ -1879,6 +1879,84 @@ internal static class Utf8SliceLowerer
             }
         }
 
+        private void EmitCategorySet(Utf8SliceNode.CategorySetNode categorySet)
+        {
+            var categoryMask = categorySet.Mask16;
+            var foldCategorySet = categorySet.FoldCase;
+            var isDecimalDigitSet = false;
+            var pureCategory = categorySet.Categories is [{ PlainCategoryMask: var mask }] ? mask : 0;
+            if (!categorySet.Negated && pureCategory == 1u << (int)UnicodeCategory.DecimalDigitNumber)
+            {
+                var low = BinaryPrimitives.ReadUInt64LittleEndian(categoryMask);
+                var high = BinaryPrimitives.ReadUInt64LittleEndian(categoryMask.AsSpan(8));
+                // Decimal digits have no case equivalents. An explicit
+                // member outside the digits retains its original folding.
+                if ((low & ~Utf8AsciiBytePredicates.DecimalMask) == 0 && high == 0)
+                {
+                    foldCategorySet = false;
+                    isDecimalDigitSet = categorySet.Members.Length == 0;
+                }
+                var complete = low | Utf8AsciiBytePredicates.DecimalMask;
+                if (!foldCategorySet && complete != low)
+                {
+                    Budget.Checkpoint();
+                    categoryMask = Budget.AllocateArray<byte>(16, false);
+                    BinaryPrimitives.WriteUInt64LittleEndian(categoryMask, complete);
+                    BinaryPrimitives.WriteUInt64LittleEndian(categoryMask.AsSpan(8), high);
+                }
+            }
+            else if (!categorySet.Negated && !foldCategorySet && pureCategory == Utf8SliceScalarClasses.WordCategories)
+            {
+                if (!ReferenceEquals(categoryMask, Utf8SliceCategoryTable.UnicodeWordAsciiMask))
+                {
+                    Budget.Checkpoint();
+                    var low = BinaryPrimitives.ReadUInt64LittleEndian(categoryMask);
+                    var high = BinaryPrimitives.ReadUInt64LittleEndian(categoryMask.AsSpan(8));
+                    var word = Utf8AsciiBytePredicates.WordSearch;
+                    var completeLow = low | word.Mask0;
+                    var completeHigh = high | word.Mask1;
+                    if (completeLow != low || completeHigh != high)
+                    {
+                        categoryMask = Budget.AllocateArray<byte>(16, false);
+                        BinaryPrimitives.WriteUInt64LittleEndian(categoryMask, completeLow);
+                        BinaryPrimitives.WriteUInt64LittleEndian(categoryMask.AsSpan(8), completeHigh);
+                    }
+                }
+            }
+            else if (!categorySet.Negated && !foldCategorySet && pureCategory != 0)
+            {
+                // Complete the existing positive ASCII mask once. Runtime
+                // scalar tables still govern wider characters and misses.
+                // Keep the immutable source mask available to other lowerings.
+                Budget.Checkpoint();
+                Span<byte> completed = stackalloc byte[16];
+                categoryMask.CopyTo(completed);
+                for (var value = 0; value < 128; value++)
+                    if ((pureCategory & (1u << (int)Rune.GetUnicodeCategory(new Rune(value)))) != 0)
+                        completed[value >> 3] |= (byte)(1 << (value & 7));
+                if (!completed.SequenceEqual(categoryMask))
+                {
+                    categoryMask = Budget.AllocateArray<byte>(16, false);
+                    completed.CopyTo(categoryMask);
+                }
+            }
+            var categorySetMaskIndex = AddClassTable(ref _setMasks, categoryMask);
+            var categorySetMemberBits = 0;
+            foreach (var shorthandMember in categorySet.Members)
+            {
+                categorySetMemberBits |= 1 << (int)shorthandMember;
+            }
+
+            var categorySetMemberIndex = AddClassTable(ref _categorySetMembers, categorySet.Categories);
+            Emit(new Utf8SliceInstruction(
+                Utf8SliceInstructionKind.CategorySet,
+                categorySetMaskIndex,
+                (categorySet.Negated ? 1 : 0) | (foldCategorySet ? 2 : 0),
+                categorySetMemberBits,
+                categorySetMemberIndex,
+                isDecimalDigitSet: isDecimalDigitSet));
+        }
+
         private void EmitPureSet(byte[] mask, bool negated, bool folded)
         {
             var maskIndex = AddClassTable(ref _setMasks, mask);
@@ -2123,18 +2201,35 @@ internal static class Utf8SliceLowerer
             }
 
             if (term is { Kind: Utf8TreeNodeKind.Set or Utf8TreeNodeKind.Setloop or Utf8TreeNodeKind.Setlazy,
-                    MatchCaseInsensitive: false, ScalarClass: { } scalar } &&
-                scalar.Data is [0, > 0, 0, .., <= 128] &&
-                Utf8ScalarAsciiProjector.TryProjectPositiveAsciiDefinition(scalar, out var ascii))
+                    ScalarClass: { } scalar })
             {
-                var mask = PrepareOwnedAsciiMask(ascii, arena);
-                if (term.Kind == Utf8TreeNodeKind.Set)
+                var data = scalar.Data;
+                if (!term.MatchCaseInsensitive && data is [0, > 0, 0, .., <= 128] &&
+                    Utf8ScalarAsciiProjector.TryProjectPositiveAsciiDefinition(scalar, out var ascii))
                 {
-                    EmitBoundedAsciiSet(mask);
-                    return true;
+                    var mask = PrepareOwnedAsciiMask(ascii, arena);
+                    if (term.Kind == Utf8TreeNodeKind.Set)
+                    {
+                        EmitBoundedAsciiSet(mask);
+                        return true;
+                    }
+                    canMatchEmpty = term.M == 0;
+                    return EmitOwnedCounterRepeat(term, null, mask);
                 }
-                canMatchEmpty = term.M == 0;
-                return EmitOwnedCounterRepeat(term, null, mask);
+
+                // Complete shorthands have no subtrees or per-pattern tables to decode.
+                // Keep the conversion checkpoint before decoding their static operands.
+                if (data.Length is 4 or 13 && data[1] == 0)
+                {
+                    Budget.Checkpoint();
+                    if (Utf8OwnedTreeSliceLowerer.GetCompleteUnicodeShorthand(data,
+                            term.MatchCaseInsensitive) is { } shorthand)
+                    {
+                        if (term.Kind == Utf8TreeNodeKind.Set) return EmitBoundedNode(shorthand);
+                        canMatchEmpty = term.M == 0;
+                        return EmitOwnedCounterRepeat(term, shorthand);
+                    }
+                }
             }
 
             var hasBalancing = false;
@@ -2315,6 +2410,19 @@ internal static class Utf8SliceLowerer
 
         private bool EmitBoundedNode(Utf8SliceNode node)
         {
+            if (node is Utf8SliceNode.SetNode or Utf8SliceNode.CategorySetNode)
+            {
+                Budget.EnterDepth();
+                try
+                {
+                    Budget.Checkpoint();
+                    if (node is Utf8SliceNode.SetNode set) EmitSet(set);
+                    else EmitCategorySet((Utf8SliceNode.CategorySetNode)node);
+                    return !Failed;
+                }
+                finally { Budget.LeaveDepth(); }
+            }
+
             var frame = new EmissionFrame(node, false, false, this, null);
             Budget.EnterDepth();
             try
@@ -2665,80 +2773,7 @@ internal static class Utf8SliceLowerer
                     Emit(new Utf8SliceInstruction(Utf8SliceInstructionKind.Shorthand, (int)shorthand.Shorthand, 0, 0, 0));
                     break;
                 case Utf8SliceNode.CategorySetNode categorySet:
-                    var categoryMask = categorySet.Mask16;
-                    var foldCategorySet = categorySet.FoldCase;
-                    var isDecimalDigitSet = false;
-                    var pureCategory = categorySet.Categories is [{ PlainCategoryMask: var mask }] ? mask : 0;
-                    if (!categorySet.Negated && pureCategory == 1u << (int)UnicodeCategory.DecimalDigitNumber)
-                    {
-                        var low = BinaryPrimitives.ReadUInt64LittleEndian(categoryMask);
-                        var high = BinaryPrimitives.ReadUInt64LittleEndian(categoryMask.AsSpan(8));
-                        // Decimal digits have no case equivalents. An explicit
-                        // member outside the digits retains its original folding.
-                        if ((low & ~Utf8AsciiBytePredicates.DecimalMask) == 0 && high == 0)
-                        {
-                            foldCategorySet = false;
-                            isDecimalDigitSet = categorySet.Members.Length == 0;
-                        }
-                        var complete = low | Utf8AsciiBytePredicates.DecimalMask;
-                        if (!foldCategorySet && complete != low)
-                        {
-                            Budget.Checkpoint();
-                            categoryMask = Budget.AllocateArray<byte>(16, false);
-                            BinaryPrimitives.WriteUInt64LittleEndian(categoryMask, complete);
-                            BinaryPrimitives.WriteUInt64LittleEndian(categoryMask.AsSpan(8), high);
-                        }
-                    }
-                    else if (!categorySet.Negated && !foldCategorySet && pureCategory == Utf8SliceScalarClasses.WordCategories)
-                    {
-                        if (!ReferenceEquals(categoryMask, Utf8SliceCategoryTable.UnicodeWordAsciiMask))
-                        {
-                            Budget.Checkpoint();
-                            var low = BinaryPrimitives.ReadUInt64LittleEndian(categoryMask);
-                            var high = BinaryPrimitives.ReadUInt64LittleEndian(categoryMask.AsSpan(8));
-                            var word = Utf8AsciiBytePredicates.WordSearch;
-                            var completeLow = low | word.Mask0;
-                            var completeHigh = high | word.Mask1;
-                            if (completeLow != low || completeHigh != high)
-                            {
-                                categoryMask = Budget.AllocateArray<byte>(16, false);
-                                BinaryPrimitives.WriteUInt64LittleEndian(categoryMask, completeLow);
-                                BinaryPrimitives.WriteUInt64LittleEndian(categoryMask.AsSpan(8), completeHigh);
-                            }
-                        }
-                    }
-                    else if (!categorySet.Negated && !foldCategorySet && pureCategory != 0)
-                    {
-                        // Complete the existing positive ASCII mask once. Runtime
-                        // scalar tables still govern wider characters and misses.
-                        // Keep the immutable source mask available to other lowerings.
-                        Budget.Checkpoint();
-                        Span<byte> completed = stackalloc byte[16];
-                        categoryMask.CopyTo(completed);
-                        for (var value = 0; value < 128; value++)
-                            if ((pureCategory & (1u << (int)Rune.GetUnicodeCategory(new Rune(value)))) != 0)
-                                completed[value >> 3] |= (byte)(1 << (value & 7));
-                        if (!completed.SequenceEqual(categoryMask))
-                        {
-                            categoryMask = Budget.AllocateArray<byte>(16, false);
-                            completed.CopyTo(categoryMask);
-                        }
-                    }
-                    var categorySetMaskIndex = AddClassTable(ref _setMasks, categoryMask);
-                    var categorySetMemberBits = 0;
-                    foreach (var shorthandMember in categorySet.Members)
-                    {
-                        categorySetMemberBits |= 1 << (int)shorthandMember;
-                    }
-
-                    var categorySetMemberIndex = AddClassTable(ref _categorySetMembers, categorySet.Categories);
-                    Emit(new Utf8SliceInstruction(
-                        Utf8SliceInstructionKind.CategorySet,
-                        categorySetMaskIndex,
-                        (categorySet.Negated ? 1 : 0) | (foldCategorySet ? 2 : 0),
-                        categorySetMemberBits,
-                        categorySetMemberIndex,
-                        isDecimalDigitSet: isDecimalDigitSet));
+                    EmitCategorySet(categorySet);
                     break;
                 case Utf8SliceNode.BackrefNode backref:
                     if (backref.Slot < 0 || backref.Slot >= GroupCount)

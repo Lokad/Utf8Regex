@@ -79,6 +79,19 @@ internal static class Utf8OwnedTreeSliceLowerer
         ? (Utf8AsciiBytePredicates.WhitespaceMask, 0UL)
         : (~Utf8AsciiBytePredicates.WhitespaceMask, ulong.MaxValue);
 
+    internal static Utf8SliceNode? GetCompleteUnicodeShorthand(ReadOnlySpan<int> data, bool foldCase)
+    {
+        if (data.Length is not (4 or 13) || data[1] != 0 || data[2] != data.Length - 3 ||
+            !Utf8ScalarAsciiProjector.TryGetShorthand(data[3..], out var shorthand, out var categoryNegated))
+            return null;
+
+        var negated = data[0] != 0;
+        return shorthand == Utf8ScalarAsciiProjector.Shorthand.Whitespace
+            ? UnicodeWhitespaceSets.Get(categoryNegated, negated)
+            : UnicodeCategorySets.Get(shorthand == Utf8ScalarAsciiProjector.Shorthand.Word,
+                categoryNegated, negated, foldCase);
+    }
+
     private struct ConversionFrame(Utf8TreeNode node, bool measureWidth)
     {
         internal readonly Utf8TreeNode Node = node;
@@ -571,16 +584,7 @@ internal static class Utf8OwnedTreeSliceLowerer
             if (data.SequenceEqual([0, 2, 0, 0, 0x110000])) return new Utf8SliceNode.DotNode(true);
             if (data.SequenceEqual([1, 2, 0, '\n', '\n' + 1])) return new Utf8SliceNode.DotNode(false);
             // A complete, range-free shorthand needs no category or range builders.
-            if (data.Length is 4 or 13 && data[1] == 0 && data[2] == data.Length - 3 &&
-                Utf8ScalarAsciiProjector.TryGetShorthand(data[3..], out var shorthand, out var categoryNegated))
-            {
-                var negated = data[0] != 0;
-                if (shorthand == Utf8ScalarAsciiProjector.Shorthand.Whitespace)
-                    return UnicodeWhitespaceSets.Get(categoryNegated, negated);
-
-                return UnicodeCategorySets.Get(shorthand == Utf8ScalarAsciiProjector.Shorthand.Word,
-                    categoryNegated, negated, foldCase);
-            }
+            if (GetCompleteUnicodeShorthand(data, foldCase) is { } shorthand) return shorthand;
             // A complete ASCII definition needs only the published mask.
             // The final endpoint cheaply screens the usual wider definitions.
             if (data.Length > 3 && data[^1] <= 128 && Utf8ScalarAsciiProjector.TryProjectPositiveAsciiDefinition(scalarClass, out var ascii))
