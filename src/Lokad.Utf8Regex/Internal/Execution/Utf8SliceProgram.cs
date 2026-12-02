@@ -1913,6 +1913,13 @@ internal static class Utf8SliceLowerer
                     empty = true;
                     if (!EmitOwnedOptional(node, catalog, arena, depth, measureWidth, out nodeWidth)) return false;
                 }
+                else if (node is { Kind: Utf8TreeNodeKind.Loop, M: 2 or 3, ChildCount: 1 } && node.M == node.N &&
+                    TryMeasureFixedOwnedBody(node, out var repeatBody, out var upper))
+                {
+                    empty = false;
+                    if (!EmitFixedOwnedBody(node, repeatBody, upper, catalog, arena, depth, measureWidth, out nodeWidth))
+                        return false;
+                }
                 else if (!EmitOwnedTerm(node, catalog, arena, measureWidth, out nodeWidth, out empty)) return false;
                 if (measureWidth) byteFacts.Observe(node, depth, nodeWidth);
                 return true;
@@ -2116,6 +2123,113 @@ internal static class Utf8SliceLowerer
                 var kind = term.Kind is Utf8TreeNodeKind.Onelazy or Utf8TreeNodeKind.Setlazy
                     ? Utf8SliceInstructionKind.RepeatLazy : Utf8SliceInstructionKind.RepeatGreedy;
                 FinishCounterRepeat(mark, counter, term.M, maximum, kind, 0, false);
+                return true;
+            }
+            finally { Budget.LeaveDepth(); }
+        }
+
+        private bool TryMeasureFixedOwnedBody(Utf8TreeNode repeat, out Utf8TreeNode body, out int upper)
+        {
+            body = repeat.Child(0);
+            if (body.Kind == Utf8TreeNodeKind.Group) body = body.Child(0);
+            var sequence = body;
+            upper = 0;
+            var work = 1; // The concatenation itself is visited by the unroll proof.
+            if (body is { Kind: Utf8TreeNodeKind.Capture, M: > 0, N: < 0, ChildCount: 1 })
+            {
+                sequence = body.Child(0);
+                upper = 2;
+                work += 2;
+            }
+            if (sequence is not { Kind: Utf8TreeNodeKind.Concatenate, ChildCount: >= 2 and <= 8 }) return false;
+
+            var classCount = 0;
+            var consuming = false;
+            for (var index = 0; index < sequence.ChildCount; index++)
+            {
+                Budget.Checkpoint();
+                var leaf = sequence.Child(index);
+                var count = 1;
+                switch (leaf.Kind)
+                {
+                    case Utf8TreeNodeKind.Multi when !leaf.IsCompactFoldedUtf8Run:
+                        count = leaf.LiteralUtf8?.Length ?? leaf.Str?.Length ?? 0;
+                        if (count is <= 0 or > 32) return false;
+                        // Code units bound the number of emitted scalar instructions.
+                        work++;
+                        consuming = true;
+                        break;
+                    case Utf8TreeNodeKind.One:
+                        consuming = true;
+                        break;
+                    case Utf8TreeNodeKind.Set:
+                        if (++classCount > 1) return false;
+                        consuming = true;
+                        break;
+                    case Utf8TreeNodeKind.Setloop:
+                    case Utf8TreeNodeKind.Setlazy:
+                        if (++classCount > 1) return false;
+                        goto case Utf8TreeNodeKind.Oneloop;
+                    case Utf8TreeNodeKind.Oneloop:
+                    case Utf8TreeNodeKind.Onelazy:
+                        if (leaf.IsUnboundedRepeat || !IsSmallAtomRepeat(leaf.M, leaf.N, fixedOuter: true)) return false;
+                        consuming |= leaf.M > 0;
+                        count = 4;
+                        break;
+                    default:
+                        return false;
+                }
+                upper += count;
+                work += count;
+                if (work > 32) return false;
+            }
+            // Copies can reuse the class payload. Scalar and capture operands
+            // also stay fixed.
+            return consuming;
+        }
+
+        private bool EmitFixedOwnedBody(Utf8TreeNode repeat, Utf8TreeNode body, int upper, Utf8CaptureCatalog catalog,
+            Utf8ConstructionArena arena, int depth, bool measureWidth, out Utf8OwnedFindOptimizations.ByteWidth nodeWidth)
+        {
+            var facts = measureWidth ? new Utf8OwnedFindOptimizations.ByteFacts(selectFixedLiteral: false) : default;
+            nodeWidth = default;
+            Budget.EnterDepth();
+            try
+            {
+                ReserveSmallUnroll(repeat.M, upper);
+                var start = Instructions.Count;
+                var firstCounter = RepeatCount;
+                Budget.Checkpoint();
+                if (!EmitOwnedNode(body, catalog, arena, depth + 1, ref facts, out var bodyWidth, out _)) return false;
+                var end = Instructions.Count;
+                var counterCount = RepeatCount - firstCounter;
+                for (var copy = 1; copy < repeat.M; copy++)
+                {
+                    var offset = Instructions.Count - start;
+                    var counterOffset = RepeatCount - firstCounter;
+                    for (var index = start; index < end; index++)
+                    {
+                        Budget.Checkpoint();
+                        var instruction = Instructions[index];
+                        Emit(instruction.Kind switch
+                        {
+                            Utf8SliceInstructionKind.RepeatGreedy or Utf8SliceInstructionKind.RepeatLazy =>
+                                new(instruction.Kind, instruction.A + offset, instruction.B + counterOffset, instruction.C, instruction.D),
+                            Utf8SliceInstructionKind.RepeatEnd =>
+                                new(instruction.Kind, instruction.A + offset, instruction.B, instruction.C, instruction.D),
+                            Utf8SliceInstructionKind.RepeatExit =>
+                                new(instruction.Kind, instruction.A + counterOffset, instruction.B, instruction.C, instruction.D),
+                            _ => instruction,
+                        });
+                    }
+                    RepeatCount += counterCount;
+                }
+                if (measureWidth)
+                {
+                    var width = new Utf8OwnedFindOptimizations.WidthAccumulator(repeat.Kind);
+                    width.AddChild(repeat.Kind, 1, bodyWidth);
+                    nodeWidth = width.Complete(repeat);
+                }
                 return true;
             }
             finally { Budget.LeaveDepth(); }
@@ -2340,18 +2454,7 @@ internal static class Utf8SliceLowerer
                             !candidateBody.Facts.CanMatchEmpty && IsSmallPureBody(candidateBody, ref remaining, fixedOuter: true))
                         {
                             frame.Stage = 2;
-                            if (Instructions.Capacity < 32 && !Budget.HasMemoryAllowance &&
-                                Budget.MaximumBytes == Utf8ConstructionScope.DefaultBufferBytes &&
-                                Budget.Maximum == Utf8ConstructionScope.DefaultInstructionCapacity)
-                            {
-                                // The proof already bounds the number of instructions
-                                // in each copy. Skip the small geometric growth steps.
-                                var upper = (uint)(Instructions.Count + repeat.Minimum * (32 - remaining));
-                                var capacity = (int)BitOperations.RoundUpToPowerOf2(upper);
-                                if ((ulong)capacity <= Budget.Maximum - Budget.Reserved &&
-                                    capacity <= Budget.AvailableArrayCapacity<Utf8SliceInstruction>())
-                                    Instructions.EnsureCapacity(capacity, exact: true);
-                            }
+                            ReserveSmallUnroll((int)repeat.Minimum, 32 - remaining);
                         }
                     }
                     if (frame.Stage == 2)
@@ -2752,16 +2855,32 @@ internal static class Utf8SliceLowerer
                         if (remaining < 0 || !IsSmallPureBody(branch, ref remaining, fixedOuter)) return false;
                     }
                     return true;
-                case Utf8SliceNode.RepeatNode { Maximum: <= 8, Body:
+                case Utf8SliceNode.RepeatNode { Body:
                     Utf8SliceNode.LiteralNode or Utf8SliceNode.SetNode or Utf8SliceNode.ShorthandNode or
                     Utf8SliceNode.CategorySetNode or Utf8SliceNode.DotNode } repeat
-                    when repeat.Minimum == repeat.Maximum || repeat is { Minimum: 0, Maximum: 1 } ||
-                        fixedOuter && repeat is { Minimum: > 0, Maximum: <= 4 }:
+                    when IsSmallAtomRepeat(repeat.Minimum, repeat.Maximum, fixedOuter):
                     remaining -= 3;
                     return remaining >= 0;
                 default:
                     return false;
             }
+        }
+
+        private static bool IsSmallAtomRepeat(long minimum, long maximum, bool fixedOuter) =>
+            maximum <= 8 && (minimum == maximum || minimum == 0 && maximum == 1 ||
+                fixedOuter && minimum > 0 && maximum <= 4);
+
+        private void ReserveSmallUnroll(int copies, int instructionsPerCopy)
+        {
+            if (Instructions.Capacity >= 32 || Budget.HasMemoryAllowance ||
+                Budget.MaximumBytes != Utf8ConstructionScope.DefaultBufferBytes ||
+                Budget.Maximum != Utf8ConstructionScope.DefaultInstructionCapacity) return;
+
+            var upper = (uint)(Instructions.Count + copies * instructionsPerCopy);
+            var capacity = (int)BitOperations.RoundUpToPowerOf2(upper);
+            if ((ulong)capacity <= Budget.Maximum - Budget.Reserved &&
+                capacity <= Budget.AvailableArrayCapacity<Utf8SliceInstruction>())
+                Instructions.EnsureCapacity(capacity, exact: true);
         }
 
         private static int GetDelimitedAsciiRunByte(Utf8SliceNode body)

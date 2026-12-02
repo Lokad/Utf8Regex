@@ -95,6 +95,8 @@ public sealed class Utf8OwnedTreeSliceLoweringTests
     [InlineData(@"\b(?:the|and|that|have|for)\b")]
     [InlineData(@"(?i:Kelvin)\s+literal")]
     [InlineData(@"\b(?:\d{1,3}\.){3}\d{1,3}\b")]
+    [InlineData(@"A(?<part>\d{1,3}?x){3}B")]
+    [InlineData(@"A(?:[a-z]{0,1}x){2}B")]
     [InlineData(@"\d+(?:\.\d+)?")]
     [InlineData(@"\d+(?:\.\d+)??")]
     [InlineData(@"https?://[^\s/?#]+[^\s?#]*(?:\?[^\s#]*)?")]
