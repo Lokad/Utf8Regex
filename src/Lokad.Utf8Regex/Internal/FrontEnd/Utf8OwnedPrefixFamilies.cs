@@ -99,6 +99,10 @@ internal static class Utf8OwnedPrefixFamilies
                         result = Class(node, maxClassMembers);
                     }
                     else result = Leaf(node, frame.BaseScalars);
+                    // This branch has no preceding bytes and cannot acquire a
+                    // suffix. Any enclosing alternative must keep it, so the
+                    // final family cannot meet even the one-scalar minimum.
+                    if (frame.BaseScalars == 0 && result is { Start: 0, Count: 1, Complete: false }) return null;
                     frames.Pop();
                     haveResult = true;
                     continue;
@@ -107,6 +111,7 @@ internal static class Utf8OwnedPrefixFamilies
                 if (node.Kind is Utf8TreeNodeKind.Loop or Utf8TreeNodeKind.Lazyloop)
                 {
                     result = Repeat(result, node.M, node.N, frame.BaseScalars);
+                    if (frame.BaseScalars == 0 && result is { Start: 0, Count: 1, Complete: false }) return null;
                     frames.Pop();
                     continue;
                 }
@@ -222,6 +227,10 @@ internal static class Utf8OwnedPrefixFamilies
         {
             scope.Budget.Checkpoint();
             if ((long)left.Count * right.Count > MaxProductMembers) return left with { Complete = false };
+            // Families are append-only. An empty operand contributes no
+            // new parts and preserves the other operand's member ordering.
+            if (left is { Start: 0, Count: 1 }) return right with { Complete = left.Complete && right.Complete };
+            if (right is { Start: 0, Count: 1 }) return left with { Complete = left.Complete && right.Complete };
             var start = families.Count;
             for (var r = 0; r < right.Count; r++)
             for (var l = 0; l < left.Count; l++)
