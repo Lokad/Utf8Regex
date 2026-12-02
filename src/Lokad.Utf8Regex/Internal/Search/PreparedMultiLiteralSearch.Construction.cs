@@ -43,6 +43,10 @@ internal readonly partial struct PreparedMultiLiteralSearch
             portfolio.AutomatonSearch, portfolio.EarliestSearch, portfolio.PackedSearch, default);
     }
 
+    internal static PreparedMultiLiteralSearch PrepareDirectExact(byte[][] literals) =>
+        new(literals, PreparedMultiLiteralKind.ExactDirect, new PreparedLiteralSetSearch(literals),
+            default, default, default, default, default);
+
     public PreparedMultiLiteralSearch(PreparedLiteralSetSearch search)
     {
         if (search.SearchData.Buckets.Length == 0)

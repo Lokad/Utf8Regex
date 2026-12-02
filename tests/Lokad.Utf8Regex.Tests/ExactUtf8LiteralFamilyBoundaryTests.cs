@@ -259,6 +259,15 @@ public sealed class ExactUtf8LiteralFamilyBoundaryTests
         Assert.False(cursor.MoveNext(out _));
     }
 
+    [Fact]
+    public void FallbackBoundaryPrefixesRetainTheirSearchPortfolio()
+    {
+        using var regex = new Utf8Regex(@"\b(?:theX+|andY+|thatZ+|haveQ+|forW+)\b");
+        Assert.Equal(NativeExecutionKind.FallbackRegex, regex.Inspection.ExecutionKind);
+        Assert.Equal(Utf8SearchPortfolioKind.ExactAutomatonFamily, regex.Inspection.SearchPortfolioKind);
+        Assert.Equal(2, regex.Count("theX andYYY andYYz forWz"u8));
+    }
+
     [Theory]
     [InlineData(2046)]
     [InlineData(2048)]

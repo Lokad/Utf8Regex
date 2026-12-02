@@ -15,7 +15,8 @@ internal readonly struct Utf8SearchPlan
 
     private static readonly PreparedSearcher s_emptyPrefilter;
 
-    private Utf8SearchPlan(in Utf8SearchFacts facts, Utf8SliceProgram? scalarProgram, Utf8ConstructionBudget budget)
+    private Utf8SearchPlan(in Utf8SearchFacts facts, Utf8SliceProgram? scalarProgram, Utf8ConstructionBudget budget,
+        NativeExecutionKind executionKind)
     {
         var kind = facts.Kind;
         var literalUtf8 = NullIfEmpty(facts.LiteralUtf8);
@@ -57,7 +58,12 @@ internal readonly struct Utf8SearchPlan
         {
             BoundaryFamilyCounter = Utf8PackedNibbleLiteralFamilyCountStrategy.CreateBoundaryCounter(boundaryLiterals);
         }
-        PreparedSearcher = CreatePreparedSearcher(kind, literalSearch, CreateMultiLiteralSearch(kind, alternateLiteralsUtf8));
+        // The packed boundary search handles long input. Its remaining routes
+        // need only the exact verifier for priority, short input, and aliases.
+        var multiLiteral = executionKind == NativeExecutionKind.ExactUtf8Literals && BoundaryFamilyCounter is not null
+            ? PreparedMultiLiteralSearch.PrepareDirectExact(alternateLiteralsUtf8!)
+            : CreateMultiLiteralSearch(kind, alternateLiteralsUtf8);
+        PreparedSearcher = CreatePreparedSearcher(kind, literalSearch, multiLiteral);
         ref readonly var multiLiteralSearch = ref PreparedSearcher.MultiLiteralSearch;
         PortfolioKind = DeterminePortfolioKind(kind, PreparedSearcher.Kind, multiLiteralSearch.Kind);
         // A short exact prefilter can share the same prepared needle as
@@ -79,7 +85,7 @@ internal readonly struct Utf8SearchPlan
     }
 
     public static Utf8SearchPlan Prepare(in Utf8SearchFacts facts, Utf8SliceProgram? scalarProgram = null,
-        Utf8ConstructionBudget? budget = null)
+        Utf8ConstructionBudget? budget = null, NativeExecutionKind executionKind = NativeExecutionKind.FallbackRegex)
     {
         // Standalone callers can recover without rolling back their search facts.
         using var scope = budget is null ? Utf8ConstructionScope.Enter() : null;
@@ -88,7 +94,7 @@ internal readonly struct Utf8SearchPlan
         try
         {
             budget.Checkpoint();
-            var plan = new Utf8SearchPlan(facts, scalarProgram, budget);
+            var plan = new Utf8SearchPlan(facts, scalarProgram, budget, executionKind);
             scope?.Complete();
             return plan;
         }

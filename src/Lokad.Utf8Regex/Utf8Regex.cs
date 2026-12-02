@@ -522,21 +522,23 @@ public sealed partial class Utf8Regex : IDisposable
         // The prepared boundary counter admits at most eight alternatives.
         // For short automaton families the shared finder can reject a start
         // on its leading boundary before comparing any literals.
+        ref readonly var searchPlan = ref _preparedRegex.SearchPlan;
+        var packedBoundary = searchPlan.BoundaryFamilyCounter is not null;
         if (CanStartNativeLiteralInvocation(cancellationToken, forCount: true) ||
             !cancellationToken.CanBeCanceled && _canUseUnmeteredScalarBoundaryLiterals &&
-            _preparedRegex.SearchPlan.MultiLiteralSearch is
-                { Kind: PreparedMultiLiteralKind.ExactAutomaton, AutomatonSearch.LongestLength: <= 8 })
+            (packedBoundary || searchPlan.MultiLiteralSearch is
+                { Kind: PreparedMultiLiteralKind.ExactAutomaton, AutomatonSearch.LongestLength: <= 8 }))
         {
             // A complete scalar repeat counts the original class directly.
             // Keep the existing invocation controls without probing each
             // literal produced by finite expansion.
-            if (_preparedRegex.SearchPlan.MultiLiteralSearch.Kind == PreparedMultiLiteralKind.ExactAutomaton &&
+            if ((packedBoundary || searchPlan.MultiLiteralSearch.Kind == PreparedMultiLiteralKind.ExactAutomaton) &&
                 Utf8SliceRunner.CanCountTerminalScalar(_ownedSliceProgram))
                 return OwnedSliceCount(input, _ownedSliceProgram, cancellationToken);
 
             var invocation = Utf8SliceInvocation.CreateExclusive(Utf8ExecutionLimits.Unlimited, MatchTimeout, cancellationToken);
             Utf8SliceBufferWork.Checkpoint(ref invocation);
-            var breach = Utf8BackendInstructionExecutor.TryCountNativeLiteralMatches(_preparedRegex.SearchPlan,
+            var breach = Utf8BackendInstructionExecutor.TryCountNativeLiteralMatches(searchPlan,
                 input, UsesRightToLeft(), ref invocation, out var count);
             if (breach != Utf8ExecutionLimitKind.None)
                 throw new InvalidOperationException($"Native literal execution exceeded {breach}.");

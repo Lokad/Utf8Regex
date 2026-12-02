@@ -25,7 +25,7 @@ internal static class Utf8RegexPreparer
             var searchPlan = byteFacts.Enabled
                 ? Utf8SearchPlan.Prepare(Utf8FrontEndSearchAnalyzer.AnalyzeTree(
                     tree!, searchOptions, budget, byteFacts.Width, byteFacts.FixedLiteral), scalarProgram, budget)
-                : Utf8SearchPlan.Prepare(analyzedRegex.SearchFacts, scalarProgram, budget);
+                : Utf8SearchPlan.Prepare(analyzedRegex.SearchFacts, scalarProgram, budget, analyzedRegex.ExecutionKind);
             var result = Utf8PreparedRegex.Create(
                 new Utf8PreparedSemanticRegex(analyzedRegex.SemanticRegex.Pattern, analyzedRegex.SemanticRegex.Options,
                     analyzedRegex.SemanticRegex.ExecutionPatternOffset, analyzedRegex.SemanticRegex.ExecutionOptions,

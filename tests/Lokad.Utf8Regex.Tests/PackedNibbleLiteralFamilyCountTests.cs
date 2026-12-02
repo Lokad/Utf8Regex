@@ -87,6 +87,19 @@ public sealed class PackedNibbleLiteralFamilyCountTests
     }
 
     [Fact]
+    public void BoundaryFamilyCountUsesItsPackedCounterWithTheDirectVerifier()
+    {
+        if (!(Sse2.IsSupported && Ssse3.IsSupported)) return;
+        const string pattern = @"\b(?:the|and|that|have|for)\b";
+        var text = string.Concat(Enumerable.Repeat("the éthe and! thatx ", 128));
+        var input = Encoding.UTF8.GetBytes(text);
+        using var regex = new Utf8Regex(pattern);
+
+        Assert.Equal(Regex.Count(text, pattern), regex.Count(input));
+        Assert.Equal("literal_family_packed_nibble_simd_count", regex.CollectCountDiagnostics(input).ExecutionRoute);
+    }
+
+    [Fact]
     public void CountCoversEveryVectorLaneAndTheScalarTail()
     {
         var regex = new Utf8Regex(Pattern, options: RegexOptions.CultureInvariant | RegexOptions.Compiled);
