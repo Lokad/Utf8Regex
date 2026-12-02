@@ -98,7 +98,7 @@ internal static partial class BenchmarkInspectReporter
                 Profile = "Core", Filter = filter, OperationFilter = operationFilter,
                 InputContract = "Caller-valid unchanged UTF-8 / predecoded .NET text; Core performs no subject validation. DecodeThenRegex includes decoding.",
                 Scope = "24 representative patterns; structural neighbours and everyday patterns. Not exhaustive old-catalog coverage or adapter coverage.",
-                OutputContract = "MatchSlots reads last captures into caller slots. For capture-free patterns the BCL lane reads the first value match. Cursor reads complete capture histories. Both return byte ranges, with the BCL coordinate map prepared outside timing. No string materialization. Construction consumes the same CultureInvariant Options mask on every producer, without metadata-array copies.",
+                OutputContract = "MatchSlots reads last captures into caller slots. For capture-free patterns the BCL lane reads the first value match. Cursor reads complete capture histories. Both return byte ranges, with the BCL coordinate map prepared outside timing. No string materialization. Construction reuses the selected policy and consumes the same CultureInvariant Options mask on every producer.",
                 Policy = "Ordinary Core and .NET lanes have no deadline. Count and Construct use ordinary lanes. CoreToken supplies a live token. " +
                     "CoreDeadline sets a 10-second deadline. CoreBudget sets 4096 depth and 16 MiB working and result limits. " +
                     "Combined Core lanes add a caller working allowance to all three controls.",
@@ -120,6 +120,10 @@ internal static partial class BenchmarkInspectReporter
         private readonly int[] _boundaries;
         private readonly int _start;
         private readonly GeneralityAllowance _allowance = new();
+        private static readonly Utf8RegexPolicy OrdinaryConstructionPolicy = new()
+        {
+            MatchTimeout = Regex.InfiniteMatchTimeout
+        };
         private static readonly Utf8ResourcePolicy Limits = new() {
             MaxDepth = 4096,
             MaxWorkingBytes = 16 << 20,
@@ -159,7 +163,7 @@ internal static partial class BenchmarkInspectReporter
             // Consume equivalent cheap metadata on every construction lane.
             // Group-number copies would measure an unrelated public operation.
             if (operation == "Construct") return lane switch {
-                "Core" => (int)(Create().Options & RegexOptions.CultureInvariant),
+                "Core" => (int)(new Utf8Regex(_pattern, RegexOptions.CultureInvariant, OrdinaryConstructionPolicy).Options & RegexOptions.CultureInvariant),
                 "PredecodedRegex" => (int)(new Regex(_pattern, RegexOptions.CultureInvariant, Regex.InfiniteMatchTimeout).Options & RegexOptions.CultureInvariant),
                 _ => (int)(new Regex(_pattern, RegexOptions.CultureInvariant | RegexOptions.Compiled, Regex.InfiniteMatchTimeout).Options & RegexOptions.CultureInvariant) };
             if (!lane.StartsWith("Core", StringComparison.Ordinal))
