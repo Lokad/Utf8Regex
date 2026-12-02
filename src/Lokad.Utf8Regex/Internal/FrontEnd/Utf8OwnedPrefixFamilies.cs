@@ -56,7 +56,7 @@ internal static class Utf8OwnedPrefixFamilies
             if (first is { Kind: Utf8TreeNodeKind.Multi, MatchCaseInsensitive: false,
                     LiteralUtf8: { Length: > 0 } literal } && body.ChildCount > 1 && IsStoppedClass(body.Child(1)))
                 return FindStoppedPrefix(scope, literal);
-            if (IsEmptyPrefix(first.Kind) && StartsWithStoppedClass(body, scope.Budget))
+            if (IsEmptyPrefix(first.Kind) && StartsWithStoppedClass(body, !topFold, scope.Budget))
                 return null;
         }
         using var frames = Utf8ConstructionFrames<Frame>.Create(scope.Budget, new(root, -1, default, 0, null));
@@ -560,11 +560,12 @@ internal static class Utf8OwnedPrefixFamilies
         }
     }
 
-    private static bool StartsWithStoppedClass(Utf8TreeNode node, Utf8ConstructionBudget budget)
+    private static bool StartsWithStoppedClass(Utf8TreeNode node, bool limitUnfoldedProduct, Utf8ConstructionBudget budget)
     {
         // A stopped class before any consuming atom leaves an empty prefix.
         // Follow only the mandatory sequence, skipping complete empty leaves.
         var savedDepth = budget.Depth;
+        var concatenationChild = false;
         budget.EnterDepth();
         try
         {
@@ -586,6 +587,7 @@ internal static class Utf8OwnedPrefixFamilies
                     }
                     if (index == node.ChildCount) return false;
                     budget.EnterDepth();
+                    concatenationChild = true;
                     node = node.Child(index);
                     continue;
                 }
@@ -593,10 +595,13 @@ internal static class Utf8OwnedPrefixFamilies
                     node.M > 0 && node.ChildCount == 1)
                 {
                     budget.EnterDepth();
+                    concatenationChild = false;
                     node = node.Child(0);
                     continue;
                 }
-                return IsStoppedClass(node);
+                // Empty concatenation prefixes have one member. The general
+                // class walk applies the 16-member product limit at that frame.
+                return IsStoppedClass(node, limitUnfoldedProduct && concatenationChild);
             }
         }
         finally

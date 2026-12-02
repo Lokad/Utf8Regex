@@ -317,7 +317,8 @@ public sealed class Utf8FindByteFactsTests
     [Theory]
     [InlineData(@"\b(?:\d{1,3}\.){3}\d{1,3}\b")]
     [InlineData(@"(?=\w)\b(\w+)ly\b")]
-    public void OpaqueClassAfterEmptyPrefixNeedsNoScratch(string pattern)
+    [InlineData(@"(?<=\s)[A-Z][a-z]+(?=\s)")]
+    public void StoppedClassAfterEmptyPrefixNeedsNoScratch(string pattern)
     {
         var tree = Utf8OwnedTreeParser.TryParse(pattern, RegexOptions.CultureInvariant);
         Assert.NotNull(tree);
@@ -325,6 +326,16 @@ public sealed class Utf8FindByteFactsTests
         Assert.Null(Utf8OwnedFindOptimizations.FindAlternatePrefixes(tree.Root, tree.Options));
         Assert.Equal(0ul, owner.Budget.PeakBytes);
         Assert.Equal(0ul, owner.Budget.Depth);
+    }
+
+    [Fact]
+    public void ClassAtTheProductLimitAfterEmptyPrefixKeepsEveryPrefix()
+    {
+        var tree = Utf8OwnedTreeParser.TryParse(@"(?<=\s)[A-P]x(?=\s)", RegexOptions.CultureInvariant);
+        Assert.NotNull(tree);
+        var prefixes = Utf8OwnedFindOptimizations.FindAlternatePrefixes(tree.Root, tree.Options);
+        Assert.NotNull(prefixes);
+        Assert.Equal("ABCDEFGHIJKLMNOP".Select(c => $"{c}x"), prefixes.Select(Encoding.UTF8.GetString));
     }
 
     [Theory]
