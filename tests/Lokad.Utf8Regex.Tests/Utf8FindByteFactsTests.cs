@@ -314,6 +314,19 @@ public sealed class Utf8FindByteFactsTests
 
     }
 
+    [Theory]
+    [InlineData(@"\b(?:\d{1,3}\.){3}\d{1,3}\b")]
+    [InlineData(@"(?=\w)\b(\w+)ly\b")]
+    public void OpaqueClassAfterEmptyPrefixNeedsNoScratch(string pattern)
+    {
+        var tree = Utf8OwnedTreeParser.TryParse(pattern, RegexOptions.CultureInvariant);
+        Assert.NotNull(tree);
+        using var owner = new Utf8ConstructionScope(0, 0, ulong.MaxValue);
+        Assert.Null(Utf8OwnedFindOptimizations.FindAlternatePrefixes(tree.Root, tree.Options));
+        Assert.Equal(0ul, owner.Budget.PeakBytes);
+        Assert.Equal(0ul, owner.Budget.Depth);
+    }
+
     [Fact]
     public void LargeCoveringUnionsUseLinearWorkAndBoundedScratch()
     {

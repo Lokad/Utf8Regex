@@ -45,6 +45,8 @@ internal static class Utf8OwnedPrefixFamilies
             if (first is { Kind: Utf8TreeNodeKind.Multi, MatchCaseInsensitive: false,
                     LiteralUtf8: { Length: > 0 } literal } && body.ChildCount > 1 && IsStoppedClass(body.Child(1)))
                 return FindStoppedPrefix(scope, literal);
+            if (IsEmptyPrefix(first.Kind) && StartsWithStoppedClass(body, scope.Budget))
+                return null;
         }
         using var frames = Utf8ConstructionFrames<Frame>.Create(scope.Budget, new(root, -1, default, 0, null));
         using var parts = Utf8ConstructionBuffer<Part>.Create(scope.Budget);
@@ -466,10 +468,7 @@ internal static class Utf8OwnedPrefixFamilies
                 node.M == 0 ? empty with { Complete = node.N == 0 } :
                     Repeat(Class(node, !topFold && !node.MatchCaseInsensitive ? MaxProductMembers : MaxClassMembers),
                         node.M, node.N, preceding),
-            Utf8TreeNodeKind.Empty or Utf8TreeNodeKind.Beginning or Utf8TreeNodeKind.Bol or Utf8TreeNodeKind.Start or
-            Utf8TreeNodeKind.End or Utf8TreeNodeKind.EndZ or Utf8TreeNodeKind.Eol or Utf8TreeNodeKind.Boundary or
-            Utf8TreeNodeKind.NonBoundary or Utf8TreeNodeKind.ECMABoundary or Utf8TreeNodeKind.NonECMABoundary or
-            Utf8TreeNodeKind.PositiveLookaround or Utf8TreeNodeKind.NegativeLookaround => empty,
+            _ when IsEmptyPrefix(node.Kind) => empty,
             _ => empty with { Complete = false },
         };
 
@@ -550,6 +549,57 @@ internal static class Utf8OwnedPrefixFamilies
             else if (part.ScalarLength != 0) _ = new Rune(part.Scalar).EncodeToUtf8(destination);
         }
     }
+
+    private static bool StartsWithStoppedClass(Utf8TreeNode node, Utf8ConstructionBudget budget)
+    {
+        // A stopped class before any consuming atom leaves an empty prefix.
+        // Follow only the mandatory sequence, skipping complete empty leaves.
+        var savedDepth = budget.Depth;
+        budget.EnterDepth();
+        try
+        {
+            while (true)
+            {
+                budget.Checkpoint();
+                if (Transparent(node) && node.ChildCount == 1)
+                {
+                    node = node.Child(0);
+                    continue;
+                }
+                if (node.Kind == Utf8TreeNodeKind.Concatenate)
+                {
+                    var index = 0;
+                    while (index < node.ChildCount && IsEmptyPrefix(node.Child(index).Kind))
+                    {
+                        budget.Checkpoint();
+                        index++;
+                    }
+                    if (index == node.ChildCount) return false;
+                    budget.EnterDepth();
+                    node = node.Child(index);
+                    continue;
+                }
+                if (node.Kind is Utf8TreeNodeKind.Loop or Utf8TreeNodeKind.Lazyloop &&
+                    node.M > 0 && node.ChildCount == 1)
+                {
+                    budget.EnterDepth();
+                    node = node.Child(0);
+                    continue;
+                }
+                return IsStoppedClass(node);
+            }
+        }
+        finally
+        {
+            while (budget.Depth > savedDepth) budget.LeaveDepth();
+        }
+    }
+
+    private static bool IsEmptyPrefix(Utf8TreeNodeKind kind) =>
+        kind is Utf8TreeNodeKind.Empty or Utf8TreeNodeKind.Beginning or Utf8TreeNodeKind.Bol or Utf8TreeNodeKind.Start or
+            Utf8TreeNodeKind.End or Utf8TreeNodeKind.EndZ or Utf8TreeNodeKind.Eol or Utf8TreeNodeKind.Boundary or
+            Utf8TreeNodeKind.NonBoundary or Utf8TreeNodeKind.ECMABoundary or Utf8TreeNodeKind.NonECMABoundary or
+            Utf8TreeNodeKind.PositiveLookaround or Utf8TreeNodeKind.NegativeLookaround;
 
     private static bool IsStoppedClass(Utf8TreeNode node) =>
         (node.Kind == Utf8TreeNodeKind.Set ||
