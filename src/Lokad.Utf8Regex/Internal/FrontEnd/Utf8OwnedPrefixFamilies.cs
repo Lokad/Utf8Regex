@@ -39,6 +39,9 @@ internal static class Utf8OwnedPrefixFamilies
             if (IsStoppedClass(first)) return FindStoppedPrefix(scope, null);
             if (Transparent(first) && first.ChildCount == 1 && IsStoppedClass(first.Child(0)))
                 return FindStoppedPrefix(scope, null, wrappedClass: true);
+            // This sequence cannot reach the two-scalar prefix minimum.
+            if (first.Kind == Utf8TreeNodeKind.One && body.ChildCount > 1 && IsStoppedClass(body.Child(1)))
+                return FindStoppedPrefix(scope, null);
             if (first is { Kind: Utf8TreeNodeKind.Multi, MatchCaseInsensitive: false,
                     LiteralUtf8: { Length: > 0 } literal } && body.ChildCount > 1 && IsStoppedClass(body.Child(1)))
                 return FindStoppedPrefix(scope, literal);

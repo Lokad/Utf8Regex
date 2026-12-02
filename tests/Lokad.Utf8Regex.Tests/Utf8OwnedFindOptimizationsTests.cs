@@ -379,6 +379,8 @@ public sealed class Utf8OwnedFindOptimizationsTests
     }
     public static IEnumerable<object?[]> PrefixCases()
     {
+        yield return new object?[] { "\"[^\"\\n]*\"", RegexOptions.CultureInvariant, null };
+        yield return new object?[] { "é\\d+!", RegexOptions.CultureInvariant, null };
         yield return new object?[] { "abc", RegexOptions.CultureInvariant, new string[] { "abc" } };
         yield return new object?[] { "a", RegexOptions.CultureInvariant, null };
         yield return new object?[] { "ab|cd", RegexOptions.CultureInvariant, new string[] { "ab", "cd" } };
