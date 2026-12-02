@@ -93,6 +93,42 @@ internal static partial class AsciiSearch
         finally { budget.LeaveDepth(); }
     }
 
+    internal static bool HasProperStartLiteralOverlap(ReadOnlySpan<byte> literal, ReadOnlySpan<byte> alternate)
+    {
+        if (literal.Length <= 1) return false;
+        if (alternate.IsEmpty) return true;
+        // An overlap needs the first byte of the other literal. Search bounded
+        // blocks and compare only the suffixes which can actually overlap.
+        var interior = literal[1..];
+        while (!interior.IsEmpty)
+        {
+            Utf8ConstructionScope.Checkpoint();
+            var length = Math.Min(2048, interior.Length);
+            var found = interior[..length].IndexOf(alternate[0]);
+            if (found >= 0)
+            {
+                if (HaveCommonLiteralPrefix(interior[found..], alternate)) return true;
+                length = found + 1;
+            }
+            interior = interior[length..];
+        }
+        return false;
+    }
+
+    // The overlap proof needs either literal to prefix the other.
+    internal static bool HaveCommonLiteralPrefix(ReadOnlySpan<byte> first, ReadOnlySpan<byte> second)
+    {
+        var common = Math.Min(first.Length, second.Length);
+        for (var offset = 0; offset < common;)
+        {
+            Utf8ConstructionScope.Checkpoint();
+            var length = Math.Min(2048, common - offset);
+            if (!first.Slice(offset, length).SequenceEqual(second.Slice(offset, length))) return false;
+            offset += length;
+        }
+        return true;
+    }
+
     private static byte[] GetCommonPrefix(byte[][] literals, Utf8ConstructionBudget budget, bool retain, out int prefixLength)
     {
         var first = literals[0];
