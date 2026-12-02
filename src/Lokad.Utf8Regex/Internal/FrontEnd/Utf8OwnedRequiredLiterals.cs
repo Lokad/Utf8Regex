@@ -130,11 +130,31 @@ internal static class Utf8OwnedRequiredLiterals
         internal int NextChild;
     }
 
-    public static (byte[]? Literal, byte[][]? Alternatives) FindBestRequiredLiterals(Utf8TreeNode node)
+    public static (byte[]? Literal, byte[][]? Alternatives) FindBestRequiredLiterals(Utf8TreeNode node,
+        Utf8ConstructionBudget? budget = null)
     {
-        using var scope = Utf8ConstructionScope.Enter();
-        var budget = scope.Budget;
+        using var scope = budget is null ? Utf8ConstructionScope.Enter() : null;
+        budget ??= scope!.Budget;
+        var slots = budget.Reserved;
+        var bytes = budget.ReservedBytes;
+        var depth = budget.Depth;
+        var published = false;
+        try
+        {
+            var result = FindCore(node, budget);
+            published = result.Literal is not null || result.Alternatives is not null;
+            if (published) scope?.Complete();
+            return result;
+        }
+        finally
+        {
+            // A declined or interrupted proof transfers no loans.
+            if (!published && scope is null) budget.Rollback(slots, bytes, depth);
+        }
+    }
 
+    private static (byte[]? Literal, byte[][]? Alternatives) FindCore(Utf8TreeNode node, Utf8ConstructionBudget budget)
+    {
         ulong candidateVectorBytes = 0;
         var (literal, family) = CollectRoot(node);
         if (literal is null && family is null) return default;
@@ -146,7 +166,6 @@ internal static class Utf8OwnedRequiredLiterals
             candidateVectorBytes -= Utf8ConstructionBudget.ArrayBytes<byte[]>(alternatives.Length);
         budget.Checkpoint();
         budget.ReleaseBytes(candidateVectorBytes);
-        scope.Complete();
         return (literal, alternatives);
 
         (byte[]? Literal, byte[][]? Family) CollectRoot(Utf8TreeNode root)

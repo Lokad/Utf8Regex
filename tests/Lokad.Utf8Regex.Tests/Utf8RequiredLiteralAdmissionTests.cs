@@ -144,15 +144,16 @@ public sealed class Utf8RequiredLiteralAdmissionTests
     }
 
     [Theory]
-    [InlineData(0)] [InlineData(1)] [InlineData(2)]
-    public void CancellationDuringFamilyTraversalRestoresParentAndOriginalToken(int route)
+    [InlineData(0, false)] [InlineData(1, false)] [InlineData(2, false)]
+    [InlineData(0, true)] [InlineData(1, true)] [InlineData(2, true)]
+    public void CancellationDuringFamilyTraversalRestoresParentAndOriginalToken(int route, bool borrow)
     {
         var input = Make(route, 3);
         var checkpoints = 0;
         using (var measure = new Utf8ConstructionScope(0, ulong.MaxValue, ulong.MaxValue))
         {
             measure.Budget.CheckpointHook = () => checkpoints++;
-            AssertSelection(route, Utf8OwnedRequiredLiterals.FindBestRequiredLiterals(input));
+            AssertSelection(route, Utf8OwnedRequiredLiterals.FindBestRequiredLiterals(input, borrow ? measure.Budget : null));
         }
 
         Assert.True(checkpoints > 0);
@@ -170,7 +171,7 @@ public sealed class Utf8RequiredLiteralAdmissionTests
             };
 
             var failure = Assert.Throws<OperationCanceledException>(() =>
-                Utf8OwnedRequiredLiterals.FindBestRequiredLiterals(input));
+                Utf8OwnedRequiredLiterals.FindBestRequiredLiterals(input, borrow ? owner.Budget : null));
             Assert.Equal(cancellation.Token, failure.CancellationToken);
             Assert.Equal(retained, owner.Budget.ReservedBytes);
             Assert.Equal(0ul, owner.Budget.Depth);
@@ -260,13 +261,14 @@ public sealed class Utf8RequiredLiteralAdmissionTests
         Assert.Equal(0ul, owner.Budget.Depth);
     }
 
-    [Fact]
-    public void DeclinedFamiliesReleaseScratch()
+    [Theory]
+    [InlineData(false)] [InlineData(true)]
+    public void DeclinedFamiliesReleaseScratch(bool borrow)
     {
         using var checkpointObservation = global::Lokad.Utf8Regex.Internal.Diagnostics.Utf8SearchDiagnosticsSession.Start();
         var input = Node(Utf8TreeNodeKind.Alternate, "", Node(Utf8TreeNodeKind.One, ""), Node(Utf8TreeNodeKind.Set, "opaque"));
         using var owner = new Utf8ConstructionScope(0, ulong.MaxValue, ulong.MaxValue);
-        Assert.Equal(default, Utf8OwnedRequiredLiterals.FindBestRequiredLiterals(input));
+        Assert.Equal(default, Utf8OwnedRequiredLiterals.FindBestRequiredLiterals(input, borrow ? owner.Budget : null));
         Assert.Equal(0ul, owner.Budget.ReservedBytes);
         Assert.Equal(0ul, owner.Budget.Depth);
 

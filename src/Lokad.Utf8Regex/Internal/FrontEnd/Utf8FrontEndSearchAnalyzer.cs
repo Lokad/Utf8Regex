@@ -30,7 +30,7 @@ internal static class Utf8FrontEndSearchAnalyzer
         var invariantIgnoreCase = UsesInvariantIgnoreCase(options);
         (byte[]? requiredLiteral, byte[][]? requiredAlternatives) = requiredLeaf is { } leaf
             ? Utf8OwnedRequiredLiterals.MaterializeSelection(leaf.Literal, leaf.Length, budget)
-            : Utf8OwnedRequiredLiterals.FindBestRequiredLiterals(root);
+            : Utf8OwnedRequiredLiterals.FindBestRequiredLiterals(root, budget);
         TrySelectBoundaryRequirements(root, out var leadingBoundary, out var trailingBoundary);
         var facts = new Utf8SearchFacts
         {
