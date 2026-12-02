@@ -114,7 +114,7 @@ public sealed partial class Utf8Regex
         var window = program.LeadingClassWindowProof;
         if (window.CanFinishCapturedRuns &&
             RequiredLiteralContinuation is > 0 and var continuation &&
-            search.RequiredPrefilterSearcher.LiteralSearch is var delimiter && delimiter.Length == window.LiteralLength &&
+            search.RequiredLiteralSearcher.LiteralSearch is var delimiter && delimiter.Length == window.LiteralLength &&
             Utf8SliceRunner.TryFindPreparedLiteralRange(program, subject, ref startOffsetInBytes, delimiter,
                 ref screenedLiteral, continuation, ref invocation, out var captured, capturedWindow: true))
         {

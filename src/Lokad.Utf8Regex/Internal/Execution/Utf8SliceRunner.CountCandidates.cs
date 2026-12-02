@@ -670,7 +670,7 @@ internal static partial class Utf8SliceRunner
             (search.Length == 1 ? search.Needle[0] == literal : LiteralStartsAtInstruction(program, index, search.Needle)))
             return search;
 
-        ref readonly var required = ref candidatePlan.RequiredPrefilterSearcher;
+        ref readonly var required = ref candidatePlan.RequiredLiteralSearcher;
         return index > 0 && required.Kind == PreparedSearcherKind.ExactLiteral &&
             (program.LeadingClassWindowProof is { CanFinishWhitespace: true } window &&
                 window.LiteralLength == required.LiteralSearch.Length ||
@@ -1136,10 +1136,10 @@ internal static partial class Utf8SliceRunner
     }
 
     internal static bool PrepareAlignedDelimiterAlternatives(Utf8SliceProgram program,
-        in PreparedSearcher search, Utf8ConstructionBudget budget)
+        byte[][]? literals, Utf8ConstructionBudget budget)
     {
         if (program.LeadingClassDelimiter is not { LeadingClass: >= 0, Literal: < 0, LiteralIndex: >= 0 and var index } ||
-            search.ExactMultiLiterals is not { Length: >= 2 and <= 8 } literals ||
+            literals is not { Length: >= 2 and <= 8 } ||
             program.Instructions[index].Kind != Utf8SliceInstructionKind.Fork) return false;
         budget.Checkpoint();
         foreach (var literal in literals)
@@ -1177,7 +1177,8 @@ internal static partial class Utf8SliceRunner
     {
         acceptedEnd = -1;
         provedPrefix = default;
-        if (!HasOrderedClassFamilyPrefix(program, candidatePlan))
+        if (candidatePlan.RequiredPrefilterAlternatives is not { } alternatives ||
+            !HasOrderedClassFamilyPrefix(program, candidatePlan))
             return Utf8ExecutionLimitKind.None;
 
         var prefix = program.LeadingClassDelimiter;
@@ -1188,7 +1189,7 @@ internal static partial class Utf8SliceRunner
         var scan = position;
         while (true)
         {
-            breach = candidatePlan.RequiredPrefilterSearcher.TryFindMatch(input, scan, input.Length, false,
+            breach = Utf8SearchExecutor.TryFindRequiredFamily(alternatives, input, scan,
                 ref invocation, out var hit, out var found);
             if (breach != Utf8ExecutionLimitKind.None) return breach;
             position = found ? hit.Index : -1;
@@ -1272,7 +1273,7 @@ internal static partial class Utf8SliceRunner
         ref Utf8SliceInvocation invocation, out Utf8SliceSearchOutcome outcome)
     {
         outcome = default;
-        ref readonly var required = ref candidatePlan.RequiredPrefilterSearcher;
+        ref readonly var required = ref candidatePlan.RequiredLiteralSearcher;
         if (invocation.Budget.Limits.MaxDepth is > 0 and < BranchedPrefixInstructionLimit ||
             candidatePlan.GetRepeatPrefixSearch(program, out var prefix) is not { } search || !prefix.Terminal ||
             required.Kind != PreparedSearcherKind.ExactLiteral ||
@@ -2938,7 +2939,7 @@ internal static partial class Utf8SliceRunner
     {
         var required = program.RequiredBranchLiteral;
         if (required.Min == 0 ||
-            candidatePlan.RequiredPrefilterSearcher.LiteralSearch.Needle is not [var screenedByte] || screenedByte != required.Value)
+            candidatePlan.RequiredLiteralSearcher.LiteralSearch.Needle is not [var screenedByte] || screenedByte != required.Value)
             return fromByte;
 
         // Every viable start must reach this byte within the proved window.

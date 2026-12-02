@@ -130,6 +130,18 @@ internal static partial class Utf8SearchExecutor
         return result;
     }
 
+    internal static Utf8ExecutionLimitKind TryFindRequiredFamily(byte[][] literals, ReadOnlySpan<byte> input, int start,
+        ref Utf8SliceInvocation invocation, out PreparedSearchMatch match, out bool found)
+    {
+        var breach = invocation.CheckBoundedProgress();
+        if (breach == Utf8ExecutionLimitKind.None)
+            return TryFindLiteralFamilyCandidate(literals, false, input, start, input.Length, false,
+                ref invocation, out match, out found);
+        match = default;
+        found = false;
+        return breach;
+    }
+
     internal static Utf8ExecutionLimitKind TryFindLiteralFamilyCandidate(
         byte[][] literals, bool folded, ReadOnlySpan<byte> input, int start, int end,
         bool reverse, ref Utf8SliceInvocation invocation, out PreparedSearchMatch match, out bool found,

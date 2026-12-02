@@ -485,7 +485,7 @@ internal static partial class Utf8SliceRunner
             };
         }
         if (requiredLiteralContinuation > 0 && !existenceOnly && !collectHistory &&
-            TryFindPreparedLiteralRange(program, input, ref fromByte, candidatePlan.RequiredPrefilterSearcher.LiteralSearch,
+            TryFindPreparedLiteralRange(program, input, ref fromByte, candidatePlan.RequiredLiteralSearcher.LiteralSearch,
                 ref screenedLiteral, requiredLiteralContinuation, ref invocation, out var range,
                 requiredLiteralTerminalSuffix, optionalLiteralRun: requiredLiteralOptionalRun))
             return range;
@@ -595,7 +595,7 @@ internal static partial class Utf8SliceRunner
                 ? FindTerminalDecimalWithOptionalFraction(input, fromByte, ref invocation, existenceOnly, admitCursorRange)
                 : FindMultilineSeparatedClasses(program, input, fromByte, ref invocation);
         if (requiredLiteralContinuation > 0 && !existenceOnly && !collectHistory &&
-            TryFindPreparedLiteralRange(program, input, ref fromByte, candidatePlan.RequiredPrefilterSearcher.LiteralSearch,
+            TryFindPreparedLiteralRange(program, input, ref fromByte, candidatePlan.RequiredLiteralSearcher.LiteralSearch,
                 ref screenedLiteral, requiredLiteralContinuation, ref invocation, out var range,
                 requiredLiteralTerminalSuffix, optionalLiteralRun: requiredLiteralOptionalRun))
             return range;
@@ -1039,7 +1039,7 @@ internal static partial class Utf8SliceRunner
             !seekLiteral && !seekBeginning && !program.RightToLeft &&
             !program.IgnoreCase && !program.HasContiguousAnchor &&
             (wideInput || exactNeedle is { Length: > 0 } ||
-                candidatePlan.RequiredPrefilterSearcher.Kind == PreparedSearcherKind.MultiLiteral))
+                candidatePlan.RequiredPrefilterAlternatives is not null))
         {
             var (literal, windowClass, literalIndex, gapMaximum, direct) = classDelimiter;
             leadingClass = windowClass;
@@ -1082,7 +1082,7 @@ internal static partial class Utf8SliceRunner
                                 captureEnds.IsEmpty && requiredClassSuffix.Second != 0 && proof.CanAcceptAfterPair)
                                 return FindAlignedClassPair(program, input, fromByte, leadingClass, (byte)literal,
                                     aligned, requiredClassSuffix,
-                                    ReferenceEquals(candidatePlan.RequiredPrefilterSearcher.LiteralSearch.Needle, aligned.Needle)
+                                    ReferenceEquals(candidatePlan.RequiredLiteralSearcher.LiteralSearch.Needle, aligned.Needle)
                                         ? screenedLiteral : -1,
                                     ref invocation);
                         }
@@ -1100,18 +1100,18 @@ internal static partial class Utf8SliceRunner
                     // Reuse the prefilter's first hit only for the same
                     // aligned needle and a floor that still admits it.
                     if (directClassLiteral && screenedLiteral >= fromByte && classSearch is { } selected &&
-                        ReferenceEquals(candidatePlan.RequiredPrefilterSearcher.LiteralSearch.Needle, selected.Needle))
+                        ReferenceEquals(candidatePlan.RequiredLiteralSearcher.LiteralSearch.Needle, selected.Needle))
                         screenedDelimiter = screenedLiteral;
                 }
             }
             else if (leadingClass >= 0 && literalIndex >= 0 &&
-                candidatePlan.RequiredPrefilterSearcher.Kind == PreparedSearcherKind.MultiLiteral)
+                candidatePlan.RequiredPrefilterAlternatives is { } alternatives)
             {
                 var proofBreach = invocation.CheckInput();
                 if (proofBreach != Utf8ExecutionLimitKind.None)
                     return new(false, -1, -1, proofBreach);
                 if (ReferenceEquals(candidatePlan.AlignedClassDelimiterProgram, program))
-                    classAlternatives = candidatePlan.RequiredPrefilterSearcher.ExactMultiLiterals;
+                    classAlternatives = alternatives;
             }
             if (needsClassWindow && classAlternatives is null &&
                 (classLiteral < 0 || !directClassLiteral && program.GroupCount == 0 &&
@@ -1127,7 +1127,7 @@ internal static partial class Utf8SliceRunner
                 classLiteral = prefixSearch.Needle[0];
                 repeatPrefix = repeated;
                 if (screenedLiteral >= fromByte &&
-                    ReferenceEquals(candidatePlan.RequiredPrefilterSearcher.LiteralSearch.Needle, prefixSearch.Needle))
+                    ReferenceEquals(candidatePlan.RequiredLiteralSearcher.LiteralSearch.Needle, prefixSearch.Needle))
                     screenedDelimiter = screenedLiteral;
             }
         }

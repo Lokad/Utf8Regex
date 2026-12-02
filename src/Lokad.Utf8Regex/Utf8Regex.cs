@@ -387,7 +387,7 @@ public sealed partial class Utf8Regex : IDisposable
         {
             // The prepared literal is sufficient for existence. Its finder
             // checks the invocation before scanning and before publishing.
-            var breach = search.RequiredPrefilterSearcher.TryFindMatch(input, startByte, input.Length, false,
+            var breach = search.RequiredLiteralSearcher.TryFindMatch(input, startByte, input.Length, false,
                 ref invocation, out _, out var found);
             if (breach != Utf8ExecutionLimitKind.None)
                 throw new InvalidOperationException("Required literal proof breached the invocation budget.");
@@ -436,7 +436,7 @@ public sealed partial class Utf8Regex : IDisposable
                 if (suffix.Breach != Utf8ExecutionLimitKind.None) throw invocation.Budget.CreateResourceFailure();
                 return suffix.Count != 0;
             }
-            if (!program.IsNonBacktracking && search.RequiredPrefilterSearcher.Kind == PreparedSearcherKind.MultiLiteral && screenedLiteral >= startByte)
+            if (!program.IsNonBacktracking && search.RequiredPrefilterAlternatives is not null && screenedLiteral >= startByte)
             {
                 var proof = Utf8SliceRunner.TryProveScreenedOrderedClassFamily(program, input, search,
                     startByte, screenedLiteral, ref invocation, out var proved);
@@ -447,7 +447,7 @@ public sealed partial class Utf8Regex : IDisposable
             if (breach != Utf8ExecutionLimitKind.None) throw invocation.Budget.CreateResourceFailure();
             return found;
         }
-        if (search.RequiredPrefilterSearcher.Kind != PreparedSearcherKind.ExactLiteral) screenedLiteral = -1;
+        if (search.RequiredLiteralSearcher.Kind != PreparedSearcherKind.ExactLiteral) screenedLiteral = -1;
         if (screenedLiteral >= startByte && search.HasTerminalRepeatPrefix &&
             Utf8SliceRunner.TryFindTerminalRepeatPrefix(program, input, search, startByte, ref screenedLiteral,
                 ref invocation, out var terminalPrefix))
@@ -457,7 +457,7 @@ public sealed partial class Utf8Regex : IDisposable
         }
         if (screenedLiteral < startByte || _preparedRegex.RequiredLiteralContinuation is not (> 0 and var continuation) ||
             !Utf8SliceRunner.TryFindPreparedLiteralContinuation(program, input, ref startByte,
-                search.RequiredPrefilterSearcher.LiteralSearch, screenedLiteral, continuation, ref invocation, out var outcome,
+                search.RequiredLiteralSearcher.LiteralSearch, screenedLiteral, continuation, ref invocation, out var outcome,
                 terminalSuffix: RequiredLiteralTerminalSuffix, optionalLiteralRun: _preparedRegex.RequiredLiteralOptionalRun))
             outcome = FindOwnedSliceValue(program, input, startByte, ref invocation, search,
                 existenceOnly: true, screenedLiteral: screenedLiteral);
@@ -472,7 +472,7 @@ public sealed partial class Utf8Regex : IDisposable
     // finding this literal never proves a regex match or a candidate start.
     internal bool RejectMissingExactRequiredLiteral(ReadOnlySpan<byte> input, ref Utf8SliceInvocation invocation)
     {
-        ref readonly var prefilter = ref _preparedRegex.SearchPlan.RequiredPrefilterSearcher;
+        ref readonly var prefilter = ref _preparedRegex.SearchPlan.RequiredLiteralSearcher;
         if (prefilter.Kind != PreparedSearcherKind.ExactLiteral) return false;
         var breach = prefilter.TryFindMatch(input, 0, input.Length, false, ref invocation, out _, out var found);
         if (breach != Utf8ExecutionLimitKind.None)
@@ -496,12 +496,14 @@ public sealed partial class Utf8Regex : IDisposable
             // preserved by the scalar program.
             _preparedRegex.Features.HasAbsoluteStartAnchor ||
             _preparedRegex.SearchPlan.CanGuideFallbackStarts) return false;
-        ref readonly var prefilter = ref _preparedRegex.SearchPlan.RequiredPrefilterSearcher;
-        if (prefilter.Kind is not (PreparedSearcherKind.ExactLiteral or PreparedSearcherKind.MultiLiteral)) return false;
+        ref readonly var search = ref _preparedRegex.SearchPlan;
+        if (!search.HasRequiredPrefilter) return false;
         // The existing planner proves this literal is necessary. Search the
         // complete caller-valid subject, including lookbehind context.
         // The caller still verifies whether a hit is sufficient.
-        var breach = prefilter.TryFindMatch(input, 0, input.Length, false, ref invocation, out var match, out var found);
+        var breach = search.RequiredPrefilterAlternatives is { } family
+            ? Utf8SearchExecutor.TryFindRequiredFamily(family, input, 0, ref invocation, out var match, out var found)
+            : search.RequiredLiteralSearcher.TryFindMatch(input, 0, input.Length, false, ref invocation, out match, out found);
         if (breach != Utf8ExecutionLimitKind.None)
             throw new InvalidOperationException("Required literal screening breached the invocation budget.");
         if (found) screenedLiteral = match.Index;
@@ -652,12 +654,12 @@ public sealed partial class Utf8Regex : IDisposable
             }
         }
         if (RejectMissingRequiredInput(input, program, ref invocation, out var screenedLiteral)) return countedPrefix;
-        if (_preparedRegex.SearchPlan.RequiredPrefilterSearcher.Kind != PreparedSearcherKind.ExactLiteral) screenedLiteral = -1;
+        if (_preparedRegex.SearchPlan.RequiredLiteralSearcher.Kind != PreparedSearcherKind.ExactLiteral) screenedLiteral = -1;
         var classWindow = program.LeadingClassWindowProof;
         if (screenedLiteral >= 0 && input.Length - startByte >= 256 &&
             classWindow.Completion is Utf8SliceClassWindowCompletion.TerminalRuns or
                 Utf8SliceClassWindowCompletion.CapturedRepeat or Utf8SliceClassWindowCompletion.CapturedSharedRun &&
-            _preparedRegex.SearchPlan.RequiredPrefilterSearcher.LiteralSearch is var delimiter &&
+            _preparedRegex.SearchPlan.RequiredLiteralSearcher.LiteralSearch is var delimiter &&
             delimiter.Length == classWindow.LiteralLength &&
             RequiredLiteralContinuation == program.LeadingClassDelimiter.LiteralIndex + delimiter.Length &&
             invocation.Budget.Limits.MaxDepth is 0 or >= Utf8SliceRunner.BranchedPrefixInstructionLimit &&
@@ -671,7 +673,7 @@ public sealed partial class Utf8Regex : IDisposable
             screenedLiteral = -1;
         }
         if (ReferenceEquals(program, _ownedSliceProgram) && RequiredLiteralContinuation is > 0 and var continuation &&
-            _preparedRegex.SearchPlan.RequiredPrefilterSearcher.LiteralSearch is var prefix && prefix.Length == continuation &&
+            _preparedRegex.SearchPlan.RequiredLiteralSearcher.LiteralSearch is var prefix && prefix.Length == continuation &&
             program.Instructions[continuation] is { Kind: Utf8SliceInstructionKind.RepeatGreedy, HasSingleAtomBody: true } repeat)
         {
             var suffix = _preparedRegex.RequiredLiteralTerminalSuffix;

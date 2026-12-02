@@ -153,9 +153,9 @@ public sealed class Utf8SearchPlanTests
         // Neither foo nor bar is mandatory across both branches. The shared
         // covering credential family remains the required prefilter.
         Assert.Equal(Utf8SearchKind.None, regex.Inspection.SearchPlan.Kind);
-        Assert.Equal(PreparedSearcherKind.MultiLiteral, regex.Inspection.SearchPlan.RequiredPrefilterSearcher.Kind);
+        Assert.Equal(PreparedSearcherKind.MultiLiteral, regex.Inspection.SearchPlan.RequiredPrefilterKind);
         Assert.True(regex.Inspection.SearchPlan.HasRequiredPrefilter);
-        Assert.Equal(["AIDA", "AKIA", "AROA", "ASIA"], regex.Inspection.SearchPlan.RequiredPrefilterSearcher.ExactMultiLiterals!.Select(Encoding.UTF8.GetString));
+        Assert.Equal(["AIDA", "AKIA", "AROA", "ASIA"], regex.Inspection.SearchPlan.RequiredPrefilterAlternatives!.Select(Encoding.UTF8.GetString));
         foreach (var subject in new[] { "fooASIA" + new string('A', 56), new string('A', 40) + "barASIA" + new string('A', 16) })
         {
             var input = Encoding.UTF8.GetBytes(subject);

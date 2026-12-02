@@ -47,7 +47,7 @@ internal sealed class Utf8PreparedRegex
     {
         budget.CheckBytes(ObjectBytes);
         budget.Checkpoint();
-        ref readonly var prefilter = ref searchPlan.RequiredPrefilterSearcher;
+        ref readonly var prefilter = ref searchPlan.RequiredLiteralSearcher;
         var requiredLiteralProvesMatch = false;
         var requiredLiteralContinuation = 0;
         byte[]? requiredLiteralTerminalSuffix = null;

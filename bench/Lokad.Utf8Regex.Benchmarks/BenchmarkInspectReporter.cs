@@ -2754,7 +2754,7 @@ internal static partial class BenchmarkInspectReporter
         Console.WriteLine($"SearchKind        : {regex.Inspection.SearchPlan.Kind}");
         Console.WriteLine($"PortfolioKind     : {regex.Inspection.SearchPortfolioKind}");
         Console.WriteLine($"PreparedSearcher  : {regex.Inspection.SearchPlan.PreparedSearcher.Kind}");
-        Console.WriteLine($"RequiredPrefilter : {(regex.Inspection.SearchPlan.RequiredPrefilterSearcher.HasValue ? regex.Inspection.SearchPlan.RequiredPrefilterSearcher.Kind : "None")}");
+        Console.WriteLine($"RequiredPrefilter : {regex.Inspection.SearchPlan.RequiredPrefilterKind}");
         ref readonly var plan = ref regex.SearchPlan;
         if (plan.HasBoundaryRequirements)
         {

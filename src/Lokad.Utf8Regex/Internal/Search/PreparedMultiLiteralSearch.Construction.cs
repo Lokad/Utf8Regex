@@ -47,15 +47,6 @@ internal readonly partial struct PreparedMultiLiteralSearch
         new(literals, PreparedMultiLiteralKind.ExactDirect, new PreparedLiteralSetSearch(literals, packedFirstBytes: packedFirstBytes),
             default, default, default, default, default);
 
-    internal static PreparedMultiLiteralSearch PrepareRequiredExact(byte[][] literals)
-    {
-        // Invocation screening reads the literal vector directly. Keep length
-        // facts without preparing an exact bucket, trie or automaton portfolio.
-        var exact = new PreparedMultiLiteralEarliestExactSearch(literals);
-        return exact.ShortestLength == 0 ? new(literals, ignoreCase: false)
-            : new(literals, PreparedMultiLiteralKind.ExactEarliest, default, default, default, exact, default, default);
-    }
-
     public PreparedMultiLiteralSearch(PreparedLiteralSetSearch search)
     {
         if (search.SearchData.Buckets.Length == 0)

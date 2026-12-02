@@ -74,7 +74,7 @@ internal readonly struct Utf8SearchPlan
         if (!_prefilterSharesCandidate)
             _requiredPrefilter = CreateRequiredPrefilter(requiredPrefilterLiteralUtf8, requiredPrefilterAlternateLiteralsUtf8, budget);
         if (scalarProgram is not null && Utf8SliceRunner.PrepareAlignedDelimiterAlternatives(
-            scalarProgram, RequiredPrefilterSearcher, budget))
+            scalarProgram, RequiredPrefilterAlternatives, budget))
             AlignedClassDelimiterProgram = scalarProgram;
         TrailingLiteralUtf8 = trailingLiteralUtf8;
         MinRequiredLength = minRequiredLength;
@@ -151,24 +151,28 @@ internal readonly struct Utf8SearchPlan
 
     public Utf8SearchPortfolioKind PortfolioKind { get; }
 
-    private readonly PrefilterStorage? _requiredPrefilter;
+    // Either an independently prepared single needle or the already
+    // admitted byte vectors of a required disjunction.
+    private readonly object? _requiredPrefilter;
     private readonly bool _prefilterSharesCandidate;
-
-    internal static ulong IndependentPrefilterBytes => Math.Max(128ul, Utf8ConstructionBudget.ObjectBytes<PreparedSearcher>());
 
     // The proof applies to these lowered instructions and this searcher's needles.
     internal Utf8SliceProgram? AlignedClassDelimiterProgram { get; }
 
     [UnscopedRef]
-    public ref readonly PreparedSearcher RequiredPrefilterSearcher
+    public ref readonly PreparedSearcher RequiredLiteralSearcher
     {
         get
         {
             if (_prefilterSharesCandidate) return ref PreparedSearcher;
-            if (_requiredPrefilter is { } prefilter) return ref prefilter.Searcher;
+            if (_requiredPrefilter is PrefilterStorage prefilter) return ref prefilter.Searcher;
             return ref s_emptyPrefilter;
         }
     }
+
+    internal byte[][]? RequiredPrefilterAlternatives => _requiredPrefilter as byte[][];
+    internal PreparedSearcherKind RequiredPrefilterKind => RequiredPrefilterAlternatives is not null
+        ? PreparedSearcherKind.MultiLiteral : RequiredLiteralSearcher.Kind;
 
     public Utf8ConfirmationPlan ConfirmationPlan => CreateConfirmationPlan();
 
@@ -204,7 +208,7 @@ internal readonly struct Utf8SearchPlan
 
     public bool HasTrailingLiteralRequirement => TrailingLiteralUtf8 is { Length: > 0 };
 
-    public bool HasRequiredPrefilter => RequiredPrefilterSearcher.HasValue;
+    public bool HasRequiredPrefilter => _prefilterSharesCandidate || _requiredPrefilter is not null;
 
     public bool HasBoundaryRequirements =>
         LeadingBoundary != Utf8BoundaryRequirement.None ||
@@ -286,17 +290,21 @@ internal readonly struct Utf8SearchPlan
         };
     }
 
-    private static PrefilterStorage? CreateRequiredPrefilter(byte[]? literal, byte[][]? literals, Utf8ConstructionBudget budget)
+    private static object? CreateRequiredPrefilter(byte[]? literal, byte[][]? literals, Utf8ConstructionBudget budget)
     {
-        PreparedSearcher searcher;
         if (literal is not null)
-            searcher = new(new PreparedSubstringSearch(literal, ignoreCase: false), ignoreCase: false);
-        else if (literals is not null)
-            searcher = new(PreparedMultiLiteralSearch.PrepareRequiredExact(literals));
-        else
-            return null;
-
-        return budget.AllocateObject(searcher, static value => new PrefilterStorage(value));
+        {
+            var searcher = new PreparedSearcher(new PreparedSubstringSearch(literal, ignoreCase: false), ignoreCase: false);
+            return budget.AllocateObject(searcher, static value => new PrefilterStorage(value));
+        }
+        if (literals is null) return null;
+        // An empty member makes the entire disjunction unconditional.
+        foreach (var needle in literals)
+        {
+            budget.Checkpoint();
+            if (needle.Length == 0) return null;
+        }
+        return literals;
     }
 
     internal static Utf8AlternateLiteralOverlapKind GetLiteralOverlap(byte[][]? literals)

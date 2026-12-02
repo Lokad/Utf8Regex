@@ -25,7 +25,7 @@ public sealed class Utf8ControlledRequiredLiteralTests
                 MaxResultBytes = 1
             }
         });
-        Assert.True(regex.Inspection.SearchPlan.RequiredPrefilterSearcher.HasValue);
+        Assert.True(regex.Inspection.SearchPlan.HasRequiredPrefilter);
         var input = Encoding.UTF8.GetBytes(new string('a', 100000));
         if (count) Assert.Equal(0, regex.Count(input));
         else Assert.False(regex.IsMatch(input));
@@ -97,7 +97,7 @@ public sealed class Utf8ControlledRequiredLiteralTests
             ResourcePolicy = new() { MaxDepth = 4096 }
         });
         var input = Encoding.UTF8.GetBytes(text);
-        Assert.True(regex.Inspection.SearchPlan.RequiredPrefilterSearcher.HasValue);
+        Assert.True(regex.Inspection.SearchPlan.HasRequiredPrefilter);
         Assert.True(regex.IsMatch(input));
         Assert.Equal(1, regex.Count(input));
         var range = regex.Match(input, start, []);

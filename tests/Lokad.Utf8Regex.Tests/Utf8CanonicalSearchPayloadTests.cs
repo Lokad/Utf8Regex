@@ -1,6 +1,7 @@
 using System.Text;
 using System.Text.RegularExpressions;
 using Lokad.Utf8Regex.Internal;
+using Lokad.Utf8Regex.Internal.Execution;
 using Lokad.Utf8Regex.Internal.Planning;
 using Lokad.Utf8Regex.Internal.Search;
 
@@ -58,17 +59,26 @@ public sealed class Utf8CanonicalSearchPayloadTests
             var facts = Fallback(literals);
             using var owner = new Utf8ConstructionScope(0, ulong.MaxValue, ulong.MaxValue);
             var plan = Utf8SearchPlan.Prepare(facts);
-            ref readonly var searcher = ref plan.RequiredPrefilterSearcher;
-            Assert.Equal(PreparedSearcherKind.MultiLiteral, searcher.Kind);
-            Assert.Same(literals, searcher.ExactMultiLiterals);
-            Assert.Equal(0, searcher.FindFirst(literals[0]));
+            Assert.Equal(PreparedSearcherKind.MultiLiteral, plan.RequiredPrefilterKind);
+            Assert.Same(literals, plan.RequiredPrefilterAlternatives);
+            var invocation = Utf8SliceInvocation.CreateExclusive(Utf8ExecutionLimits.Unlimited, Regex.InfiniteMatchTimeout, default);
+            Assert.Equal(Utf8ExecutionLimitKind.None, Utf8SearchExecutor.TryFindRequiredFamily(
+                plan.RequiredPrefilterAlternatives!, literals[0], 0, ref invocation, out var match, out var found));
+            Assert.True(found);
+            Assert.Equal(0, match.Index);
             Assert.False(plan.HasPreparedSearcher);
-            var retained = Math.Max(128UL, Utf8ConstructionBudget.ObjectBytes<PreparedMultiLiteralSearch>()) +
-                Utf8SearchPlan.IndependentPrefilterBytes;
-            Assert.Equal(retained, owner.Budget.ReservedBytes);
-            Assert.Equal(retained, owner.Budget.PeakBytes);
+            Assert.Equal(0ul, owner.Budget.ReservedBytes);
+            Assert.Equal(0ul, owner.Budget.PeakBytes);
             Assert.Equal(0ul, owner.Budget.Depth);
         }
+    }
+
+    [Fact]
+    public void EmptyRequiredFamilyMemberMakesThePrefilterUnconditional()
+    {
+        var plan = Utf8SearchPlan.Prepare(Fallback(Bytes("word", "")));
+        Assert.False(plan.HasRequiredPrefilter);
+        Assert.Null(plan.RequiredPrefilterAlternatives);
     }
 
     [Fact]

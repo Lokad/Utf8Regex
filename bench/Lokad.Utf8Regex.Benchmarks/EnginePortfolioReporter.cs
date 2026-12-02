@@ -64,7 +64,7 @@ internal static class EnginePortfolioReporter
                 Console.WriteLine(
                     $"{benchmarkCase.Id} | Engine={context.Utf8Regex.Inspection.CompiledEngineKind} | " +
                     $"Exec={diagnostics.ExecutionKind} | Search={diagnostics.SearchKind} | " +
-                    $"Prefilter={(context.Utf8Regex.Inspection.SearchPlan.RequiredPrefilterSearcher.HasValue ? context.Utf8Regex.Inspection.SearchPlan.RequiredPrefilterSearcher.Kind : "None")}");
+                    $"Prefilter={context.Utf8Regex.Inspection.SearchPlan.RequiredPrefilterKind}");
             }
             catch (Exception ex)
             {

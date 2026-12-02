@@ -69,7 +69,7 @@ public sealed class DotNetPerformanceRouteGuardrailTests
         Assert.Equal(NativeExecutionKind.FallbackRegex, regex.Inspection.ExecutionKind);
         Assert.Equal(Utf8CompiledEngineKind.FallbackRegex, regex.Inspection.CompiledEngineKind);
         Assert.True(regex.Inspection.SearchPlan.HasRequiredPrefilter);
-        Assert.Equal(PreparedSearcherKind.ExactLiteral, regex.Inspection.SearchPlan.RequiredPrefilterSearcher.Kind);
+        Assert.Equal(PreparedSearcherKind.ExactLiteral, regex.Inspection.SearchPlan.RequiredLiteralSearcher.Kind);
         var match = regex.Match("😀 # noqa: A123, B456"u8);
         Assert.True(match.Success); Assert.Equal(5, match.StartOffsetInBytes);
         Assert.Equal(1, regex.Count("😀 # noqa: A123, B456"u8));
