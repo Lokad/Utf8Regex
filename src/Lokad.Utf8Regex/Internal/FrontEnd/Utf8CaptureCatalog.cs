@@ -19,10 +19,13 @@ internal sealed class Utf8CaptureCatalog
 
     // These fixed catalogs are borrowed by the program and published results.
     // All consumers treat the number and name arrays as read-only.
-    private static readonly Utf8CaptureCatalog s_wholeMatch = new(
-        new([0], ["0"], null, null, false, false, false, null));
-    private static readonly Utf8CaptureCatalog s_oneUnnamed = new(
-        new([0, 1], ["0", "1"], null, null, false, false, false, null));
+    private static readonly Utf8CaptureCatalog[] s_smallUnnamed =
+    [
+        new(new([0], ["0"], null, null, false, false, false, null)),
+        new(new([0, 1], ["0", "1"], null, null, false, false, false, null)),
+        new(new([0, 1, 2], ["0", "1", "2"], null, null, false, false, false, null)),
+        new(new([0, 1, 2, 3], ["0", "1", "2", "3"], null, null, false, false, false, null)),
+    ];
 
     private Utf8CaptureCatalog(ConstructionState state)
     {
@@ -40,7 +43,7 @@ internal sealed class Utf8CaptureCatalog
         bool hasReferencedCaptures, out int[] definitionNumbers)
     {
         definitionNumbers = [];
-        var fixedCatalog = definitions.IsEmpty && !hasReferencedCaptures && (uint)unnamedCount <= 1;
+        var fixedCatalog = definitions.IsEmpty && !hasReferencedCaptures && (uint)unnamedCount < (uint)s_smallUnnamed.Length;
         using var scope = fixedCatalog && Utf8ConstructionScope.IsActive ? null : Utf8ConstructionScope.Enter();
         var budget = Utf8ConstructionScope.CurrentBudget;
         budget.EnterDepth();
@@ -50,7 +53,7 @@ internal sealed class Utf8CaptureCatalog
             {
                 budget.Checkpoint();
                 scope?.Complete();
-                return unnamedCount == 0 ? s_wholeMatch : s_oneUnnamed;
+                return s_smallUnnamed[unnamedCount];
             }
 
             // The common unnamed-only catalog needs no scratch collections.

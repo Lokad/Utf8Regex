@@ -103,6 +103,8 @@ public sealed class Utf8CaptureCatalogAdmissionTests
     [Theory]
     [InlineData(0)]
     [InlineData(1)]
+    [InlineData(2)]
+    [InlineData(3)]
     public void FixedCatalogsBorrowReadOnlyMetadataAcrossOwners(int unnamed)
     {
         Utf8CaptureCatalog catalog;
@@ -111,8 +113,9 @@ public sealed class Utf8CaptureCatalogAdmissionTests
             catalog = Utf8CaptureCatalog.Create(unnamed, [], false, out _);
             Assert.Equal(0ul, original.Budget.ReservedBytes);
         }
-        Assert.Equal(unnamed == 0 ? [0] : new[] { 0, 1 }, catalog.GroupNumbers);
-        Assert.Equal(unnamed == 0 ? ["0"] : new[] { "0", "1" }, catalog.GroupNames);
+        Assert.Equal(Enumerable.Range(0, unnamed + 1), catalog.GroupNumbers);
+        Assert.Equal(Enumerable.Range(0, unnamed + 1).Select(slot => slot.ToString(System.Globalization.CultureInfo.InvariantCulture)),
+            catalog.GroupNames);
         Assert.False(catalog.HasSharedCaptureDeclarations);
         using var owner = Utf8ConstructionScope.Enter();
         Assert.Same(catalog, Utf8CaptureCatalog.Create(unnamed, [], false, out _));
