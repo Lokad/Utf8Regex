@@ -34,10 +34,13 @@ internal static class Utf8OwnedFindOptimizations
             finally { budget.LeaveDepth(); }
         }
 
-        // A typical parsed root is group zero around a flat sequence. Keep
-        // those two frames local and admit storage when a third is needed.
+        // Keep the root, flat sequence and one nested repeat/sequence local.
+        // Deeper traversals continue in admitted, growable storage.
+        const int localFrameCount = 4;
         var root = new WidthFrame(node);
         WidthFrame firstChild = default;
+        WidthFrame secondChild = default;
+        WidthFrame thirdChild = default;
         Utf8ConstructionFrames<WidthFrame>? continuations = null;
         var index = 0;
         (Utf8TreeNode Node, int Distance)? fixedLiteral = null;
@@ -56,7 +59,7 @@ internal static class Utf8OwnedFindOptimizations
             while (true)
             {
                 budget.Checkpoint();
-                ref var frame = ref CurrentFrame(index, ref root, ref firstChild, continuations);
+                ref var frame = ref CurrentFrame(index, ref root, ref firstChild, ref secondChild, ref thirdChild, continuations);
                 if (frame.NextChild < frame.Node.ChildCount)
                 {
                     var child = frame.Node.Child(frame.NextChild++);
@@ -78,10 +81,10 @@ internal static class Utf8OwnedFindOptimizations
                     else
                     {
                         if (startsPrefixAtom) prefixAtom = index + 1;
-                        if (index == 0)
+                        if (index + 1 < localFrameCount)
                         {
                             budget.EnterDepth();
-                            firstChild = new(child);
+                            CurrentFrame(index + 1, ref root, ref firstChild, ref secondChild, ref thirdChild, continuations) = new(child);
                         }
                         else if (continuations is { } frames) frames.Push(new(child));
                         else continuations = Utf8ConstructionFrames<WidthFrame>.Create(budget, new(child));
@@ -97,9 +100,9 @@ internal static class Utf8OwnedFindOptimizations
                     ObservePrefixAtom(frame.Node, width);
                 }
                 if (index == 0) return (width, fixedLiteral);
-                if (index == 1) budget.LeaveDepth();
+                if (index < localFrameCount) budget.LeaveDepth();
                 else continuations.GetValueOrDefault().Pop();
-                CurrentFrame(--index, ref root, ref firstChild, continuations).AddChild(width, budget);
+                CurrentFrame(--index, ref root, ref firstChild, ref secondChild, ref thirdChild, continuations).AddChild(width, budget);
             }
         }
         finally
@@ -107,10 +110,10 @@ internal static class Utf8OwnedFindOptimizations
             try { continuations?.Dispose(); }
             finally
             {
-                if (index != 0) budget.LeaveDepth();
-                budget.LeaveDepth();
+                for (var level = 0; level <= index && level < localFrameCount; level++)
+                    budget.LeaveDepth();
                 // The result borrows the tree. Restore the spill descriptor's
-                // loan after leaving both local frames.
+                // loan after leaving all local frames.
                 if (construction is null && continuations.HasValue)
                     budget.Rollback(slots, bytes, depth);
             }
@@ -133,10 +136,12 @@ internal static class Utf8OwnedFindOptimizations
     }
 
     private static ref WidthFrame CurrentFrame(int index, ref WidthFrame root, ref WidthFrame firstChild,
-        Utf8ConstructionFrames<WidthFrame>? continuations)
+        ref WidthFrame secondChild, ref WidthFrame thirdChild, Utf8ConstructionFrames<WidthFrame>? continuations)
     {
         if (index == 0) return ref root;
         if (index == 1) return ref firstChild;
+        if (index == 2) return ref secondChild;
+        if (index == 3) return ref thirdChild;
         return ref continuations.GetValueOrDefault().Peek();
     }
 

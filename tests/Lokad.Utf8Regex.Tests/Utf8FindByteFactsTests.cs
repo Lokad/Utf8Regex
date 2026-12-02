@@ -522,7 +522,7 @@ public sealed class Utf8FindByteFactsTests
     [InlineData(0)] [InlineData(1)]
     public void NestedFixedLiteralProofRestoresItsParentAfterAdmissionFailure(int denial)
     {
-        var node = Utf8OwnedTreeParser.TryParse("ab(?:cd|efgh)ijk", RegexOptions.None)!.Root;
+        var node = Utf8OwnedTreeParser.TryParse("((ab(?:cd|efgh)ijk))", RegexOptions.None)!.Root;
         using var owner = new Utf8ConstructionScope(0, denial == 0 ? 48ul : ulong.MaxValue,
             denial == 1 ? 0ul : ulong.MaxValue);
         var parent = owner.Budget.AllocateArray<byte>(1, false);

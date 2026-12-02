@@ -34,7 +34,7 @@ public sealed class Utf8PreparationFrameAdmissionTests
     [MemberData(nameof(RootDenials))]
     public void PreparationDenialRestoresTheEnclosingOwner(int route, int denial)
     {
-        var find = FindTree(route == 0 && denial == 0 ? 3 : 0);
+        var find = FindTree(route == 0 && denial == 0 ? 5 : 0);
         using var owner = new Utf8ConstructionScope(ulong.MaxValue, denial == 0 ? 128ul : ulong.MaxValue,
             denial == 1 ? 0ul : ulong.MaxValue);
         var parent = owner.Budget.AllocateObject(17, static value => new ParentValue(value));
@@ -134,7 +134,7 @@ public sealed class Utf8PreparationFrameAdmissionTests
     [InlineData(0)] [InlineData(1)]
     public void SuccessfulPreparationKeepsRetainedPayloadLoansUntilOwnerCloses(int route)
     {
-        var find = FindTree(3);
+        var find = FindTree(5);
         using var owner = new Utf8ConstructionScope(ulong.MaxValue, ulong.MaxValue, ulong.MaxValue);
         var parent = owner.Budget.AllocateObject(17, static value => new ParentValue(value));
         var checkpoint = owner.Budget.ReservedBytes;

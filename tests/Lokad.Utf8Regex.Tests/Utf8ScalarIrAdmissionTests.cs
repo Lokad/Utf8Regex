@@ -180,7 +180,7 @@ public sealed class Utf8ScalarIrAdmissionTests
     [InlineData(0ul)] [InlineData(48ul)]
     public void RejectedCompositePreparationFrameAcquiresNoStorage(ulong maximumBytes)
     {
-        var root = Utf8OwnedTreeParser.TryParse("ab(?:cd|efgh)ijk", RegexOptions.None)!.Root;
+        var root = Utf8OwnedTreeParser.TryParse("((ab(?:cd|efgh)ijk))", RegexOptions.None)!.Root;
         using var scope = new Utf8ConstructionScope(Utf8ConstructionScope.DefaultInstructionCapacity, maximumBytes);
         var failure = Assert.Throws<Utf8ResourceLimitExceededException>(() => Utf8OwnedFindOptimizations.MeasureByteFacts(root, selectFixedLiteral: false).Width);
         Assert.Equal(Utf8ResourceLimitKind.ConstructionBytes, failure.ResourceKind);
