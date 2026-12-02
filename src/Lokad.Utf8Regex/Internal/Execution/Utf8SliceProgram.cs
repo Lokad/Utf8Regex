@@ -2230,6 +2230,23 @@ internal static class Utf8SliceLowerer
                 EmitLiteral(term.Ch, term.MatchCaseInsensitive);
                 return true;
             }
+            if (term.Kind is Utf8TreeNodeKind.Boundary or Utf8TreeNodeKind.NonBoundary or
+                Utf8TreeNodeKind.ECMABoundary or Utf8TreeNodeKind.NonECMABoundary)
+            {
+                Budget.Checkpoint();
+                Budget.EnterDepth();
+                try
+                {
+                    Budget.Checkpoint();
+                    var positive = term.Kind is Utf8TreeNodeKind.Boundary or Utf8TreeNodeKind.ECMABoundary;
+                    var wordKind = term.Kind is Utf8TreeNodeKind.Boundary or Utf8TreeNodeKind.NonBoundary
+                        ? Utf8SliceWordKind.Unicode : Utf8SliceWordKind.Ecma;
+                    Emit(new Utf8SliceInstruction(Utf8SliceInstructionKind.Boundary, positive ? 1 : 0, (int)wordKind, 0, 0));
+                    canMatchEmpty = true;
+                    return !Failed;
+                }
+                finally { Budget.LeaveDepth(); }
+            }
 
             if (term is { Kind: Utf8TreeNodeKind.Set or Utf8TreeNodeKind.Setloop or Utf8TreeNodeKind.Setlazy,
                     ScalarClass: { } scalar })
