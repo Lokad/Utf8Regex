@@ -233,8 +233,13 @@ internal static class Utf8OwnedTreeSliceLowerer
             }
             else if (node is { Kind: Utf8TreeNodeKind.Loop, M: 2 or 3 } && node.M == node.N)
             {
-                // Let the repeat's own emission proof reserve space for unrolling.
-                instructions = MaxStreamedInstructionReservation + 1;
+                var bodyInstructions = 0;
+                if (!CanStream(body, budget, depth - 1, ref remaining, ref bodyInstructions, out _))
+                    return false;
+                // Small fixed bodies may emit copies or lower to one body
+                // with a counter header, back edge, and exit.
+                instructions += Math.Max(node.M * bodyInstructions, bodyInstructions + 3);
+                return true;
             }
             else return false;
             return CanStream(body, budget, depth - 1, ref remaining, ref instructions, out _);
