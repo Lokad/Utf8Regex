@@ -328,9 +328,20 @@ internal sealed class Utf8SliceCategoryTable
         }
     }
 
-    internal static Utf8SliceCategoryTable ForCategoryMask(uint mask) =>
-        Utf8ConstructionScope.CurrentBudget.AllocateObject(mask,
-            static value => new Utf8SliceCategoryTable(value, [], null, null));
+    internal static Utf8SliceCategoryTable ForCategoryMask(uint mask)
+    {
+        var budget = Utf8ConstructionScope.CurrentBudget;
+        var shared = mask switch
+        {
+            Utf8SliceScalarClasses.WordCategories => UnicodeWord,
+            1u << (int)UnicodeCategory.DecimalDigitNumber => UnicodeDigit,
+            _ => null,
+        };
+        if (shared is null)
+            return budget.AllocateObject(mask, static value => new Utf8SliceCategoryTable(value, [], null, null));
+        budget.Checkpoint();
+        return shared;
+    }
 
     internal static Utf8SliceCategoryTable ForScalarRanges(int[] ranges)
     {
