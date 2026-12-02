@@ -3641,12 +3641,14 @@ internal static class Utf8OwnedTreeParser
         _ => false,
     };
 
-    // Finalization keeps the ordinary root and body local.
+    // Finalization keeps the ordinary root and two nested compounds local.
     // Depth is admitted even when a frame needs no heap storage.
     private struct FinalizationFrames(Utf8ConstructionBudget budget)
     {
+        private const int LocalCount = 3;
         private (Utf8TreeNode Node, int NextChild) _root;
         private (Utf8TreeNode Node, int NextChild) _body;
+        private (Utf8TreeNode Node, int NextChild) _nested;
         private Utf8ConstructionFrames<(Utf8TreeNode Node, int NextChild)>? _spill;
 
         internal int Count { get; private set; }
@@ -3655,37 +3657,40 @@ internal static class Utf8OwnedTreeParser
         {
             if (frames.Count == 1) return ref frames._root;
             if (frames.Count == 2) return ref frames._body;
+            if (frames.Count == LocalCount) return ref frames._nested;
             return ref frames._spill.GetValueOrDefault().Peek();
         }
 
         internal void Push(Utf8TreeNode node)
         {
-            if (Count < 2)
+            if (Count < LocalCount)
             {
                 budget.EnterDepth();
                 if (Count == 0) _root = (node, 0);
-                else _body = (node, 0);
+                else if (Count == 1) _body = (node, 0);
+                else _nested = (node, 0);
             }
             else if (_spill is { } spill)
             {
                 // Retain the doubling boundaries of the total extent.
                 var capacity = spill.Count == spill.Capacity
-                    ? (int)Math.Min(2L * spill.Capacity + 2, budget.AvailableArrayCapacity<(Utf8TreeNode, int)>())
+                    ? (int)Math.Min(2L * spill.Capacity + LocalCount, budget.AvailableArrayCapacity<(Utf8TreeNode, int)>())
                     : 0;
                 spill.Push((node, 0), capacity);
             }
             else
-                _spill = Utf8ConstructionFrames<(Utf8TreeNode Node, int NextChild)>.Create(budget, (node, 0), initialCapacity: 2);
+                _spill = Utf8ConstructionFrames<(Utf8TreeNode Node, int NextChild)>.Create(budget, (node, 0), initialCapacity: 1);
             Count++;
         }
 
         internal void Pop()
         {
-            if (Count > 2) _spill.GetValueOrDefault().Pop();
+            if (Count > LocalCount) _spill.GetValueOrDefault().Pop();
             else
             {
                 if (Count == 1) _root = default;
-                else _body = default;
+                else if (Count == 2) _body = default;
+                else _nested = default;
                 budget.LeaveDepth();
             }
             Count--;
