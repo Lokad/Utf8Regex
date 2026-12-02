@@ -1013,8 +1013,8 @@ internal static class Utf8OwnedTreeParser
 
         static bool ParseClass(ref ParserState state, out Utf8TreeNode? node)
         {
-            // A short sequence of unescaped ASCII members can publish its
-            // half-open class data without mutable segment or category buffers.
+            // Short ASCII ranges and one fixed Unicode shorthand can publish
+            // their class data without mutable segment or category buffers.
             if ((state.Options & RegexOptions.IgnoreCase) == 0)
             {
                 var start = state.Position + 1;
@@ -1091,6 +1091,7 @@ internal static class Utf8OwnedTreeParser
                 const int maxMembers = 8;
                 var pattern = state.Pattern;
                 Span<(int Low, int High)> ranges = stackalloc (int, int)[maxMembers];
+                ReadOnlySpan<int> predicates = default;
                 var count = 0;
                 if (firstEnd != 0) ranges[count++] = (firstLow, firstEnd);
                 var cursor = end;
@@ -1102,11 +1103,19 @@ internal static class Utf8OwnedTreeParser
                     if (low >= 128) return null;
                     if (low == '\\')
                     {
-                        // Only two-unit literal escapes belong in this probe.
-                        // Set escapes, encoded ranges and their diagnostics
-                        // remain with the general class scanner.
-                        if (cursor >= pattern.Length ||
-                            pattern[cursor] is not ('a' or 'b' or 'e' or 'f' or 'n' or 'r' or 't' or 'v' or
+                        if (cursor >= pattern.Length) return null;
+                        if (predicates.IsEmpty && (state.Options & RegexOptions.ECMAScript) == 0 &&
+                            Utf8ScalarClass.GetUnicodeShorthand(pattern[cursor]) is { } shorthand)
+                        {
+                            predicates = shorthand.Data[3..];
+                            cursor++;
+                            continue;
+                        }
+
+                        // The remaining candidates are two-unit literal escapes.
+                        // Other set escapes and encoded ranges stay with the
+                        // general scanner and its diagnostics.
+                        if (pattern[cursor] is not ('a' or 'b' or 'e' or 'f' or 'n' or 'r' or 't' or 'v' or
                                 '.' or '[' or ']' or '-' or '+' or '^' or '\\'))
                             return null;
                         var probe = state;
@@ -1140,11 +1149,11 @@ internal static class Utf8OwnedTreeParser
                     }
                     ranges[position] = (low, high + 1);
                 }
-                if (count == 0 || cursor == pattern.Length) return null;
+                if (count == 0 && predicates.IsEmpty || cursor == pattern.Length) return null;
 
-                Span<int> data = stackalloc int[3 + maxMembers * 2];
+                Span<int> data = stackalloc int[3 + maxMembers * 2 + predicates.Length];
                 data[0] = negated ? 1 : 0;
-                data[2] = 0;
+                data[2] = predicates.Length;
                 var length = 3;
                 foreach (var range in ranges[..count])
                 {
@@ -1160,8 +1169,9 @@ internal static class Utf8OwnedTreeParser
                 }
                 data[1] = length - 3;
                 Utf8ConstructionScope.Checkpoint();
+                predicates.CopyTo(data[length..]);
                 end = cursor;
-                return Utf8ScalarClass.Create(data[..length]);
+                return Utf8ScalarClass.Create(data[..(length + predicates.Length)]);
             }
         }
 
