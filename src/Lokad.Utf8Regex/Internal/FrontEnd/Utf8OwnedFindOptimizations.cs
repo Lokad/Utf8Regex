@@ -342,7 +342,7 @@ internal static class Utf8OwnedFindOptimizations
     private static int CapMinimum(long value) => value > int.MaxValue ? int.MaxValue : (int)value;
     private static int? CapMaximum(long value) => value > int.MaxValue ? null : (int)value;
 
-    private static ByteWidth Repeat(ByteWidth body, int minimum, int maximum)
+    internal static ByteWidth Repeat(ByteWidth body, int minimum, int maximum)
     {
         if (minimum < 0 || maximum < minimum) return new(0, null);
         return new(CapMinimum((long)body.Minimum * minimum), maximum == 0 || body.Maximum == 0 ? 0 :

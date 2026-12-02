@@ -2230,6 +2230,41 @@ internal static class Utf8SliceLowerer
                 }
             }
 
+            if (term is { Kind: Utf8TreeNodeKind.Set or Utf8TreeNodeKind.Setloop or Utf8TreeNodeKind.Setlazy,
+                    ScalarClass: { } scalar })
+            {
+                var data = scalar.Data;
+                if (!term.MatchCaseInsensitive && data is [0, > 0, 0, .., <= 128] &&
+                    PrepareOwnedAsciiMask(scalar, arena) is { } mask)
+                {
+                    // A complete projected class consumes exactly one byte.
+                    // Its repeat uses the same bounds as generic measurement.
+                    if (term.Kind == Utf8TreeNodeKind.Set)
+                    {
+                        if (measureWidth) width = new(1, 1);
+                        EmitBoundedAsciiSet(mask);
+                        return true;
+                    }
+                    if (measureWidth) width = Utf8OwnedFindOptimizations.Repeat(new(1, 1), term.M, term.N);
+                    canMatchEmpty = term.M == 0;
+                    return EmitOwnedCounterRepeat(term, null, mask);
+                }
+
+                // A short set with a single shorthand can emit its scalar mask directly.
+                if (data is [_, >= 0 and <= 16, 1 or 10, ..])
+                {
+                    Budget.Checkpoint();
+                    if (Utf8OwnedTreeSliceLowerer.GetUnicodeShorthand(data,
+                            term.MatchCaseInsensitive, arena) is { } shorthand)
+                    {
+                        if (measureWidth) width = new Utf8OwnedFindOptimizations.WidthAccumulator(term.Kind).Complete(term);
+                        if (term.Kind == Utf8TreeNodeKind.Set) return EmitBoundedNode(shorthand);
+                        canMatchEmpty = term.M == 0;
+                        return EmitOwnedCounterRepeat(term, shorthand);
+                    }
+                }
+            }
+
             var measureSubtree = measureWidth && term.ChildCount != 0;
             if (measureWidth && !measureSubtree)
                 width = new Utf8OwnedFindOptimizations.WidthAccumulator(term.Kind).Complete(term);
@@ -2254,36 +2289,6 @@ internal static class Utf8SliceLowerer
                     return !Failed;
                 }
                 finally { Budget.LeaveDepth(); }
-            }
-
-            if (term is { Kind: Utf8TreeNodeKind.Set or Utf8TreeNodeKind.Setloop or Utf8TreeNodeKind.Setlazy,
-                    ScalarClass: { } scalar })
-            {
-                var data = scalar.Data;
-                if (!term.MatchCaseInsensitive && data is [0, > 0, 0, .., <= 128] &&
-                    PrepareOwnedAsciiMask(scalar, arena) is { } mask)
-                {
-                    if (term.Kind == Utf8TreeNodeKind.Set)
-                    {
-                        EmitBoundedAsciiSet(mask);
-                        return true;
-                    }
-                    canMatchEmpty = term.M == 0;
-                    return EmitOwnedCounterRepeat(term, null, mask);
-                }
-
-                // A short set with a single shorthand can emit its scalar mask directly.
-                if (data is [_, >= 0 and <= 16, 1 or 10, ..])
-                {
-                    Budget.Checkpoint();
-                    if (Utf8OwnedTreeSliceLowerer.GetUnicodeShorthand(data,
-                            term.MatchCaseInsensitive, arena) is { } shorthand)
-                    {
-                        if (term.Kind == Utf8TreeNodeKind.Set) return EmitBoundedNode(shorthand);
-                        canMatchEmpty = term.M == 0;
-                        return EmitOwnedCounterRepeat(term, shorthand);
-                    }
-                }
             }
 
             var hasBalancing = false;
