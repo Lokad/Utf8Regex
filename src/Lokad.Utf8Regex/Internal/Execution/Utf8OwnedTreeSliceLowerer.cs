@@ -172,6 +172,7 @@ internal static class Utf8OwnedTreeSliceLowerer
                 Utf8TreeNodeKind.Setloop or Utf8TreeNodeKind.Setlazy or
                     Utf8TreeNodeKind.Oneloop or Utf8TreeNodeKind.Onelazy => 4,
                 Utf8TreeNodeKind.One or Utf8TreeNodeKind.Set or Utf8TreeNodeKind.Nothing or
+                    Utf8TreeNodeKind.Backreference or
                     Utf8TreeNodeKind.Beginning or Utf8TreeNodeKind.Bol or Utf8TreeNodeKind.End or Utf8TreeNodeKind.EndZ or
                     Utf8TreeNodeKind.Eol or Utf8TreeNodeKind.Start or Utf8TreeNodeKind.Boundary or Utf8TreeNodeKind.NonBoundary or
                     Utf8TreeNodeKind.ECMABoundary or Utf8TreeNodeKind.NonECMABoundary => 1,
@@ -182,6 +183,15 @@ internal static class Utf8OwnedTreeSliceLowerer
             return true;
         }
         if (depth == 0) return false;
+        if (node is { Kind: Utf8TreeNodeKind.PositiveLookaround or Utf8TreeNodeKind.NegativeLookaround, ChildCount: 1 } &&
+            node.Child(0) is { Kind: Utf8TreeNodeKind.One or Utf8TreeNodeKind.Set, ChildCount: 0 } assertion)
+        {
+            // A lookbehind contributes only its dispatch entry to this program.
+            // The one-instruction body is compiled with its own Accept.
+            if ((node.Options & RegexOptions.RightToLeft) == 0)
+                instructions += node.Kind == Utf8TreeNodeKind.PositiveLookaround ? 4 : 3;
+            return CanStream(assertion, budget, depth - 1, ref remaining, ref instructions);
+        }
         if (node is { Kind: Utf8TreeNodeKind.Capture, M: > 0, N: < 0, ChildCount: 1 })
         {
             instructions += 2;

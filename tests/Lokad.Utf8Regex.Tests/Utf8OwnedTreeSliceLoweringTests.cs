@@ -102,6 +102,10 @@ public sealed class Utf8OwnedTreeSliceLoweringTests
     [InlineData(@"https?://[^\s/?#]+[^\s?#]*(?:\?[^\s#]*)?")]
     [InlineData(@"A(?<part>Ω[0-9]{1,2}){2}B")]
     [InlineData(@"A(?:foo|b😀){3}B")]
+    [InlineData(@"(?<=\s)[A-Z][a-z]+(?=\s)")]
+    [InlineData(@"(?<!\p{Lu})a(?!b)")]
+    [InlineData(@"(\w)\1")]
+    [InlineData(@"(?<word>\w+):\k<word>(?=\s)")]
     public void StreamedBodiesKeepTheStagedProgramAndByteFacts(string pattern)
     {
         const RegexOptions options = RegexOptions.CultureInvariant;

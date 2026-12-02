@@ -1897,7 +1897,7 @@ internal static class Utf8SliceLowerer
         }
 
         // Eligibility bounds recursion and admits only forward ordinary
-        // sequences, choices, captures, and small repeat subtrees.
+        // sequences, choices, captures, small repeats and single-atom assertions.
         internal bool EmitOwnedNode(Utf8TreeNode node, Utf8CaptureCatalog catalog, Utf8ConstructionArena arena,
             int depth, ref Utf8OwnedFindOptimizations.ByteFacts byteFacts,
             out Utf8OwnedFindOptimizations.ByteWidth nodeWidth, out bool empty)
@@ -1906,7 +1906,8 @@ internal static class Utf8SliceLowerer
             var width = new Utf8OwnedFindOptimizations.WidthAccumulator(node.Kind);
             nodeWidth = default;
             if (measureWidth) byteFacts.Enter(node, depth);
-            if (node.ChildCount == 0 || node.Kind is Utf8TreeNodeKind.Loop or Utf8TreeNodeKind.Lazyloop)
+            if (node.ChildCount == 0 || node.Kind is Utf8TreeNodeKind.Loop or Utf8TreeNodeKind.Lazyloop or
+                Utf8TreeNodeKind.PositiveLookaround or Utf8TreeNodeKind.NegativeLookaround)
             {
                 if (node is { Kind: Utf8TreeNodeKind.Loop or Utf8TreeNodeKind.Lazyloop, M: 0, N: 1, ChildCount: 1 })
                 {
@@ -2245,8 +2246,12 @@ internal static class Utf8SliceLowerer
                 {
                     Budget.Checkpoint();
                     if (!Advance(ref frame, out var request)) return !Failed;
-                    // Shape admission bounds recursion and excludes assertions.
-                    if (!EmitBoundedNode(request.Node)) return false;
+                    // Shape admission bounds recursion and assertion bodies.
+                    if (request.Program)
+                    {
+                        if (!EmitBoundedAssertionBody(request)) return false;
+                    }
+                    else if (!EmitBoundedNode(request.Node)) return false;
                 }
             }
             finally
@@ -2254,6 +2259,21 @@ internal static class Utf8SliceLowerer
                 frame.Scratch?.Dispose();
                 Budget.LeaveDepth();
             }
+        }
+
+        private bool EmitBoundedAssertionBody(EmissionRequest request)
+        {
+            var body = new Lowering(GroupNames, MaintainBalance, MatchCaseInsensitive, request.RightToLeft,
+                CaseBehavior, NonBacktracking, Budget) { CaptureCatalog = CaptureCatalog };
+            try
+            {
+                if (!body.EmitBoundedNode(request.Node)) return false;
+                LastSubprogram = FinishLowering(body, request.Node.Facts.CanMatchEmpty, isRoot: false,
+                    usesInterpretedLazyLoopSemantics: false, usesLiteralClassBracketSyntax: false,
+                    prepareUnbranchedSearch: false, proofCompilation: default);
+                return true;
+            }
+            finally { body.Dispose(); }
         }
 
         private void EmitUnfoldedAsciiRun(object source, int count)
