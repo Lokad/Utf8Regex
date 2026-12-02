@@ -6,11 +6,16 @@ namespace Lokad.Utf8Regex.Internal.Execution;
 
 internal sealed class Utf8PackedNibbleLiteralFamilyCountStrategy
 {
-    private readonly PreparedMultiLiteralCandidatePrefilter _prefilter;
+    private readonly PreparedMultiLiteralPackedNibbleSimdPrefilter _prefilter;
+    private readonly byte[][] _literals;
+    private readonly int _longestLength;
 
-    private Utf8PackedNibbleLiteralFamilyCountStrategy(in PreparedMultiLiteralCandidatePrefilter prefilter)
+    private Utf8PackedNibbleLiteralFamilyCountStrategy(in PreparedMultiLiteralPackedNibbleSimdPrefilter prefilter,
+        byte[][] literals, int longestLength)
     {
         _prefilter = prefilter;
+        _literals = literals;
+        _longestLength = longestLength;
     }
 
     public static bool TryCreate(
@@ -20,7 +25,7 @@ internal sealed class Utf8PackedNibbleLiteralFamilyCountStrategy
         out Utf8PackedNibbleLiteralFamilyCountStrategy? strategy)
     {
         strategy = null;
-        var searchPlan = preparedRegex.SearchPlan;
+        ref readonly var searchPlan = ref preparedRegex.SearchPlan;
         if (preparedRegex.ExecutionKind != NativeExecutionKind.ExactUtf8Literals ||
             (options & RegexOptions.RightToLeft) != 0 ||
             matchTimeout != Regex.InfiniteMatchTimeout ||
@@ -42,13 +47,14 @@ internal sealed class Utf8PackedNibbleLiteralFamilyCountStrategy
         var state = new PreparedMultiLiteralScanState(0, 0, 0);
         while (_prefilter.TryFindNextCandidate(input, ref state, out var candidateIndex))
         {
-            if (!_prefilter.TryGetMatchedLength(input, candidateIndex, out var matchedLength))
+            var remaining = input[candidateIndex..];
+            foreach (var literal in _literals)
             {
-                continue;
+                if (!remaining.StartsWith(literal)) continue;
+                count++;
+                state = new PreparedMultiLiteralScanState(candidateIndex + literal.Length, 0, 0);
+                break;
             }
-
-            count++;
-            state = new PreparedMultiLiteralScanState(candidateIndex + matchedLength, 0, 0);
         }
 
         Utf8SearchDiagnosticsSession.Current?.MarkExecutionRoute(Utf8ExecutionRoute.LiteralFamilyPackedNibbleSimdCount);
@@ -92,7 +98,7 @@ internal sealed class Utf8PackedNibbleLiteralFamilyCountStrategy
         var nextStart = start;
         // The admitted block includes the longest possible overlap. Each
         // candidate start belongs to one block, even across a match.
-        var lookahead = _prefilter.LongestLength - 1;
+        var lookahead = _longestLength - 1;
         while (nextStart <= end - _prefilter.ShortestLength)
         {
             var breach = invocation.CheckInput();
@@ -110,7 +116,7 @@ internal sealed class Utf8PackedNibbleLiteralFamilyCountStrategy
                 breach = invocation.CheckBoundedProgress();
                 if (breach != Utf8ExecutionLimitKind.None) return breach;
                 var remaining = block[relative..];
-                var literals = _prefilter.Literals;
+                var literals = _literals;
                 for (var ordinal = 0; ordinal < literals.Length; ordinal++)
                 {
                     var literal = literals[ordinal];
@@ -151,17 +157,18 @@ internal sealed class Utf8PackedNibbleLiteralFamilyCountStrategy
 
     private static Utf8PackedNibbleLiteralFamilyCountStrategy? Create(byte[][] literals)
     {
-        var prefilter = PreparedMultiLiteralCandidatePrefilter.CreatePackedNibbleSimd(literals);
+        var prefilter = new PreparedMultiLiteralPackedNibbleSimdPrefilter(literals);
         if (!prefilter.HasValue) return null;
 
-        // Keep the full state charge and checkpoint. Pass the prepared value
-        // directly to its owner instead of copying it through a value factory.
+        var longestLength = 0;
+        foreach (var literal in literals) longestLength = Math.Max(longestLength, literal.Length);
         var budget = Utf8ConstructionScope.CurrentBudget;
-        var bytes = Math.Max(128ul, Utf8ConstructionBudget.ObjectBytes<PreparedMultiLiteralCandidatePrefilter>());
+        var bytes = Math.Max(128ul,
+            Utf8ConstructionBudget.ObjectBytes<(PreparedMultiLiteralPackedNibbleSimdPrefilter, byte[][], int)>());
         budget.CheckBytes(bytes);
         budget.Checkpoint();
         budget.ReserveBytes(bytes);
-        try { return new Utf8PackedNibbleLiteralFamilyCountStrategy(in prefilter); }
+        try { return new Utf8PackedNibbleLiteralFamilyCountStrategy(in prefilter, literals, longestLength); }
         catch { budget.ReleaseBytes(bytes); throw; }
     }
 
