@@ -1,4 +1,5 @@
 using System.Text;
+using Lokad.Utf8Regex.Internal.Execution;
 using Lokad.Utf8Regex.Internal.Planning;
 namespace Lokad.Utf8Regex.Internal.FrontEnd;
 
@@ -21,7 +22,7 @@ internal static class Utf8FrontEndSearchAnalyzer
 
     internal static Utf8SearchFacts AnalyzeTree(Utf8OwnedRegexTree tree, RegexOptions options, Utf8ConstructionBudget budget,
         Utf8OwnedFindOptimizations.ByteWidth width, (Utf8TreeNode Node, int Distance)? fixedLiteral,
-        (Utf8TreeNode? Literal, int Length)? requiredLeaf = null)
+        (Utf8TreeNode? Literal, int Length)? requiredLeaf = null, Utf8SliceProgram? program = null)
     {
         var root = tree.Root;
         var invariantIgnoreCase = UsesInvariantIgnoreCase(options);
@@ -68,6 +69,13 @@ internal static class Utf8FrontEndSearchAnalyzer
 
         var leadingLiteral = Utf8OwnedFindOptimizations.TryExtractLeadingLiteral(root, budget);
         var hasAsciiLeadingLiteral = leadingLiteral is { Length: > 0 } && IsAscii(leadingLiteral);
+        // A choice at instruction zero cannot start a linear class window or
+        // a repeat-prefix proof. Without a leading search or a single required
+        // needle to share, there is no consumer for an interior literal.
+        if (!hasAsciiLeadingLiteral && prefixes is null && requiredLiteral is null &&
+            program is { RightToLeft: false, IsNonBacktracking: false,
+                Instructions: [{ Kind: Utf8SliceInstructionKind.Fork, B: 0 }, ..] })
+            return facts;
         var candidate = hasAsciiLeadingLiteral ? budget.EncodeUtf8(leadingLiteral!)
             : SelectAsciiCandidateLiteral(root, prefixes, budget);
         if (candidate.Length != 0)
