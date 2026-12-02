@@ -60,8 +60,8 @@ internal readonly struct Utf8SearchPlan
         }
         // The packed boundary search handles long input. Its remaining routes
         // need only the exact verifier for priority, short input, and aliases.
-        var multiLiteral = executionKind == NativeExecutionKind.ExactUtf8Literals && BoundaryFamilyCounter is not null
-            ? PreparedMultiLiteralSearch.PrepareDirectExact(alternateLiteralsUtf8!)
+        var multiLiteral = executionKind == NativeExecutionKind.ExactUtf8Literals && BoundaryFamilyCounter is { } boundaryCounter
+            ? PreparedMultiLiteralSearch.PrepareDirectExact(alternateLiteralsUtf8!, boundaryCounter.FirstBytes)
             : CreateMultiLiteralSearch(kind, alternateLiteralsUtf8);
         PreparedSearcher = CreatePreparedSearcher(kind, literalSearch, multiLiteral);
         ref readonly var multiLiteralSearch = ref PreparedSearcher.MultiLiteralSearch;

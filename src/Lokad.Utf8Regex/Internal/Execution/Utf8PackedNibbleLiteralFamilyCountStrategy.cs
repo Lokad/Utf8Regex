@@ -10,6 +10,8 @@ internal sealed class Utf8PackedNibbleLiteralFamilyCountStrategy
     private readonly byte[][] _literals;
     private readonly int _longestLength;
 
+    internal PreparedByteSearch FirstBytes => _prefilter.Search;
+
     private Utf8PackedNibbleLiteralFamilyCountStrategy(in PreparedMultiLiteralPackedNibbleSimdPrefilter prefilter,
         byte[][] literals, int longestLength)
     {

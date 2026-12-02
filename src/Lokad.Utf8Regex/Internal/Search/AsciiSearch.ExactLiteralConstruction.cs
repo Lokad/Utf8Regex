@@ -7,7 +7,8 @@ internal static partial class AsciiSearch
 
     // Small-family verification uses literal/discriminator maps and full literal
     // equality. It has no consumer for prefix copies or second-byte membership.
-    internal static AsciiExactLiteralSearchData CreateExactLiteralSearchData(byte[][] literals, bool fullMetadata)
+    internal static AsciiExactLiteralSearchData CreateExactLiteralSearchData(byte[][] literals, bool fullMetadata,
+        PreparedByteSearch? packedFirstBytes = null)
     {
         if (literals.Length == 0) return new(PreparedByteSearch.FromOwnedValues([], null), [], [], int.MaxValue, 0);
         using var scope = Utf8ConstructionScope.Enter();
@@ -86,7 +87,8 @@ internal static partial class AsciiSearch
             var map = budget.AllocateArray<int>(256, false);
             budget.Checkpoint();
             indexByByte.CopyTo(map);
-            var result = new AsciiExactLiteralSearchData(PreparedByteSearch.Create(firstBytes[..distinct]), buckets, map, shortest, longest);
+            var firstByteSearch = packedFirstBytes ?? PreparedByteSearch.Create(firstBytes[..distinct]);
+            var result = new AsciiExactLiteralSearchData(firstByteSearch, buckets, map, shortest, longest);
             scope.Complete();
             return result;
         }

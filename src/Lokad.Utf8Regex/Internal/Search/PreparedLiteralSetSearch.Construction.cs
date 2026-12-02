@@ -6,8 +6,9 @@ internal readonly partial struct PreparedLiteralSetSearch
         PreparedMultiLiteralTrieSearch trie, PreparedLiteralSetStrategy strategy)
     { SearchData = data; UniqueAnchor = anchor; MultiLiteral = trie; Strategy = strategy; }
 
-    // A supplied trie was built from these literals in their original order.
-    public PreparedLiteralSetSearch(byte[][] literals, in PreparedMultiLiteralTrieSearch preparedTrie = default)
+    // Supplied search data was built from these literals in their original order.
+    public PreparedLiteralSetSearch(byte[][] literals, in PreparedMultiLiteralTrieSearch preparedTrie = default,
+        PreparedByteSearch? packedFirstBytes = null)
     {
         if (literals.Length == 0)
         { this = new(AsciiSearch.CreateExactLiteralSearchData(literals), null, default, PreparedLiteralSetStrategy.Empty); return; }
@@ -16,14 +17,15 @@ internal readonly partial struct PreparedLiteralSetSearch
         budget.EnterDepth();
         try
         {
-            this = Prepare(AsciiSearch.CreateExactLiteralSearchData(literals), literals, preparedTrie, budget);
+            var data = AsciiSearch.CreateExactLiteralSearchData(literals, fullMetadata: true, packedFirstBytes);
+            this = Prepare(data, literals, preparedTrie, packedFirstBytes.HasValue, budget);
             scope.Complete();
         }
         finally { budget.LeaveDepth(); }
     }
 
     private static PreparedLiteralSetSearch Prepare(AsciiExactLiteralSearchData data, byte[][] literals,
-        in PreparedMultiLiteralTrieSearch preparedTrie, Utf8ConstructionBudget budget)
+        in PreparedMultiLiteralTrieSearch preparedTrie, bool hasPackedSearch, Utf8ConstructionBudget budget)
     {
         if (data.Buckets.Length == 1)
         {
@@ -43,6 +45,10 @@ internal readonly partial struct PreparedLiteralSetSearch
             singles &= bucket.Literals.Length == 1;
         }
         if (singles) return new(data, null, default, PreparedLiteralSetStrategy.SingleLiteralBuckets);
+        // The packed boundary search already finds candidates on long inputs.
+        // Its short, multi-head fallback only needs the exact first-byte buckets.
+        if (hasPackedSearch && data.Buckets.Length > 1)
+            return new(data, null, default, PreparedLiteralSetStrategy.Bucketed);
         var anchor = CreateUniqueAnchor(data, count, budget);
         if (anchor.HasValue) return new(data, anchor, default, PreparedLiteralSetStrategy.UniqueAnchorByte);
         if (count < MultiLiteralThreshold || data.ShortestLength == 0)
