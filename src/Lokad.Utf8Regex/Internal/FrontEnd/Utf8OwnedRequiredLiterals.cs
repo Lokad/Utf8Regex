@@ -86,11 +86,16 @@ internal static class Utf8OwnedRequiredLiterals
             var (literal, family) = CollectRoot(node);
             if (literal is null && family is null) return default;
             if (family is [var member]) literal = member;
-            // Candidate arrays remain scratch. Copy only the selected family into a
-            // transferred payload, admitting overlap with the still-live candidates.
-            var alternatives = family is { Length: > 1 } ? budget.AllocateArray<byte[]>(family.Length, false) : null;
+            var alternatives = family is { Length: > 1 } ? family : null;
+            if (alternatives is not null)
+            {
+                // Publish the sorted vector with the existing peak admission
+                // for both the selected payload and the live candidate loans.
+                budget.CheckBytes(Utf8ConstructionBudget.ArrayBytes<byte[]>(alternatives.Length));
+                BranchArena().Retain(alternatives);
+            }
             budget.Checkpoint();
-            if (alternatives is not null) family.AsSpan().CopyTo(alternatives);
+            branchArena?.Complete();
             scope.Complete();
             return (literal, alternatives);
         }
