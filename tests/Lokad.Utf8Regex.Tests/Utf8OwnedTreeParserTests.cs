@@ -29,8 +29,7 @@ public sealed class Utf8OwnedTreeParserTests
         foreach (var tree in new[] { text, bytes })
         {
             Assert.NotNull(tree);
-            var set = tree.Root.Child(0).ScalarClass;
-            Assert.NotNull(set);
+            var set = Assert.NotNull(tree.Root.Child(0).ScalarClass);
             Assert.Equal(expected, set.Data.ToArray());
         }
     }

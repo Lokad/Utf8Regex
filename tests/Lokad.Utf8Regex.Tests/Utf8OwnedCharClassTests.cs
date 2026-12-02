@@ -111,9 +111,8 @@ public sealed class Utf8OwnedCharClassTests
             var node = stack.Pop();
             if (node.Kind is Utf8TreeNodeKind.Set or Utf8TreeNodeKind.Setloop or Utf8TreeNodeKind.Setlazy)
             {
-                Assert.NotNull(node.ScalarClass);
                 Assert.Null(node.Str);
-                classes.Add(node.ScalarClass);
+                classes.Add(Assert.NotNull(node.ScalarClass));
             }
             for (var index = 0; index < node.ChildCount; index++) stack.Push(node.Child(index));
         }

@@ -272,7 +272,7 @@ internal static class Utf8OwnedTreeSliceLowerer
         if (node.Kind == Utf8TreeNodeKind.Alternate) instructions += 2 * (node.ChildCount - 1);
         var previousNegatedRepeat = false;
         var countMasks = depth == 4 && node.Kind == Utf8TreeNodeKind.Concatenate && node.ChildCount >= 3;
-        Utf8ScalarClass? previousAscii = null;
+        Utf8ScalarClass previousAscii = default;
         for (var index = 0; index < node.ChildCount; index++)
         {
             var child = node.Child(index);
@@ -290,7 +290,7 @@ internal static class Utf8OwnedTreeSliceLowerer
                     MatchCaseInsensitive: false, ScalarClass: { } ascii } &&
                 ascii.Data is [0, > 0 and <= 16, 0, .., <= 128])
             {
-                if (previousAscii is null || !ascii.Data.SequenceEqual(previousAscii.Data)) setMasks++;
+                if (!ascii.Data.SequenceEqual(previousAscii.Data)) setMasks++;
                 previousAscii = ascii;
             }
         }

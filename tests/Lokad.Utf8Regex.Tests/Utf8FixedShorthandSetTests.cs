@@ -18,7 +18,7 @@ public sealed class Utf8FixedShorthandSetTests
         foreach (var negated in new[] { false, true })
         foreach (var foldCase in new[] { false, true })
         {
-            var data = Utf8ScalarClass.GetUnicodeShorthand(categoryNegated ? char.ToUpperInvariant(shorthand) : shorthand)!.Data.ToArray();
+            var data = Utf8ScalarClass.GetUnicodeShorthand(categoryNegated ? char.ToUpperInvariant(shorthand) : shorthand)!.Value.Data.ToArray();
             data[0] = negated ? 1 : 0;
             var options = foldCase ? RegexOptions.IgnoreCase : RegexOptions.None;
             var node = Utf8TreeNode.Create(Utf8TreeNodeKind.Set, options, Utf8ScalarClass.Create(data));

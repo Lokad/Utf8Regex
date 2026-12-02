@@ -8,7 +8,7 @@ namespace Lokad.Utf8Regex.Internal.FrontEnd;
 /// ordered by start, then predicates. Counts and endpoints are full integers.
 /// U+110000 is the exclusive upper bound. No subject is interpreted as UTF-16 units.
 /// </summary>
-internal sealed class Utf8ScalarClass
+internal readonly struct Utf8ScalarClass
 {
     internal const int RangePredicateCode = 101;
     private const int DecimalDigit = (int)UnicodeCategory.DecimalDigitNumber + 1;
@@ -24,13 +24,13 @@ internal sealed class Utf8ScalarClass
     private static readonly Utf8ScalarClass s_space = new([0, 0, 1, 100]);
     private static readonly Utf8ScalarClass s_nonSpace = new([0, 0, 1, -100]);
 
-    private readonly int[] _data;
+    private readonly int[]? _data;
 
     private Utf8ScalarClass(int[] data) => _data = data;
 
     internal ReadOnlySpan<int> Data => _data;
-
-    internal static ulong ObjectBytes => Utf8ConstructionBudget.ObjectBytes<int[]>();
+    internal object? Payload => _data;
+    internal static Utf8ScalarClass? FromPayload(object? payload) => payload is int[] data ? new(data) : null;
 
     internal static Utf8ScalarClass? GetUnicodeShorthand(char head) => head switch
     {
@@ -58,12 +58,12 @@ internal sealed class Utf8ScalarClass
 
     internal Utf8SliceNode.SetNode? TryGetInvariantLiteralSet()
     {
-        if (_data.Length < 7) return null;
+        if (_data is not { Length: >= 7 } data) return null;
         // The first endpoint of a sorted ASCII-letter fiber is its uppercase letter.
-        var index = _data[3] - 'A';
+        var index = data[3] - 'A';
         if ((uint)index >= 26) return null;
         ref readonly var entry = ref InvariantAsciiLiterals.Entries[index];
-        return ReferenceEquals(this, entry.Definition) ? entry.Set : null;
+        return ReferenceEquals(data, entry.Definition._data) ? entry.Set : null;
     }
 
     internal static Utf8SliceNode.SetNode? GetInvariantAsciiLiteralSet(byte value)
@@ -82,7 +82,7 @@ internal sealed class Utf8ScalarClass
             [0, 2, 0, 'a', 'z' + 1] => FixedAsciiClasses.Lower,
             [0, 4, 0, 'A', 'Z' + 1, 'a', 'z' + 1] => FixedAsciiClasses.Letters,
             [0, 6, 0, '0', '9' + 1, 'A', 'Z' + 1, 'a', 'z' + 1] => FixedAsciiClasses.Alphanumeric,
-            _ => default,
+            _ => (null, null),
         };
 
     // Both representations are immutable. Only the emitted table of references
@@ -161,7 +161,8 @@ internal sealed class Utf8ScalarClass
         {
             budget.Checkpoint();
             data.CopyTo(payload);
-            return budget.AllocateObject(payload, static data => new Utf8ScalarClass(data));
+            budget.Checkpoint();
+            return new(payload);
         }
         catch { budget.ReleaseArray(payload, false); throw; }
     }
@@ -169,10 +170,14 @@ internal sealed class Utf8ScalarClass
     internal static Utf8ScalarClass Create(Utf8ConstructionBuffer<int> data)
     {
         // Take transfers the array's loan from the buffer. Refund that exact
-        // extent if the class cannot be published.
+        // extent if the publication checkpoint fails.
         var budget = Utf8ConstructionScope.CurrentBudget;
         var payload = data.Take();
-        try { return budget.AllocateObject(payload, static data => new Utf8ScalarClass(data)); }
+        try
+        {
+            budget.Checkpoint();
+            return new(payload);
+        }
         catch { budget.ReleaseArray(payload, false); throw; }
     }
 

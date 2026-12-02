@@ -1055,9 +1055,9 @@ internal static class Utf8OwnedTreeParser
                     definition = Utf8ScalarClass.Create([negated ? 1 : 0, 2, 0, firstLow, firstEnd]);
                 }
                 else definition = TryReadShortAsciiClass(state, firstLow, firstEnd, negated, ref end);
-                if (definition is not null)
+                if (definition is { } parsed)
                 {
-                    node = Utf8TreeNode.Create(Utf8TreeNodeKind.Set, state.Options, definition);
+                    node = Utf8TreeNode.Create(Utf8TreeNodeKind.Set, state.Options, parsed);
                     state.Position = end + 1;
                     return true;
                 }
@@ -1549,9 +1549,9 @@ internal static class Utf8OwnedTreeParser
             if (shorthand is null && head is not ('p' or 'P')) return false;
             var ecmaShorthand = shorthand is not null && (state.Options & RegexOptions.ECMAScript) != 0;
             Utf8ScalarClass definition;
-            if (shorthand is not null && !ecmaShorthand)
+            if (shorthand is { } standard && !ecmaShorthand)
             {
-                definition = shorthand;
+                definition = standard;
                 state.Position += 2;
             }
             else

@@ -13,8 +13,8 @@ internal static class Utf8ScalarAsciiProjector
     internal static bool TryProjectPositiveAsciiDefinition(Utf8ScalarClass? scalarClass, out AsciiCharClass charClass)
     {
         charClass = default;
-        if (scalarClass is null || scalarClass.Data.Length < 3) return false;
-        var data = scalarClass.Data;
+        var data = scalarClass.GetValueOrDefault().Data;
+        if (data.Length < 3) return false;
         Utf8ConstructionScope.Checkpoint();
         return data[0] == 0 && data[2] == 0 && 3L + data[1] == data.Length &&
             TryProjectRanges(data[3..], 128, out charClass);
@@ -83,8 +83,8 @@ internal static class Utf8ScalarAsciiProjector
     internal static bool TryProjectAsciiQuery(Utf8ScalarClass? scalarClass, out AsciiCharClass charClass)
     {
         charClass = default;
-        if (scalarClass is null || scalarClass.Data.Length == 0) return false;
-        var data = scalarClass.Data;
+        var data = scalarClass.GetValueOrDefault().Data;
+        if (data.IsEmpty) return false;
         ulong unresolvedLow = ulong.MaxValue, unresolvedHigh = ulong.MaxValue;
         ulong acceptedLow = 0, acceptedHigh = 0;
         var position = 0;
@@ -205,8 +205,7 @@ internal static class Utf8ScalarAsciiProjector
     internal static bool TryCreateToken(Utf8ScalarClass? scalarClass, out AsciiPatternToken token)
     {
         token = default;
-        if (scalarClass is null) return false;
-        var data = scalarClass.Data;
+        var data = scalarClass.GetValueOrDefault().Data;
         if (data.Length < 3) return false;
         var rangeCount = data[1];
         var categoryCount = data[2];

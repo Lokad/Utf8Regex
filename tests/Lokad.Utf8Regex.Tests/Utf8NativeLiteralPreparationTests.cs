@@ -23,8 +23,7 @@ public sealed class Utf8NativeLiteralPreparationTests
         Assert.NotNull(tree);
         var node = tree.Root;
         while (node.Kind is Utf8TreeNodeKind.Capture or Utf8TreeNodeKind.Group) node = node.Child(0);
-        Assert.NotNull(node.ScalarClass);
-        return node.ScalarClass;
+        return Assert.NotNull(node.ScalarClass);
     }
     private static object? Call(string name, params object?[] args)
     {

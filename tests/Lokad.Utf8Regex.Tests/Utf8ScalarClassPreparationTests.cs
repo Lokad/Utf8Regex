@@ -16,8 +16,7 @@ public sealed class Utf8ScalarClassPreparationTests
         Assert.NotNull(tree);
         var node = tree.Root;
         while (node.Kind is Utf8TreeNodeKind.Capture or Utf8TreeNodeKind.Group) node = node.Child(0);
-        Assert.NotNull(node.ScalarClass);
-        return node.ScalarClass;
+        return Assert.NotNull(node.ScalarClass);
     }
     [Theory]
     [InlineData(@"[a-z]")] [InlineData(@"[^a]")] [InlineData(@"[\s-[\t]]")] [InlineData(@"[\s-[\s]]")]
@@ -76,47 +75,46 @@ public sealed class Utf8ScalarClassPreparationTests
     }
 
     [Fact]
-    public void FoldedClassPayloadIsAdmittedOnceAndRollsBackOnObjectDenial()
+    public void FoldedClassPayloadIsAdmittedOnceAndOwnsItsCopy()
     {
         int[] definition = [0, 4, 0, 'A', 'B', 'a', 'b'];
         var arrayBytes = Utf8ConstructionBudget.ArrayBytes<int>(definition.Length);
-        var total = arrayBytes + Math.Max(128ul, Utf8ScalarClass.ObjectBytes);
-        using (var denied = new Utf8ConstructionScope(0, total - 1))
+        using (var denied = new Utf8ConstructionScope(0, arrayBytes - 1))
         {
             var failure = Assert.Throws<Utf8ResourceLimitExceededException>(() => Utf8ScalarClass.Create(definition));
             Assert.Equal(Utf8ResourceLimitKind.ConstructionBytes, failure.ResourceKind);
-            Assert.Equal(total, failure.Requested);
-            Assert.Equal(arrayBytes, denied.Budget.PeakBytes);
+            Assert.Equal(arrayBytes, failure.Requested);
+            Assert.Equal(0ul, denied.Budget.PeakBytes);
             Assert.Equal(0ul, denied.Budget.ReservedBytes);
         }
-        using var owner = new Utf8ConstructionScope(0, total);
+        using var owner = new Utf8ConstructionScope(0, arrayBytes);
         var retained = Utf8ScalarClass.Create(definition);
         Array.Clear(definition);
         Assert.Equal([0, 4, 0, 'A', 'B', 'a', 'b'], retained.Data.ToArray());
-        Assert.Equal(total, owner.Budget.ReservedBytes);
-        Assert.Equal(total, owner.Budget.PeakBytes);
+        Assert.Equal(arrayBytes, owner.Budget.ReservedBytes);
+        Assert.Equal(arrayBytes, owner.Budget.PeakBytes);
     }
 
     [Theory]
     [InlineData(5)]
     [InlineData(16)]
-    public void TransferredClassPayloadIsRefundedWhenObjectAdmissionFails(int capacity)
+    public void TransferredClassPayloadIsRefundedWhenPublicationIsCanceled(int capacity)
     {
         int[] definition = [0, 2, 0, 'a', 'b'];
         var parentBytes = Utf8ConstructionBudget.ArrayBytes<byte>(1);
-        var payloadBytes = Utf8ConstructionBudget.ArrayBytes<int>(definition.Length);
-        var requested = parentBytes + payloadBytes + Math.Max(128ul, Utf8ScalarClass.ObjectBytes);
-        using var owner = new Utf8ConstructionScope(0, requested - 1);
+        using var source = new CancellationTokenSource();
+        using var owner = new Utf8ConstructionScope(0, ulong.MaxValue);
         var parent = owner.Budget.AllocateArray<byte>(1, false);
         parent[0] = 37;
         using var data = new Utf8ConstructionBuffer<int>(owner.Budget);
         data.EnsureCapacity(capacity);
         data.AddRange(definition);
+        owner.Budget.CancellationToken = source.Token;
+        owner.Budget.CheckpointHook = () => { if (data.Count == 0) source.Cancel(); };
 
-        var failure = Assert.Throws<Utf8ResourceLimitExceededException>(() => Utf8ScalarClass.Create(data));
+        var failure = Assert.Throws<OperationCanceledException>(() => Utf8ScalarClass.Create(data));
 
-        Assert.Equal(Utf8ResourceLimitKind.ConstructionBytes, failure.ResourceKind);
-        Assert.Equal(requested, failure.Requested);
+        Assert.Equal(source.Token, failure.CancellationToken);
         Assert.Equal(0, data.Count);
         Assert.Equal(parentBytes, owner.Budget.ReservedBytes);
         Assert.Equal(37, parent[0]);

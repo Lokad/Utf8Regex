@@ -39,7 +39,7 @@ internal sealed class Utf8TreeNode
         Create(kind, options, '\0', str, 0, 0, null, null, (options & RegexOptions.IgnoreCase) != 0);
 
     internal static Utf8TreeNode Create(Utf8TreeNodeKind kind, RegexOptions options, Utf8ScalarClass scalarClass) =>
-        CreatePayload(kind, options, '\0', scalarClass, 0, 0, null, null, (options & RegexOptions.IgnoreCase) != 0);
+        CreatePayload(kind, options, '\0', scalarClass.Payload, 0, 0, null, null, (options & RegexOptions.IgnoreCase) != 0);
 
     internal static Utf8TreeNode CreateUtf8Literal(RegexOptions options, byte[] literal, bool isCompactFoldedUtf8Run = false) =>
         CreatePayload(Utf8TreeNodeKind.Multi, options & ~RegexOptions.IgnoreCase, '\0', literal, 0, 0, null, null,
@@ -87,7 +87,7 @@ internal sealed class Utf8TreeNode
     internal bool IsCompactFoldedUtf8Run { get; }
 
     private object? _payload;
-    internal Utf8ScalarClass? ScalarClass => _payload as Utf8ScalarClass;
+    internal Utf8ScalarClass? ScalarClass => Utf8ScalarClass.FromPayload(_payload);
     internal byte[]? LiteralUtf8 => _payload as byte[];
     public string? Str
     {

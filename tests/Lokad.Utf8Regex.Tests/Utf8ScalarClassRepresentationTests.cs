@@ -18,13 +18,13 @@ public sealed class Utf8ScalarClassRepresentationTests
             '.', '.' + 1, '0', '9' + 1, 'A', 'Z' + 1, '_', '_' + 1, 'a', 'z' + 1];
         var tree = Utf8OwnedTreeParser.TryParse(pattern, RegexOptions.CultureInvariant);
         Assert.NotNull(tree);
-        Assert.Equal(expected, tree.Root.Child(0).ScalarClass!.Data.ToArray());
+        Assert.Equal(expected, Assert.NotNull(tree.Root.Child(0).ScalarClass).Data.ToArray());
 
         // Overlaps collapse, while adjacent singleton and range endpoints stay separate.
         var negated = Utf8OwnedTreeParser.TryParse("[^a-fccg-pq-]", RegexOptions.CultureInvariant);
         Assert.NotNull(negated);
         int[] expectedNegated = [1, 8, 0, '-', '-' + 1, 'a', 'f' + 1, 'g', 'p' + 1, 'q', 'q' + 1];
-        Assert.Equal(expectedNegated, negated.Root.Child(0).ScalarClass!.Data.ToArray());
+        Assert.Equal(expectedNegated, Assert.NotNull(negated.Root.Child(0).ScalarClass).Data.ToArray());
     }
 
     [Fact]
@@ -40,7 +40,7 @@ public sealed class Utf8ScalarClassRepresentationTests
         })
         {
             Assert.NotNull(tree);
-            Assert.Equal(expected, tree.Root.Child(0).ScalarClass!.Data.ToArray());
+            Assert.Equal(expected, Assert.NotNull(tree.Root.Child(0).ScalarClass).Data.ToArray());
         }
     }
 
@@ -320,7 +320,7 @@ public sealed class Utf8ScalarClassRepresentationTests
                 RegexOptions.CultureInvariant);
             Assert.NotNull(repeatedTree);
             var repeat = repeatedTree.Root.Child(0);
-            Assert.Equal(node.ScalarClass!.Data.ToArray(), repeat.ScalarClass!.Data.ToArray());
+            Assert.Equal(Assert.NotNull(node.ScalarClass).Data.ToArray(), Assert.NotNull(repeat.ScalarClass).Data.ToArray());
             Assert.Null(repeat.Str);
             Assert.Equal(node.MatchCaseInsensitive, repeat.MatchCaseInsensitive);
             Assert.Equal(lazy ? Utf8TreeNodeKind.Setlazy : Utf8TreeNodeKind.Setloop, repeat.Kind);
