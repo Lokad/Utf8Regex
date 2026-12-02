@@ -134,6 +134,15 @@ public sealed class Utf8OwnedTreeSliceLoweringTests
     }
 
     [Theory]
+    [InlineData(63)]
+    [InlineData(64)]
+    [InlineData(65)]
+    [InlineData(2048)]
+    [InlineData(2049)]
+    public void StreamedAsciiInstructionsKeepTheTailAndNextAtom(int length) =>
+        StreamedBodiesKeepTheStagedProgramAndByteFacts(new string('a', length - 1) + @"b\d");
+
+    [Theory]
     [InlineData("(?< n>a)")]
     [InlineData("(?<n >a)")]
     [InlineData(@"(?<n>a)\k< n>")]

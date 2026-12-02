@@ -2258,21 +2258,25 @@ internal static class Utf8SliceLowerer
 
         private void EmitUnfoldedAsciiRun(object source, int count)
         {
-            Instructions.EnsureCapacity(checked(Instructions.Count + count));
+            // Only the forward, ordinary emitter reaches this checked ASCII
+            // run. There is no parallel NonBacktracking scope vector to fill.
+            var destination = Instructions.AppendSpan(count);
+            const int checkpointInterval = 64;
             if (source is byte[] utf8)
             {
-                foreach (var value in utf8)
+                for (var index = 0; index < destination.Length; index++)
                 {
-                    Budget.Checkpoint();
-                    Emit(new(Utf8SliceInstructionKind.Literal, value, 0, 0, 0));
+                    if (index % checkpointInterval == 0) Budget.Checkpoint();
+                    destination[index] = new(Utf8SliceInstructionKind.Literal, utf8[index], 0, 0, 0);
                 }
                 return;
             }
 
-            foreach (var value in ((string)source).AsSpan())
+            var text = (string)source;
+            for (var index = 0; index < destination.Length; index++)
             {
-                Budget.Checkpoint();
-                Emit(new(Utf8SliceInstructionKind.Literal, value, 0, 0, 0));
+                if (index % checkpointInterval == 0) Budget.Checkpoint();
+                destination[index] = new(Utf8SliceInstructionKind.Literal, text[index], 0, 0, 0);
             }
         }
 

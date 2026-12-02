@@ -36,6 +36,16 @@ internal sealed class Utf8ConstructionBuffer<T>(Utf8ConstructionBudget budget, b
         Count = count;
     }
 
+    // The caller fills the entire admitted extent before publishing the buffer.
+    internal Span<T> AppendSpan(int length)
+    {
+        var count = checked(Count + length);
+        EnsureCapacity(count);
+        var destination = _items.AsSpan(Count, length);
+        Count = count;
+        return destination;
+    }
+
     internal void Clear()
     {
         budget.Checkpoint();
