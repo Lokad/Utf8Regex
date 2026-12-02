@@ -1531,7 +1531,7 @@ internal static class Utf8SliceLowerer
 
     // Flat forward sequences can emit each term as soon as it is translated.
     // Only the ordinary scalar emitter can publish its instruction stream.
-    internal static Utf8SliceProgram? LowerOwnedBody(Utf8OwnedRegexTree tree, Utf8TreeNode body,
+    internal static Utf8SliceProgram? LowerOwnedBody(Utf8OwnedRegexTree tree, Utf8TreeNode body, int instructionReservation,
         RegexOptions options, Utf8CaptureCatalog catalog, Utf8ScalarCaseBehavior caseBehavior,
         Utf8ConstructionArena arena, Utf8BoundedProgramEmitter.Compilation proofCompilation,
         ref Utf8OwnedFindOptimizations.ByteFacts byteFacts)
@@ -1542,6 +1542,14 @@ internal static class Utf8SliceLowerer
             { CaptureCatalog = catalog };
         try
         {
+            // Keep the original admission sequence under tight or funded
+            // capacities. A hint can exceed the Unicode scalar count.
+            if (instructionReservation != 0 && !budget.HasMemoryAllowance &&
+                budget.MaximumBytes == Utf8ConstructionScope.DefaultBufferBytes &&
+                budget.Maximum == Utf8ConstructionScope.DefaultInstructionCapacity &&
+                (ulong)instructionReservation <= budget.Maximum - budget.Reserved &&
+                instructionReservation <= budget.AvailableArrayCapacity<Utf8SliceInstruction>())
+                lowerer.Instructions.EnsureCapacity(instructionReservation, exact: true);
             if (byteFacts.Enabled) byteFacts.Enter(tree.Root, 0);
             if (!lowerer.EmitOwnedNode(body, catalog, arena, 1, ref byteFacts, out var width, out var empty))
                 return null;

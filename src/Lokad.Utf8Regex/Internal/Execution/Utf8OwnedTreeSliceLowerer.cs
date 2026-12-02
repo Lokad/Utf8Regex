@@ -11,6 +11,7 @@ namespace Lokad.Utf8Regex.Internal.Execution;
 internal static class Utf8OwnedTreeSliceLowerer
 {
     internal const int MaxAsciiLiteralProbe = 2048;
+    private const int MaxStreamedInstructionReservation = 64;
 
     // These fixed payloads are read-only through emission and matching.
     // Each program still admits the reference vector that publishes its masks.
@@ -121,9 +122,9 @@ internal static class Utf8OwnedTreeSliceLowerer
             proofCompilation = proofCompilation == Utf8BoundedProgramEmitter.Compilation.Tiered
                 ? Utf8BoundedProgramEmitter.Compilation.EagerOrTiered : Utf8BoundedProgramEmitter.Compilation.Eager;
         if ((options & (RegexOptions.RightToLeft | RegexOptions.NonBacktracking)) == 0 &&
-            GetStreamableBody(tree.Root, budget) is { } body)
+            GetStreamableBody(tree.Root, budget, out var instructionReservation) is { } body)
         {
-            var flat = Utf8SliceLowerer.LowerOwnedBody(tree, body, options, catalog, caseBehavior,
+            var flat = Utf8SliceLowerer.LowerOwnedBody(tree, body, instructionReservation, options, catalog, caseBehavior,
                 arena, proofCompilation, ref byteFacts);
             if (flat is not null) { arena.Complete(); construction?.Complete(); }
             return flat;
@@ -141,36 +142,60 @@ internal static class Utf8OwnedTreeSliceLowerer
         return program;
     }
 
-    private static Utf8TreeNode? GetStreamableBody(Utf8TreeNode root, Utf8ConstructionBudget budget)
+    private static Utf8TreeNode? GetStreamableBody(Utf8TreeNode root, Utf8ConstructionBudget budget, out int instructionReservation)
     {
+        // The last instruction is Accept. Collect the small capacity hint in
+        // the existing bounded shape walk, without scanning literal payloads.
+        var instructions = 1;
+        instructionReservation = 0;
         if (root is not { Kind: Utf8TreeNodeKind.Capture, M: 0, N: < 0, ChildCount: 1 }) return null;
         var body = root.Child(0);
         if (body.Kind is not (Utf8TreeNodeKind.Concatenate or Utf8TreeNodeKind.Alternate)) return null;
         var remaining = 32;
-        return CanStream(body, budget, 4, ref remaining) ? body : null;
+        if (!CanStream(body, budget, 4, ref remaining, ref instructions)) return null;
+        if (instructions <= MaxStreamedInstructionReservation) instructionReservation = instructions;
+        return body;
     }
 
-    private static bool CanStream(Utf8TreeNode node, Utf8ConstructionBudget budget, int depth, ref int remaining)
+    private static bool CanStream(Utf8TreeNode node, Utf8ConstructionBudget budget, int depth, ref int remaining,
+        ref int instructions)
     {
         if (remaining-- == 0) return false;
         budget.Checkpoint();
         if (node.ChildCount == 0)
-            return node.Kind is Utf8TreeNodeKind.One or Utf8TreeNodeKind.Multi or
-                Utf8TreeNodeKind.Set or Utf8TreeNodeKind.Setloop or Utf8TreeNodeKind.Setlazy or
-                Utf8TreeNodeKind.Oneloop or Utf8TreeNodeKind.Onelazy or Utf8TreeNodeKind.Empty or Utf8TreeNodeKind.Nothing or
-                Utf8TreeNodeKind.Beginning or Utf8TreeNodeKind.Bol or Utf8TreeNodeKind.End or Utf8TreeNodeKind.EndZ or
-                Utf8TreeNodeKind.Eol or Utf8TreeNodeKind.Start or Utf8TreeNodeKind.Boundary or Utf8TreeNodeKind.NonBoundary or
-                Utf8TreeNodeKind.ECMABoundary or Utf8TreeNodeKind.NonECMABoundary;
+        {
+            var count = node.Kind switch
+            {
+                Utf8TreeNodeKind.Empty => 0,
+                Utf8TreeNodeKind.Multi => Math.Min(MaxStreamedInstructionReservation,
+                    node.LiteralUtf8?.Length ?? node.Str?.Length ?? 0),
+                Utf8TreeNodeKind.Setloop or Utf8TreeNodeKind.Setlazy or
+                    Utf8TreeNodeKind.Oneloop or Utf8TreeNodeKind.Onelazy => 4,
+                Utf8TreeNodeKind.One or Utf8TreeNodeKind.Set or Utf8TreeNodeKind.Nothing or
+                    Utf8TreeNodeKind.Beginning or Utf8TreeNodeKind.Bol or Utf8TreeNodeKind.End or Utf8TreeNodeKind.EndZ or
+                    Utf8TreeNodeKind.Eol or Utf8TreeNodeKind.Start or Utf8TreeNodeKind.Boundary or Utf8TreeNodeKind.NonBoundary or
+                    Utf8TreeNodeKind.ECMABoundary or Utf8TreeNodeKind.NonECMABoundary => 1,
+                _ => -1,
+            };
+            if (count < 0) return false;
+            instructions += count;
+            return true;
+        }
         if (depth == 0) return false;
         if (node is { Kind: Utf8TreeNodeKind.Capture, M: > 0, N: < 0, ChildCount: 1 })
-            return CanStream(node.Child(0), budget, depth - 1, ref remaining);
+        {
+            instructions += 2;
+            return CanStream(node.Child(0), budget, depth - 1, ref remaining, ref instructions);
+        }
         if (node is { Kind: Utf8TreeNodeKind.Loop, M: 2 or 3, ChildCount: 1 } && node.M == node.N)
         {
             // The converted repeat retains its original concatenation shortcuts.
+            // Let its own emission proof reserve space for unrolling.
+            instructions = MaxStreamedInstructionReservation + 1;
             var body = node.Child(0);
             return body is { Kind: Utf8TreeNodeKind.Group, ChildCount: 1 }
-                ? depth > 1 && remaining-- != 0 && CanStream(body.Child(0), budget, depth - 2, ref remaining)
-                : CanStream(body, budget, depth - 1, ref remaining);
+                ? depth > 1 && remaining-- != 0 && CanStream(body.Child(0), budget, depth - 2, ref remaining, ref instructions)
+                : CanStream(body, budget, depth - 1, ref remaining, ref instructions);
         }
         if (node.Kind is not (Utf8TreeNodeKind.Concatenate or Utf8TreeNodeKind.Alternate) ||
             node.ChildCount is < 2 or > 8) return false;
@@ -178,6 +203,7 @@ internal static class Utf8OwnedTreeSliceLowerer
         if (node is { Kind: Utf8TreeNodeKind.Alternate, ChildCount: 2 } &&
             IsAsciiChoice(node.Child(0)) && IsAsciiChoice(node.Child(1))) return false;
 
+        if (node.Kind == Utf8TreeNodeKind.Alternate) instructions += 2 * (node.ChildCount - 1);
         var previousNegatedRepeat = false;
         for (var index = 0; index < node.ChildCount; index++)
         {
@@ -186,7 +212,7 @@ internal static class Utf8OwnedTreeSliceLowerer
             var negatedRepeat = node.Kind == Utf8TreeNodeKind.Concatenate &&
                 child is { Kind: Utf8TreeNodeKind.Setloop, M: 1, IsUnboundedRepeat: true,
                 ScalarClass.Data: [not 0, ..] };
-            if (previousNegatedRepeat && negatedRepeat || !CanStream(child, budget, depth - 1, ref remaining))
+            if (previousNegatedRepeat && negatedRepeat || !CanStream(child, budget, depth - 1, ref remaining, ref instructions))
                 return false;
             previousNegatedRepeat = negatedRepeat;
         }
