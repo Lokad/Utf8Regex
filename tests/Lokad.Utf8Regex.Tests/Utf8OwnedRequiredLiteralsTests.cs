@@ -57,15 +57,23 @@ public sealed class Utf8OwnedRequiredLiteralsTests
             ("[ab](foo|bar)|[cd](foo|bar)", ["bar", "foo"]),
             ("[ab](foo|bar)|[cd]foo", ["bar", "foo"]),
             ("[ab]foo|[cd](foo|bar)", null),
+            (@"[a-z]+ing|[a-z]+ed|[a-z]+ly", null),
+            (@"[ab]+end|[cd]+end|[ef]+end", ["end"]),
+            (@"[ab]+end|[cd]+end|[ef]+later", null),
+            (@"[ab]+tail|[cd]+diff(?=tail)", ["tail"]),
+            (@"[ab]+foo|[cd]+foo(?:A|B)", ["foo"]),
             ("(?i:ab)|cd", null),
             ("😀|🙏", ["😀", "🙏"]),
             ("(?i:😀)x", ["x"]),
         })
         foreach (var options in new[] { RegexOptions.CultureInvariant, RegexOptions.CultureInvariant | RegexOptions.RightToLeft })
         {
-            var tree = Utf8OwnedTreeParser.TryParse(row.Pattern, options);
-            Assert.NotNull(tree);
-            AssertSelection(row.Family, Utf8OwnedRequiredLiterals.FindBestRequiredLiterals(tree.Root));
+            foreach (var tree in new[] { Utf8OwnedTreeParser.TryParse(row.Pattern, options),
+                         Utf8OwnedTreeParser.TryParse(Encoding.UTF8.GetBytes(row.Pattern), options, out _) })
+            {
+                Assert.NotNull(tree);
+                AssertSelection(row.Family, Utf8OwnedRequiredLiterals.FindBestRequiredLiterals(tree.Root));
+            }
         }
         foreach (var text in new[] { "\ud800", "a\udfff", "ab", "K", "😀" })
         {

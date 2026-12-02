@@ -38,15 +38,7 @@ internal static class Utf8OwnedRequiredLiterals
                 for (var index = 0; index < node.ChildCount; index++)
                 {
                     budget.Checkpoint();
-                    var branch = node.Child(index);
-                    if (branch.MatchCaseInsensitive) return false;
-                    var length = branch switch
-                    {
-                        { Kind: Utf8TreeNodeKind.One, Ch: < (char)128 } => 1,
-                        { Kind: Utf8TreeNodeKind.Multi, Str: { Length: > 0 and <= 256 } text } when Ascii.IsValid(text) => text.Length,
-                        { Kind: Utf8TreeNodeKind.Multi, LiteralUtf8: { Length: > 0 and <= 256 } bytes } when Ascii.IsValid(bytes) => bytes.Length,
-                        _ => 0,
-                    };
+                    var length = ShortAsciiLength(node.Child(index));
                     if (length == 0) return false;
                     score += length;
                 }
@@ -98,6 +90,24 @@ internal static class Utf8OwnedRequiredLiterals
 
     private static bool ResetsSelection(Utf8TreeNode repeat) =>
         repeat.N > 1 && (!repeat.IsUnboundedRepeat || repeat.M > 1);
+
+    private static int ShortAsciiLength(Utf8TreeNode node) => node switch
+    {
+        { Kind: Utf8TreeNodeKind.One, MatchCaseInsensitive: false, Ch: < (char)128 } => 1,
+        { Kind: Utf8TreeNodeKind.Multi, MatchCaseInsensitive: false, Str: { Length: > 0 and <= 256 } text }
+            when Ascii.IsValid(text) => text.Length,
+        { Kind: Utf8TreeNodeKind.Multi, MatchCaseInsensitive: false, LiteralUtf8: { Length: > 0 and <= 256 } bytes }
+            when Ascii.IsValid(bytes) => bytes.Length,
+        _ => 0,
+    };
+
+    private static int RequiredChildCount(Utf8TreeNode node) => node.Kind switch
+    {
+        Utf8TreeNodeKind.Capture or Utf8TreeNodeKind.Group or Utf8TreeNodeKind.Atomic or Utf8TreeNodeKind.Concatenate => node.ChildCount,
+        Utf8TreeNodeKind.PositiveLookaround when node.ChildCount == 1 => 1,
+        Utf8TreeNodeKind.Loop or Utf8TreeNodeKind.Lazyloop when node.M > 0 && node.ChildCount == 1 => 1,
+        _ => 0,
+    };
 
     // For equal one-byte exact filters, the rarer byte is more likely
     // to reject the subject before candidate discovery.
@@ -155,6 +165,9 @@ internal static class Utf8OwnedRequiredLiterals
                 while (budget.Depth > parentDepth) budget.LeaveDepth();
             }
             // Top-level alternatives compare branches at the caller's depth.
+            // A sequence in the first arm already rules out a clean union.
+            // Its singleton proof can intersect other shallow arms in place.
+            if (TryIntersectSingletons(body, budget, out var common)) return (common, null);
             return (null, UnionCleanBranches(body) ?? BestCommonFamily(body));
         }
 
@@ -318,13 +331,6 @@ internal static class Utf8OwnedRequiredLiterals
                 finally { budget.LeaveDepth(); }
             }
 
-            static int RequiredChildCount(Utf8TreeNode current) => current.Kind switch
-            {
-                Utf8TreeNodeKind.Capture or Utf8TreeNodeKind.Group or Utf8TreeNodeKind.Atomic or Utf8TreeNodeKind.Concatenate => current.ChildCount,
-                Utf8TreeNodeKind.PositiveLookaround when current.ChildCount == 1 => 1,
-                Utf8TreeNodeKind.Loop or Utf8TreeNodeKind.Lazyloop when current.M > 0 && current.ChildCount == 1 => 1,
-                _ => 0,
-            };
         }
 
         byte[][]? UnionCleanBranches(Utf8TreeNode node)
@@ -390,6 +396,64 @@ internal static class Utf8OwnedRequiredLiterals
             }
         }
 
+    }
+
+    private static bool TryIntersectSingletons(Utf8TreeNode choice, Utf8ConstructionBudget budget, out byte[]? literal)
+    {
+        literal = null;
+        if (choice.ChildCount is < 2 or > 8 ||
+            FindSingleton(choice.Child(0), budget) is not { } first)
+            return false;
+
+        for (var branch = 1; branch < choice.ChildCount; branch++)
+        {
+            if (FindSingleton(choice.Child(branch), budget) is not { } current) return false;
+            budget.Checkpoint();
+            // The first branch only offers this literal. One different
+            // singleton is enough to rule it out for the whole choice.
+            if (current.Length != first.Length || !SameLiteral(first.Node, current.Node)) return true;
+        }
+        literal = EncodeLiteral(first.Node, first.Length, budget);
+        return true;
+
+        static (Utf8TreeNode Node, int Length)? FindSingleton(Utf8TreeNode branch, Utf8ConstructionBudget budget)
+        {
+            if (branch is not { Kind: Utf8TreeNodeKind.Concatenate, ChildCount: >= 2 and <= 8 }) return null;
+            budget.EnterDepth();
+            try
+            {
+                (Utf8TreeNode Node, int Length)? result = null;
+                for (var index = 0; index < branch.ChildCount; index++)
+                {
+                    budget.EnterDepth();
+                    try
+                    {
+                        budget.Checkpoint();
+                        var child = branch.Child(index);
+                        if (child.Kind is Utf8TreeNodeKind.One or Utf8TreeNodeKind.Multi)
+                        {
+                            var length = ShortAsciiLength(child);
+                            if (length == 0 || result is not null) return null;
+                            result = (child, length);
+                        }
+                        else if (child.Kind == Utf8TreeNodeKind.Alternate || RequiredChildCount(child) != 0)
+                            return null;
+                    }
+                    finally { budget.LeaveDepth(); }
+                }
+                return result;
+            }
+            finally { budget.LeaveDepth(); }
+        }
+
+        static bool SameLiteral(Utf8TreeNode left, Utf8TreeNode right)
+        {
+            ReadOnlySpan<char> leftText = left.Kind == Utf8TreeNodeKind.One ? [left.Ch] : left.Str;
+            ReadOnlySpan<char> rightText = right.Kind == Utf8TreeNodeKind.One ? [right.Ch] : right.Str;
+            if (left.LiteralUtf8 is { } leftBytes)
+                return right.LiteralUtf8 is { } rightBytes ? leftBytes.AsSpan().SequenceEqual(rightBytes) : Ascii.Equals(leftBytes, rightText);
+            return right.LiteralUtf8 is { } bytes ? Ascii.Equals(bytes, leftText) : leftText.SequenceEqual(rightText);
+        }
     }
 
     private static byte[][]? CreateCleanBranches(Utf8TreeNode node, Utf8ConstructionBudget budget)
