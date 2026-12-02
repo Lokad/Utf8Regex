@@ -458,6 +458,17 @@ internal static class Utf8NativeExecutionAnalyzer
     {
         if (node.Kind == Utf8TreeNodeKind.Multi && node.LiteralUtf8 is { } bytes)
         { literal = bytes; return true; }
+        if (node.Kind == Utf8TreeNodeKind.Multi && node.Str is { } borrowed)
+        {
+            // Text already belongs to the tree. Preserve the literal visit's
+            // depth and poll before encoding into the enclosing proof's owner.
+            var owner = Utf8ConstructionScope.CurrentBudget;
+            owner.EnterDepth();
+            try { owner.Checkpoint(); }
+            finally { owner.LeaveDepth(); }
+            literal = owner.EncodeUtf8(borrowed);
+            return true;
+        }
         using var construction = Utf8ConstructionScope.Enter();
         if (!TryGetNativeLookaheadLiteralText(node, executionOptions, out var text))
         { literal = []; return false; }

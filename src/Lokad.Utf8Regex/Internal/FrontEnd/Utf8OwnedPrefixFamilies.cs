@@ -37,6 +37,8 @@ internal static class Utf8OwnedPrefixFamilies
         {
             var first = body.Child(0);
             if (IsStoppedClass(first)) return FindStoppedPrefix(scope, null);
+            if (Transparent(first) && first.ChildCount == 1 && IsStoppedClass(first.Child(0)))
+                return FindStoppedPrefix(scope, null, wrappedClass: true);
             if (first is { Kind: Utf8TreeNodeKind.Multi, MatchCaseInsensitive: false,
                     LiteralUtf8: { Length: > 0 } literal } && body.ChildCount > 1 && IsStoppedClass(body.Child(1)))
                 return FindStoppedPrefix(scope, literal);
@@ -542,7 +544,7 @@ internal static class Utf8OwnedPrefixFamilies
          node.Kind is Utf8TreeNodeKind.Setloop or Utf8TreeNodeKind.Setlazy && (node.M != 0 || node.N != 0)) &&
         GetPlainClassRanges(node).IsEmpty;
 
-    private static byte[][]? FindStoppedPrefix(Utf8ConstructionScope scope, byte[]? literal)
+    private static byte[][]? FindStoppedPrefix(Utf8ConstructionScope scope, byte[]? literal, bool wrappedClass = false)
     {
         // The class has an empty, incomplete prefix. Preserve the two live
         // traversal depths and the literal's scalar proof without scratch buffers.
@@ -551,6 +553,9 @@ internal static class Utf8OwnedPrefixFamilies
         budget.Checkpoint();
         budget.EnterDepth();
         budget.Checkpoint();
+        // The general walk unwraps a leading capture, group or atomic
+        // wrapper in the same child frame.
+        if (wrappedClass) budget.Checkpoint();
         if (literal is null) return null;
 
         var scalars = 0;
