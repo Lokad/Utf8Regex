@@ -12,9 +12,12 @@
   start offset, including before returning a hit or miss.
 - Speed up Core search and counting for terminal literal alternatives that
   share a repeated ASCII class, including suffixes that extend beyond the run.
+- Speed up short compiled `IsMatch` calls for absolute-start patterns.
 - Reduce Core construction work and temporary storage for ordinary patterns
-  and wide invariant case-insensitive ASCII alternatives. Bound live traversal
-  depth when rendering long, flat literal prefixes.
+  by sharing common class and capture data, eliminating temporary buffers,
+  and ending unusable prefix analysis early. Reduce preparation for wide
+  invariant case-insensitive ASCII alternatives and bound traversal depth
+  when rendering long, flat literal prefixes.
 - Check cancellation and construction timeouts at bounded intervals while
   classifying native literal patterns.
 - POSIX reports recognized syntax outside its ERE subset through
