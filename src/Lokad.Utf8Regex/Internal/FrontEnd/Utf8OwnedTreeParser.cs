@@ -43,10 +43,16 @@ internal static class Utf8OwnedTreeParser
         };
         try
         {
-            const int localFrameCount = 2;
+            // Tight and funded callers keep their admitted growth sequence.
+            var localFrameCount = !budget.HasMemoryAllowance &&
+                budget.MaximumBytes == Utf8ConstructionScope.DefaultBufferBytes &&
+                budget.MaximumDepth == Utf8ConstructionScope.DefaultDepth ? 4 : 2;
             var alternation = new OwnedParseFrame(OwnedParseProduction.Alternation, 0);
             OwnedParseFrame concatenation = default;
+            OwnedParseFrame third = default;
+            OwnedParseFrame fourth = default;
             Utf8ConstructionFrames<OwnedParseFrame>? overflow = null;
+            var firstSpillCapacity = 0;
             budget.EnterDepth();
             var frameCount = 1;
             try
@@ -55,8 +61,9 @@ internal static class Utf8OwnedTreeParser
                 {
                     budget.Checkpoint();
                     // Advance updates the current slot before the stack can grow or pop.
-                    ref var frame = ref (frameCount == 1 ? ref alternation : ref (frameCount == localFrameCount
-                        ? ref concatenation : ref overflow.GetValueOrDefault().Peek()));
+                    ref var frame = ref (frameCount <= localFrameCount
+                        ? ref PeekLocal(frameCount, ref alternation, ref concatenation, ref third, ref fourth)
+                        : ref overflow.GetValueOrDefault().Peek());
                     if (!Advance(ref context, ref frame, out var child))
                     {
                         if (frameCount-- > localFrameCount) overflow.GetValueOrDefault().Pop();
@@ -67,10 +74,22 @@ internal static class Utf8OwnedTreeParser
                         }
                         continue;
                     }
-                    if (frameCount == 1)
+                    if (frameCount == 2 && firstSpillCapacity == 0)
+                    {
+                        // Keep the existing growth boundaries for deep
+                        // ordinary groups if the local frames later spill.
+                        var next = context.State.Position + 1;
+                        firstSpillCapacity = child.Production == OwnedParseProduction.Group &&
+                            next < pattern.Length && pattern[next] != '?' &&
+                            !budget.HasMemoryAllowance && budget.MaximumBytes == Utf8ConstructionScope.DefaultBufferBytes &&
+                            budget.MaximumDepth - budget.Depth >= 2 &&
+                            budget.AvailableArrayCapacity<OwnedParseFrame>() >= 5
+                            ? 7 - localFrameCount : localFrameCount;
+                    }
+                    if (frameCount < localFrameCount)
                     {
                         budget.EnterDepth();
-                        concatenation = child;
+                        PeekLocal(frameCount + 1, ref alternation, ref concatenation, ref third, ref fourth) = child;
                     }
                     else if (overflow is { } frames)
                     {
@@ -82,16 +101,7 @@ internal static class Utf8OwnedTreeParser
                     }
                     else
                     {
-                        // An ordinary root group shares its frame with the
-                        // alternation and needs one frame for the first branch.
-                        var next = context.State.Position + 1;
-                        var capacity = child.Production == OwnedParseProduction.Group &&
-                            next < pattern.Length && pattern[next] != '?' &&
-                            !budget.HasMemoryAllowance && budget.MaximumBytes == Utf8ConstructionScope.DefaultBufferBytes &&
-                            budget.MaximumDepth - budget.Depth >= 2 &&
-                            budget.AvailableArrayCapacity<OwnedParseFrame>() >= 7 - localFrameCount
-                            ? 7 - localFrameCount : 4 - localFrameCount;
-                        overflow = Utf8ConstructionFrames<OwnedParseFrame>.Create(budget, child, capacity);
+                        overflow = Utf8ConstructionFrames<OwnedParseFrame>.Create(budget, child, firstSpillCapacity);
                     }
                     frameCount++;
                 }
@@ -101,8 +111,7 @@ internal static class Utf8OwnedTreeParser
                 context.Run.Dispose();
                 context.Run = default;
                 overflow?.Dispose();
-                if (frameCount > 1) budget.LeaveDepth();
-                if (frameCount > 0) budget.LeaveDepth();
+                for (var index = Math.Min(frameCount, localFrameCount); index > 0; index--) budget.LeaveDepth();
             }
             ref var state = ref context.State;
             var root = context.Node;
@@ -186,6 +195,15 @@ internal static class Utf8OwnedTreeParser
             context.State.BackrefFixups?.Dispose();
             context.State.RequiredSlots?.Dispose();
             context.State.CapturePositions?.Dispose();
+        }
+
+        static ref OwnedParseFrame PeekLocal(int count, ref OwnedParseFrame alternation, ref OwnedParseFrame concatenation,
+            ref OwnedParseFrame third, ref OwnedParseFrame fourth)
+        {
+            if (count == 1) return ref alternation;
+            if (count == 2) return ref concatenation;
+            if (count == 3) return ref third;
+            return ref fourth;
         }
 
         static bool Advance(ref OwnedParseContext context, ref OwnedParseFrame frame, out OwnedParseFrame child)
