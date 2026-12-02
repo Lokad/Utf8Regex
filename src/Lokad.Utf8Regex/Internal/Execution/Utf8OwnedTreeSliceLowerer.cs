@@ -121,7 +121,7 @@ internal static class Utf8OwnedTreeSliceLowerer
             proofCompilation = proofCompilation == Utf8BoundedProgramEmitter.Compilation.Tiered
                 ? Utf8BoundedProgramEmitter.Compilation.EagerOrTiered : Utf8BoundedProgramEmitter.Compilation.Eager;
         if ((options & (RegexOptions.RightToLeft | RegexOptions.NonBacktracking)) == 0 &&
-            GetFlatBody(tree.Root, budget) is { } body)
+            GetStreamableBody(tree.Root, budget) is { } body)
         {
             var flat = Utf8SliceLowerer.LowerOwnedBody(tree, body, options, catalog, caseBehavior,
                 arena, proofCompilation, ref byteFacts);
@@ -141,39 +141,51 @@ internal static class Utf8OwnedTreeSliceLowerer
         return program;
     }
 
-    private static Utf8TreeNode? GetFlatBody(Utf8TreeNode root, Utf8ConstructionBudget budget)
+    private static Utf8TreeNode? GetStreamableBody(Utf8TreeNode root, Utf8ConstructionBudget budget)
     {
         if (root is not { Kind: Utf8TreeNodeKind.Capture, M: 0, N: < 0, ChildCount: 1 }) return null;
         var body = root.Child(0);
-        if (body.Kind != Utf8TreeNodeKind.Alternate) return IsFlatSequence(body, budget) ? body : null;
-        if (body.ChildCount is < 2 or > 8) return null;
-        for (var index = 0; index < body.ChildCount; index++)
-            if (!IsFlatSequence(body.Child(index), budget)) return null;
-        return body;
+        if (body.Kind is not (Utf8TreeNodeKind.Concatenate or Utf8TreeNodeKind.Alternate)) return null;
+        var remaining = 32;
+        return CanStream(body, budget, 4, ref remaining) ? body : null;
     }
 
-    private static bool IsFlatSequence(Utf8TreeNode body, Utf8ConstructionBudget budget)
+    private static bool CanStream(Utf8TreeNode node, Utf8ConstructionBudget budget, int depth, ref int remaining)
     {
-        if (body is not { Kind: Utf8TreeNodeKind.Concatenate, ChildCount: >= 2 and <= 8 }) return false;
-        var previousNegatedRepeat = false;
-        for (var index = 0; index < body.ChildCount; index++)
-        {
-            budget.Checkpoint();
-            var child = body.Child(index);
-            if (child.ChildCount != 0 || child.Kind is not (Utf8TreeNodeKind.One or Utf8TreeNodeKind.Multi or
+        if (remaining-- == 0) return false;
+        budget.Checkpoint();
+        if (node.ChildCount == 0)
+            return node.Kind is Utf8TreeNodeKind.One or Utf8TreeNodeKind.Multi or
                 Utf8TreeNodeKind.Set or Utf8TreeNodeKind.Setloop or Utf8TreeNodeKind.Setlazy or
                 Utf8TreeNodeKind.Oneloop or Utf8TreeNodeKind.Onelazy or Utf8TreeNodeKind.Empty or Utf8TreeNodeKind.Nothing or
                 Utf8TreeNodeKind.Beginning or Utf8TreeNodeKind.Bol or Utf8TreeNodeKind.End or Utf8TreeNodeKind.EndZ or
                 Utf8TreeNodeKind.Eol or Utf8TreeNodeKind.Start or Utf8TreeNodeKind.Boundary or Utf8TreeNodeKind.NonBoundary or
-                Utf8TreeNodeKind.ECMABoundary or Utf8TreeNodeKind.NonECMABoundary))
-                return false;
+                Utf8TreeNodeKind.ECMABoundary or Utf8TreeNodeKind.NonECMABoundary;
+        if (depth == 0) return false;
+        if (node is { Kind: Utf8TreeNodeKind.Capture, M: > 0, N: < 0, ChildCount: 1 })
+            return CanStream(node.Child(0), budget, depth - 1, ref remaining);
+        if (node.Kind is not (Utf8TreeNodeKind.Concatenate or Utf8TreeNodeKind.Alternate) ||
+            node.ChildCount is < 2 or > 8) return false;
+        // The general emitter can replace these alternatives with a set.
+        if (node is { Kind: Utf8TreeNodeKind.Alternate, ChildCount: 2 } &&
+            IsAsciiChoice(node.Child(0)) && IsAsciiChoice(node.Child(1))) return false;
+
+        var previousNegatedRepeat = false;
+        for (var index = 0; index < node.ChildCount; index++)
+        {
+            var child = node.Child(index);
             // The general emitter can simplify two adjacent negated class runs.
-            var negatedRepeat = child is { Kind: Utf8TreeNodeKind.Setloop, M: 1, IsUnboundedRepeat: true,
+            var negatedRepeat = node.Kind == Utf8TreeNodeKind.Concatenate &&
+                child is { Kind: Utf8TreeNodeKind.Setloop, M: 1, IsUnboundedRepeat: true,
                 ScalarClass.Data: [not 0, ..] };
-            if (previousNegatedRepeat && negatedRepeat) return false;
+            if (previousNegatedRepeat && negatedRepeat || !CanStream(child, budget, depth - 1, ref remaining))
+                return false;
             previousNegatedRepeat = negatedRepeat;
         }
         return true;
+
+        static bool IsAsciiChoice(Utf8TreeNode child) =>
+            child is { Kind: Utf8TreeNodeKind.One, MatchCaseInsensitive: false, Ch: < (char)128 };
     }
 
     internal static Utf8SliceNode? TryConvertRoot(Utf8TreeNode root, Utf8CaptureCatalog catalog,

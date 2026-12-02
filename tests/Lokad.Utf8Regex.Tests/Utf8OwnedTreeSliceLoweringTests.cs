@@ -88,7 +88,12 @@ public sealed class Utf8OwnedTreeSliceLoweringTests
     [InlineData(@"[a-z]+ing|[a-z]+ed|[a-z]+ly")]
     [InlineData(@"a*\s*|Ω+😀")]
     [InlineData(@"\A[a-z]+|(?m:^\w+:)")]
-    public void FlatBodiesKeepTheStagedProgramAndByteFacts(string pattern)
+    [InlineData(@"(\w+)\s+(Holmes|Watson)")]
+    [InlineData(@"\s([a-zA-Z]{0,12}ing)\s")]
+    [InlineData(@"[a-z](?<part>foo|foo-bar)(?<part>quux|xyz)")]
+    [InlineData(@"(?<head>a*)\s+(?<value>Ω|😀)")]
+    [InlineData(@"\b(?:the|and|that|have|for)\b")]
+    public void StreamedBodiesKeepTheStagedProgramAndByteFacts(string pattern)
     {
         const RegexOptions options = RegexOptions.CultureInvariant;
         foreach (var tree in new[] { Utf8OwnedTreeParser.TryParse(pattern, options),
