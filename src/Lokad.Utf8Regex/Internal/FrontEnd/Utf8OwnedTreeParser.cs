@@ -283,7 +283,7 @@ internal static class Utf8OwnedTreeParser
 
                     if (depth == 0)
                     {
-                        var childCount = frame.Nodes?.Count ?? (frame.FirstNode is null ? 0 : 1);
+                        var childCount = frame.Nodes?.Count ?? (frame.SecondNode is not null ? 2 : frame.FirstNode is not null ? 1 : 0);
                         state.Depth0Atom = childCount + (run.Length > 0 ? 1 : 0);
                     }
 
@@ -657,6 +657,8 @@ internal static class Utf8OwnedTreeParser
             }
 
             FlushRun(state, ref frame, run, context.CompactFoldedAlternation);
+            if (frame.SecondNode is not null)
+                frame.Nodes = StartConcatenationChildren(state.Storage, ref frame, 2);
             var node = frame.Nodes is { } children
                 ? Concatenate(frame.EntryOptions, children)
                 : frame.FirstNode ?? Utf8TreeNode.Create(Utf8TreeNodeKind.Concatenate, frame.EntryOptions);
@@ -671,18 +673,33 @@ internal static class Utf8OwnedTreeParser
                 children.Add(child);
                 return;
             }
-            if (frame.FirstNode is not { } first)
+            if (frame.FirstNode is null)
             {
                 frame.FirstNode = child;
                 return;
             }
 
-            children = storage.Buffer<Utf8TreeNode>();
-            children.EnsureCapacity(2);
-            children.Add(first);
-            children.Add(child);
+            if (frame.SecondNode is null)
+            {
+                frame.SecondNode = child;
+                return;
+            }
+
+            // Start at the growth boundary a two-entry vector would reach.
+            frame.Nodes = StartConcatenationChildren(storage, ref frame, 4);
+            frame.Nodes.Add(child);
+        }
+
+        static Utf8ConstructionBuffer<Utf8TreeNode> StartConcatenationChildren(Utf8ConstructionSession storage,
+            ref OwnedParseFrame frame, int capacity)
+        {
+            var children = storage.Buffer<Utf8TreeNode>();
+            children.EnsureCapacity(capacity);
+            children.Add(frame.FirstNode!);
+            children.Add(frame.SecondNode!);
             frame.FirstNode = null;
-            frame.Nodes = children;
+            frame.SecondNode = null;
+            return children;
         }
 
         static bool TryAppendAsciiRun(ref OwnedLiteralRun run, ref ParserState state, ref OwnedParseFrame frame, int minimum)
@@ -697,11 +714,10 @@ internal static class Utf8OwnedTreeParser
             if (length < minimum) return false;
 
             var end = start + length;
-            if (minimum == 2 && run.Length == 0 &&
-                (end == state.Pattern.Length || state.Pattern[end] is '|' or ')'))
+            if (minimum == 2 && run.Length == 0 && EndsAsciiRun(state.Pattern, end))
             {
-                // A raw branch boundary ends this run before any quantifier
-                // or lexical transformation can change its source slice.
+                // This token would flush the run before any quantifier or
+                // lexical transformation can change its source slice.
                 var budget = state.Storage.Budget;
                 budget.Checkpoint();
                 Utf8TreeNode literal;
@@ -724,6 +740,10 @@ internal static class Utf8OwnedTreeParser
             state.Position = end;
             return true;
         }
+
+        static bool EndsAsciiRun(Utf8ConstructionPattern pattern, int end) =>
+            end == pattern.Length || pattern[end] is '|' or ')' or '.' or '[' or '^' or '$' ||
+            pattern[end] == '\\' && end + 1 < pattern.Length && Utf8ScalarClass.GetUnicodeShorthand(pattern[end + 1]) is not null;
 
         static bool HasWidePlainAsciiAlternation(Utf8ConstructionPattern source, Utf8ConstructionBudget budget)
         {
@@ -3027,7 +3047,7 @@ internal static class Utf8OwnedTreeParser
             {
                 frame.YesIsEmpty = !state.AtEnd && state.Pattern[state.Position] is '|' or ')';
                 if (frame.YesIsEmpty)
-                    frame.YesBranch = Utf8TreeNode.Create(Utf8TreeNodeKind.Concatenate, frame.EntryOptions);
+                    frame.SecondNode = Utf8TreeNode.Create(Utf8TreeNodeKind.Concatenate, frame.EntryOptions);
                 else
                 {
                     frame.Stage = 4;
@@ -3038,11 +3058,11 @@ internal static class Utf8OwnedTreeParser
             }
             if (frame.Stage == 4)
             {
-                frame.YesBranch = context.Node;
-                if (frame.YesBranch is null) { context.Fail(); return false; }
+                frame.SecondNode = context.Node;
+                if (frame.SecondNode is null) { context.Fail(); return false; }
                 frame.Stage = 5;
             }
-            var yesBranch = frame.YesBranch;
+            var yesBranch = frame.SecondNode;
             if (yesBranch is null) { context.Fail(); return false; }
             if (frame.Stage == 5)
             {
@@ -3633,9 +3653,9 @@ internal static class Utf8OwnedTreeParser
         internal Utf8TreeNodeKind Kind;
         internal bool YesIsEmpty, ClosesGroup;
         internal string? Name, GroupReference;
-        // A concatenation holds its first child here before spilling to Nodes.
-        // A conditional uses the same slot for its leading expression.
-        internal Utf8TreeNode? FirstNode, YesBranch;
+        // A concatenation holds two children before spilling to Nodes.
+        // A conditional keeps its expression and yes branch in the same slots.
+        internal Utf8TreeNode? FirstNode, SecondNode;
         internal Utf8ConstructionBuffer<Utf8TreeNode>? Nodes;
     }
 
