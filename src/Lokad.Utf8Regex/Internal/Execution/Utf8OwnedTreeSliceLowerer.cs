@@ -232,7 +232,8 @@ internal static class Utf8OwnedTreeSliceLowerer
 
     internal static Utf8SliceNode? TryConvertRoot(Utf8TreeNode root, Utf8CaptureCatalog catalog,
         Utf8ConstructionArena arena, Utf8ScalarCaseBehavior caseBehavior, ref bool hasBalancing,
-        ref bool hasCaptureWritingLazyRange, ref Utf8OwnedFindOptimizations.ByteFacts byteFacts)
+        ref bool hasCaptureWritingLazyRange, ref Utf8OwnedFindOptimizations.ByteFacts byteFacts,
+        bool emitRepeatBodyOnly = false)
     {
         var measureWidth = byteFacts.Enabled;
         var budget = arena.Budget;
@@ -250,7 +251,7 @@ internal static class Utf8OwnedTreeSliceLowerer
                 if (measureWidth)
                     byteFacts.Observe(root, 0, new Utf8OwnedFindOptimizations.WidthAccumulator(root.Kind).Complete(root));
                 return ConvertNode(root, catalog, 0, null, null, false, arena, caseBehavior,
-                    ref hasBalancing, ref hasCaptureWritingLazyRange);
+                    ref hasBalancing, ref hasCaptureWritingLazyRange, emitRepeatBodyOnly);
             }
             finally { if (measureWidth) budget.LeaveDepth(); }
         }
@@ -364,7 +365,7 @@ internal static class Utf8OwnedTreeSliceLowerer
         static Utf8SliceNode? ConvertNode(Utf8TreeNode node, Utf8CaptureCatalog catalog, int depth,
             Utf8SliceNode? child, Utf8SliceNode[]? children, bool childWritesCaptures,
             Utf8ConstructionArena arena, Utf8ScalarCaseBehavior caseBehavior,
-            ref bool hasBalancing, ref bool hasCaptureWritingLazyRange)
+            ref bool hasBalancing, ref bool hasCaptureWritingLazyRange, bool emitRepeatBodyOnly = false)
         {
             var foldCase = node.MatchCaseInsensitive;
             var rightToLeft = (node.Options & RegexOptions.RightToLeft) != 0;
@@ -443,7 +444,7 @@ internal static class Utf8OwnedTreeSliceLowerer
                             new Utf8SliceNode.LiteralNode(node.Ch, foldCase),
                         _ => node.ScalarClass is { } loopSet ? DecodeClass(loopSet, foldCase, caseBehavior, arena) : null,
                     };
-                    if (atom is null) return null;
+                    if (atom is null || emitRepeatBodyOnly) return atom;
                     return new Utf8SliceNode.RepeatNode(atom, node.M, node.IsUnboundedRepeat ? long.MaxValue : node.N,
                         node.Kind is Utf8TreeNodeKind.Onelazy or Utf8TreeNodeKind.Setlazy);
                 case Utf8TreeNodeKind.Loop:

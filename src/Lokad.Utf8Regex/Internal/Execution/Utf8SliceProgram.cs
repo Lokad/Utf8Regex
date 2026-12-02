@@ -2034,12 +2034,40 @@ internal static class Utf8SliceLowerer
             // A repeat is one prefix atom. Only its total width escapes the
             // staged subtree, which keeps its own conversion depth.
             var subtreeFacts = measureSubtree ? new Utf8OwnedFindOptimizations.ByteFacts(selectFixedLiteral: false) : default;
+            var atomRepeat = term.Kind is Utf8TreeNodeKind.Oneloop or Utf8TreeNodeKind.Onelazy or
+                Utf8TreeNodeKind.Setloop or Utf8TreeNodeKind.Setlazy;
             var node = Utf8OwnedTreeSliceLowerer.TryConvertRoot(term, catalog, arena, CaseBehavior,
-                ref hasBalancing, ref hasCaptureWritingLazyRange, ref subtreeFacts);
+                ref hasBalancing, ref hasCaptureWritingLazyRange, ref subtreeFacts, emitRepeatBodyOnly: atomRepeat);
             if (node is null) return false;
+            if (atomRepeat)
+            {
+                canMatchEmpty = term.M == 0;
+                return EmitOwnedCounterRepeat(term, node);
+            }
             if (measureSubtree) width = subtreeFacts.Width;
             canMatchEmpty = node.Facts.CanMatchEmpty;
             return EmitBoundedNode(node);
+        }
+
+        private bool EmitOwnedCounterRepeat(Utf8TreeNode term, Utf8SliceNode atom)
+        {
+            // These atom bodies have no captures and cannot match empty.
+            // Keep the repeat and its body at their original live depths.
+            Budget.EnterDepth();
+            try
+            {
+                Budget.Checkpoint();
+                var maximum = term.IsUnboundedRepeat ? long.MaxValue : term.N;
+                ValidateRepeatBounds(term.M, maximum);
+                var mark = BeginCounterRepeat(out var counter);
+                if (!EmitBoundedNode(atom)) return false;
+                Budget.Checkpoint();
+                var kind = term.Kind is Utf8TreeNodeKind.Onelazy or Utf8TreeNodeKind.Setlazy
+                    ? Utf8SliceInstructionKind.RepeatLazy : Utf8SliceInstructionKind.RepeatGreedy;
+                FinishCounterRepeat(mark, counter, term.M, maximum, kind, 0, false);
+                return true;
+            }
+            finally { Budget.LeaveDepth(); }
         }
 
         private bool EmitBoundedNode(Utf8SliceNode node)
@@ -2156,9 +2184,7 @@ internal static class Utf8SliceLowerer
                     FinishAlternation(frame.Jump);
                     break;
                 case Utf8SliceNode.RepeatNode repeat:
-                    if (repeat.Minimum < 0 || repeat.Minimum >= uint.MaxValue || repeat.Maximum < repeat.Minimum ||
-                        repeat.Maximum != long.MaxValue && repeat.Maximum >= uint.MaxValue)
-                        throw new ArgumentOutOfRangeException(nameof(node), "Slice repeat bounds need 0 <= min <= max.");
+                    ValidateRepeatBounds(repeat.Minimum, repeat.Maximum);
                     if (NonBacktracking)
                     {
                         if (frame.Stage == 0)
@@ -2348,9 +2374,7 @@ internal static class Utf8SliceLowerer
                     }
                     if (frame.Stage == 0)
                     {
-                        frame.Index = RepeatCount++;
-                        frame.Mark = Instructions.Count;
-                        Emit(new(Utf8SliceInstructionKind.RepeatGreedy, 0, 0, 0, 0));
+                        frame.Mark = BeginCounterRepeat(out frame.Index);
                         frame.Stage = 1;
                         request = new(repeat.Body, false, MirrorExecute);
                         return true;
@@ -2359,16 +2383,11 @@ internal static class Utf8SliceLowerer
                     var orderedBodyConsumes = repeat is { Maximum: long.MaxValue, Minimum: <= 1 } &&
                         Instructions.Count < 64 && Instructions.Count - frame.Mark > 2 &&
                         repeat.Body.Facts.Minimum > 0;
-                    Emit(new(Utf8SliceInstructionKind.RepeatEnd, frame.Mark, stopBytes, orderedBodyConsumes ? 1 : 0, 0));
-                    var repeatExit = Instructions.Count;
-                    Emit(new(Utf8SliceInstructionKind.RepeatExit, frame.Index, 0, 0, 0));
                     var repeatKind = repeat.Lazy ? Utf8SliceInstructionKind.RepeatLazy : Utf8SliceInstructionKind.RepeatGreedy;
                     if (repeat.GuardEmptyAfterMinimum && repeat.Minimum > 0 && repeat.Minimum < repeat.Maximum &&
                         repeat.Body.Facts.CanMatchEmpty)
                         repeatKind = repeat.Lazy ? Utf8SliceInstructionKind.RepeatLazyAfterMinimum : Utf8SliceInstructionKind.RepeatGreedyAfterMinimum;
-                    Instructions[frame.Mark] = new(repeatKind,
-                        repeatExit, frame.Index, unchecked((int)repeat.Minimum),
-                        repeat.Maximum == long.MaxValue ? -1 : unchecked((int)repeat.Maximum));
+                    FinishCounterRepeat(frame.Mark, frame.Index, repeat.Minimum, repeat.Maximum, repeatKind, stopBytes, orderedBodyConsumes);
                     break;
                 case Utf8SliceNode.DotNode dot:
                     Emit(new Utf8SliceInstruction(Utf8SliceInstructionKind.Dot, dot.MatchNewline ? 1 : 0, 0, 0, 0));
@@ -2622,6 +2641,31 @@ internal static class Utf8SliceLowerer
 
         private void EmitCaptureEnd(int slot, int opening) =>
             Emit(new(Utf8SliceInstructionKind.CaptureEnd, slot, opening, 0, 0));
+
+        private static void ValidateRepeatBounds(long minimum, long maximum)
+        {
+            if (minimum < 0 || minimum >= uint.MaxValue || maximum < minimum ||
+                maximum != long.MaxValue && maximum >= uint.MaxValue)
+                throw new ArgumentOutOfRangeException(nameof(minimum), "Slice repeat bounds need 0 <= min <= max.");
+        }
+
+        private int BeginCounterRepeat(out int counter)
+        {
+            counter = RepeatCount++;
+            var mark = Instructions.Count;
+            Emit(new(Utf8SliceInstructionKind.RepeatGreedy, 0, 0, 0, 0));
+            return mark;
+        }
+
+        private void FinishCounterRepeat(int mark, int counter, long minimum, long maximum,
+            Utf8SliceInstructionKind kind, int stopBytes, bool orderedBodyConsumes)
+        {
+            Emit(new(Utf8SliceInstructionKind.RepeatEnd, mark, stopBytes, orderedBodyConsumes ? 1 : 0, 0));
+            var exit = Instructions.Count;
+            Emit(new(Utf8SliceInstructionKind.RepeatExit, counter, 0, 0, 0));
+            Instructions[mark] = new(kind, exit, counter, unchecked((int)minimum),
+                maximum == long.MaxValue ? -1 : unchecked((int)maximum));
+        }
 
         private Utf8SliceNode GetConcatChild(Utf8SliceNode[] children, int index)
         {
