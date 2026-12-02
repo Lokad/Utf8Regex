@@ -34,22 +34,22 @@ internal static partial class AsciiSearch
                 references[0] = [];
                 var emptyBuckets = budget.AllocateArray<AsciiExactLiteralBucket>(1, false);
                 emptyBuckets[0] = new(0, references, [], null, default);
-                var emptyMap = budget.AllocateArray<int>(256, false);
+                var emptyMap = budget.AllocateArray<short>(256, false);
                 budget.Checkpoint();
-                Array.Fill(emptyMap, -1);
+                Array.Fill(emptyMap, (short)-1);
                 emptyMap[0] = 0;
                 var empty = new AsciiExactLiteralSearchData(PreparedByteSearch.FromOwnedValues([], null), emptyBuckets, emptyMap, 0, 0);
                 scope?.Complete();
                 return empty;
             }
 
-            Span<int> indexByByte = stackalloc int[256];
+            Span<short> indexByByte = stackalloc short[256];
             Span<int> counts = stackalloc int[256];
             Span<byte> firstBytes = stackalloc byte[256];
             budget.Checkpoint();
             indexByByte.Fill(-1);
             counts.Clear();
-            var distinct = 0;
+            short distinct = 0; // At most one bucket per byte value.
             foreach (var literal in literals)
             {
                 budget.Checkpoint();
@@ -87,7 +87,7 @@ internal static partial class AsciiSearch
                     fullMetadata ? GetDistinctSecondBytes(references, budget) : null,
                     CreatePrefixDiscriminator(references, prefixLength, budget));
             }
-            var map = budget.AllocateArray<int>(256, false);
+            var map = budget.AllocateArray<short>(256, false);
             budget.Checkpoint();
             indexByByte.CopyTo(map);
             var firstByteSearch = packedFacts?.FirstBytes ?? PreparedByteSearch.Create(firstBytes[..distinct], budget);

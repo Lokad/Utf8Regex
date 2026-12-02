@@ -56,7 +56,7 @@ public sealed class Utf8ExactLiteralSetAdmissionTests
     }
     private static ulong SearchLoan(PreparedByteSearch search) => Utf8ConstructionBudget.ArrayBytes<byte>(search.Count) + (search.Count > 5 ? Math.Max(128ul, Utf8ConstructionBudget.ObjectBytes<PreparedByteSetState>()) : 0);
     private static ulong DataLoan(AsciiExactLiteralSearchData data) => SearchLoan(data.FirstByteSearch)
-        + Utf8ConstructionBudget.ArrayBytes<int>(data.BucketIndexMap.Length) + Utf8ConstructionBudget.ArrayBytes<AsciiExactLiteralBucket>(data.Buckets.Length)
+        + Utf8ConstructionBudget.ArrayBytes<short>(data.BucketIndexMap.Length) + Utf8ConstructionBudget.ArrayBytes<AsciiExactLiteralBucket>(data.Buckets.Length)
         + data.Buckets.Aggregate(0ul, (sum, b) => sum + Utf8ConstructionBudget.ArrayBytes<byte[]>(b.Literals.Length)
             + (ReferenceEquals(b.Literals[0], b.CommonPrefix) ? 0 : Utf8ConstructionBudget.ArrayBytes<byte>(b.CommonPrefix.Length))
             + Utf8ConstructionBudget.ArrayBytes<byte>(b.SecondByteCandidates?.Length ?? 0)

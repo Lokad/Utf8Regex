@@ -37,7 +37,7 @@ public sealed class Utf8SmallFamilyAdmissionTests
     {
         if (data.Buckets is null) return 0;
         var loan = SearchLoan(data.FirstByteSearch) + Utf8ConstructionBudget.ArrayBytes<AsciiExactLiteralBucket>(data.Buckets.Length)
-            + Utf8ConstructionBudget.ArrayBytes<int>(256);
+            + Utf8ConstructionBudget.ArrayBytes<short>(256);
         foreach (var bucket in data.Buckets)
         {
             loan += Utf8ConstructionBudget.ArrayBytes<byte[]>(bucket.Literals.Length) + Utf8ConstructionBudget.ArrayBytes<byte>(bucket.CommonPrefix.Length);

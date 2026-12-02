@@ -521,7 +521,7 @@ internal static partial class AsciiSearch
 internal readonly struct AsciiExactLiteralSearchData
 {
     public AsciiExactLiteralSearchData(PreparedByteSearch firstByteSearch, AsciiExactLiteralBucket[] buckets,
-        int[] bucketIndexMap, int shortestLength, int longestLength)
+        short[] bucketIndexMap, int shortestLength, int longestLength)
     {
         FirstByteSearch = firstByteSearch;
         Buckets = buckets;
@@ -531,7 +531,7 @@ internal readonly struct AsciiExactLiteralSearchData
     }
     public PreparedByteSearch FirstByteSearch { get; }
     public AsciiExactLiteralBucket[] Buckets { get; }
-    public int[] BucketIndexMap { get; }
+    public short[] BucketIndexMap { get; }
     public int ShortestLength { get; }
     public int LongestLength { get; }
 }
