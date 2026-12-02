@@ -1529,9 +1529,9 @@ internal static class Utf8SliceLowerer
         }
     }
 
-    // A flat forward sequence can emit each term as soon as it is translated.
+    // Flat forward sequences can emit each term as soon as it is translated.
     // Only the ordinary scalar emitter can publish its instruction stream.
-    internal static Utf8SliceProgram? LowerOwnedSequence(Utf8OwnedRegexTree tree, Utf8TreeNode sequence,
+    internal static Utf8SliceProgram? LowerOwnedBody(Utf8OwnedRegexTree tree, Utf8TreeNode body,
         RegexOptions options, Utf8CaptureCatalog catalog, Utf8ScalarCaseBehavior caseBehavior,
         Utf8ConstructionArena arena, Utf8BoundedProgramEmitter.Compilation proofCompilation,
         ref Utf8OwnedFindOptimizations.ByteFacts byteFacts)
@@ -1542,51 +1542,12 @@ internal static class Utf8SliceLowerer
             { CaptureCatalog = catalog };
         try
         {
-            var measureWidth = byteFacts.Enabled;
-            var width = new Utf8OwnedFindOptimizations.WidthAccumulator(Utf8TreeNodeKind.Concatenate);
-            var selectRequiredLiteral = measureWidth;
-            var requiredLiteral = default(Utf8OwnedRequiredLiterals.LeafSelection);
-            if (measureWidth)
-            {
-                byteFacts.Enter(tree.Root, 0);
-                byteFacts.Enter(sequence, 1);
-            }
-            var empty = true;
-            budget.EnterDepth();
-            try
-            {
-                for (var index = 0; index < sequence.ChildCount; index++)
-                {
-                    budget.Checkpoint();
-                    var term = sequence.Child(index);
-                    if (measureWidth)
-                    {
-                        byteFacts.Enter(term, 2);
-                        var termWidth = new Utf8OwnedFindOptimizations.WidthAccumulator(term.Kind).Complete(term);
-                        byteFacts.Observe(term, 2, termWidth);
-                        width.AddChild(sequence.Kind, index + 1, termWidth);
-                        if (selectRequiredLiteral)
-                        {
-                            // The full collector verifies folding identities
-                            // across the supported cultures.
-                            if (term.MatchCaseInsensitive && term.Kind is Utf8TreeNodeKind.One or Utf8TreeNodeKind.Multi)
-                                selectRequiredLiteral = false;
-                            else
-                                requiredLiteral.Observe(term, termWidth);
-                        }
-                    }
-                    if (!lowerer.EmitOwnedTerm(term, catalog, arena, out var termEmpty)) return null;
-                    empty &= termEmpty;
-                }
-            }
-            finally { budget.LeaveDepth(); }
-            if (measureWidth)
-            {
-                var sequenceWidth = width.Complete(sequence);
-                byteFacts.Observe(sequence, 1, sequenceWidth);
-                byteFacts.Observe(tree.Root, 0, sequenceWidth);
-            }
-            if (selectRequiredLiteral) byteFacts.RequiredLiteral = requiredLiteral.Result;
+            if (byteFacts.Enabled) byteFacts.Enter(tree.Root, 0);
+            var emitted = body.Kind == Utf8TreeNodeKind.Alternate
+                ? lowerer.EmitOwnedAlternation(body, catalog, arena, ref byteFacts, out var width, out var empty)
+                : lowerer.EmitOwnedSequence(body, catalog, arena, 1, ref byteFacts, out width, out empty);
+            if (!emitted) return null;
+            if (byteFacts.Enabled) byteFacts.Observe(tree.Root, 0, width);
             return FinishLowering(lowerer, empty, true, false, tree.UsesLiteralClassBracketSyntax,
                 true, proofCompilation);
         }
@@ -1920,7 +1881,120 @@ internal static class Utf8SliceLowerer
             }
         }
 
-        internal bool EmitOwnedTerm(Utf8TreeNode term, Utf8CaptureCatalog catalog, Utf8ConstructionArena arena,
+        internal bool EmitOwnedAlternation(Utf8TreeNode alternate, Utf8CaptureCatalog catalog,
+            Utf8ConstructionArena arena, ref Utf8OwnedFindOptimizations.ByteFacts byteFacts,
+            out Utf8OwnedFindOptimizations.ByteWidth bodyWidth, out bool empty)
+        {
+            var measureWidth = byteFacts.Enabled;
+            var width = new Utf8OwnedFindOptimizations.WidthAccumulator(Utf8TreeNodeKind.Alternate);
+            empty = false;
+            bodyWidth = default;
+            HasAlternation = true;
+            if (measureWidth) byteFacts.Enter(alternate, 1);
+            var jump = 0;
+            Budget.EnterDepth();
+            try
+            {
+                for (var index = 0; index < alternate.ChildCount; index++)
+                {
+                    Budget.Checkpoint();
+                    var fork = StartBranch(index + 1 < alternate.ChildCount);
+                    if (!EmitOwnedSequence(alternate.Child(index), catalog, arena, 2, ref byteFacts,
+                            out var branchWidth, out var branchEmpty)) return false;
+                    CloseBranch(fork, ref jump);
+                    empty |= branchEmpty;
+                    if (measureWidth) width.AddChild(alternate.Kind, index + 1, branchWidth);
+                }
+                FinishAlternation(jump);
+            }
+            finally { Budget.LeaveDepth(); }
+            if (measureWidth)
+            {
+                bodyWidth = width.Complete(alternate);
+                byteFacts.Observe(alternate, 1, bodyWidth);
+            }
+            return true;
+        }
+
+        internal bool EmitOwnedSequence(Utf8TreeNode sequence, Utf8CaptureCatalog catalog, Utf8ConstructionArena arena,
+            int depth, ref Utf8OwnedFindOptimizations.ByteFacts byteFacts,
+            out Utf8OwnedFindOptimizations.ByteWidth sequenceWidth, out bool empty)
+        {
+            var measureWidth = byteFacts.Enabled;
+            var width = new Utf8OwnedFindOptimizations.WidthAccumulator(Utf8TreeNodeKind.Concatenate);
+            var selectRequiredLiteral = measureWidth && depth == 1;
+            var requiredLiteral = default(Utf8OwnedRequiredLiterals.LeafSelection);
+            if (measureWidth) byteFacts.Enter(sequence, depth);
+            empty = true;
+            sequenceWidth = default;
+            Budget.EnterDepth();
+            try
+            {
+                for (var index = 0; index < sequence.ChildCount; index++)
+                {
+                    Budget.Checkpoint();
+                    var term = sequence.Child(index);
+                    if (measureWidth)
+                    {
+                        byteFacts.Enter(term, depth + 1);
+                        var termWidth = new Utf8OwnedFindOptimizations.WidthAccumulator(term.Kind).Complete(term);
+                        byteFacts.Observe(term, depth + 1, termWidth);
+                        width.AddChild(sequence.Kind, index + 1, termWidth);
+                        if (selectRequiredLiteral)
+                        {
+                            // The full collector verifies folding identities
+                            // across the supported cultures.
+                            if (term.MatchCaseInsensitive && term.Kind is Utf8TreeNodeKind.One or Utf8TreeNodeKind.Multi)
+                                selectRequiredLiteral = false;
+                            else
+                                requiredLiteral.Observe(term, termWidth);
+                        }
+                    }
+                    if (!EmitOwnedTerm(term, catalog, arena, out var termEmpty)) return false;
+                    empty &= termEmpty;
+                }
+            }
+            finally { Budget.LeaveDepth(); }
+            if (measureWidth)
+            {
+                sequenceWidth = width.Complete(sequence);
+                byteFacts.Observe(sequence, depth, sequenceWidth);
+            }
+            if (selectRequiredLiteral) byteFacts.RequiredLiteral = requiredLiteral.Result;
+            return true;
+        }
+
+        private int StartBranch(bool hasNext)
+        {
+            if (!hasNext) return -1;
+            var fork = Instructions.Count;
+            Emit(new(Utf8SliceInstructionKind.Fork, 0, 0, 0, 0));
+            return fork;
+        }
+
+        private void CloseBranch(int fork, ref int jump)
+        {
+            if (fork < 0) return;
+            // Unpublished jumps link back to earlier exits. A one-based
+            // index gives each branch list a zero sentinel.
+            var exit = Instructions.Count + 1;
+            Emit(new(Utf8SliceInstructionKind.Jump, jump, 0, 0, 0));
+            jump = exit;
+            Patch(fork, Instructions.Count);
+        }
+
+        private void FinishAlternation(int jump)
+        {
+            while (jump != 0)
+            {
+                Budget.Checkpoint();
+                var exit = jump - 1;
+                jump = Instructions[exit].A;
+                Patch(exit, Instructions.Count);
+            }
+        }
+
+        private bool EmitOwnedTerm(Utf8TreeNode term, Utf8CaptureCatalog catalog, Utf8ConstructionArena arena,
             out bool canMatchEmpty)
         {
             canMatchEmpty = false;
@@ -2038,32 +2112,16 @@ internal static class Utf8SliceLowerer
                         Budget.Checkpoint();
                         if (frame.Stage == 1)
                         {
-                            frame.Mark = Instructions.Count;
-                            if (frame.Index + 1 < alternate.Branches.Length)
-                                Emit(new(Utf8SliceInstructionKind.Fork, 0, 0, 0, 0));
+                            frame.Mark = StartBranch(frame.Index + 1 < alternate.Branches.Length);
                             frame.Stage = 2;
                             request = new(alternate.Branches[frame.Index], false, MirrorExecute);
                             return true;
                         }
-                        if (frame.Index + 1 < alternate.Branches.Length)
-                        {
-                            // Unpublished jumps link back to earlier exits.
-                            // A one-based index gives each branch list a zero sentinel.
-                            var exit = Instructions.Count + 1;
-                            Emit(new(Utf8SliceInstructionKind.Jump, frame.Jump, 0, 0, 0));
-                            frame.Jump = exit;
-                            Patch(frame.Mark, Instructions.Count);
-                        }
+                        CloseBranch(frame.Mark, ref frame.Jump);
                         frame.Index++;
                         frame.Stage = 1;
                     }
-                    while (frame.Jump != 0)
-                    {
-                        Budget.Checkpoint();
-                        var exit = frame.Jump - 1;
-                        frame.Jump = Instructions[exit].A;
-                        Patch(exit, Instructions.Count);
-                    }
+                    FinishAlternation(frame.Jump);
                     break;
                 case Utf8SliceNode.RepeatNode repeat:
                     if (repeat.Minimum < 0 || repeat.Minimum >= uint.MaxValue || repeat.Maximum < repeat.Minimum ||

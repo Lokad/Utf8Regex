@@ -121,9 +121,9 @@ internal static class Utf8OwnedTreeSliceLowerer
             proofCompilation = proofCompilation == Utf8BoundedProgramEmitter.Compilation.Tiered
                 ? Utf8BoundedProgramEmitter.Compilation.EagerOrTiered : Utf8BoundedProgramEmitter.Compilation.Eager;
         if ((options & (RegexOptions.RightToLeft | RegexOptions.NonBacktracking)) == 0 &&
-            GetFlatBody(tree.Root, budget) is { } sequence)
+            GetFlatBody(tree.Root, budget) is { } body)
         {
-            var flat = Utf8SliceLowerer.LowerOwnedSequence(tree, sequence, options, catalog, caseBehavior,
+            var flat = Utf8SliceLowerer.LowerOwnedBody(tree, body, options, catalog, caseBehavior,
                 arena, proofCompilation, ref byteFacts);
             if (flat is not null) { arena.Complete(); construction?.Complete(); }
             return flat;
@@ -143,9 +143,18 @@ internal static class Utf8OwnedTreeSliceLowerer
 
     private static Utf8TreeNode? GetFlatBody(Utf8TreeNode root, Utf8ConstructionBudget budget)
     {
-        if (root is not { Kind: Utf8TreeNodeKind.Capture, M: 0, N: < 0, ChildCount: 1 } ||
-            root.Child(0) is not { Kind: Utf8TreeNodeKind.Concatenate, ChildCount: >= 2 and <= 8 } body)
-            return null;
+        if (root is not { Kind: Utf8TreeNodeKind.Capture, M: 0, N: < 0, ChildCount: 1 }) return null;
+        var body = root.Child(0);
+        if (body.Kind != Utf8TreeNodeKind.Alternate) return IsFlatSequence(body, budget) ? body : null;
+        if (body.ChildCount is < 2 or > 8) return null;
+        for (var index = 0; index < body.ChildCount; index++)
+            if (!IsFlatSequence(body.Child(index), budget)) return null;
+        return body;
+    }
+
+    private static bool IsFlatSequence(Utf8TreeNode body, Utf8ConstructionBudget budget)
+    {
+        if (body is not { Kind: Utf8TreeNodeKind.Concatenate, ChildCount: >= 2 and <= 8 }) return false;
         var previousNegatedRepeat = false;
         for (var index = 0; index < body.ChildCount; index++)
         {
@@ -157,14 +166,14 @@ internal static class Utf8OwnedTreeSliceLowerer
                 Utf8TreeNodeKind.Beginning or Utf8TreeNodeKind.Bol or Utf8TreeNodeKind.End or Utf8TreeNodeKind.EndZ or
                 Utf8TreeNodeKind.Eol or Utf8TreeNodeKind.Start or Utf8TreeNodeKind.Boundary or Utf8TreeNodeKind.NonBoundary or
                 Utf8TreeNodeKind.ECMABoundary or Utf8TreeNodeKind.NonECMABoundary))
-                return null;
+                return false;
             // The general emitter can simplify two adjacent negated class runs.
             var negatedRepeat = child is { Kind: Utf8TreeNodeKind.Setloop, M: 1, IsUnboundedRepeat: true,
                 ScalarClass.Data: [not 0, ..] };
-            if (previousNegatedRepeat && negatedRepeat) return null;
+            if (previousNegatedRepeat && negatedRepeat) return false;
             previousNegatedRepeat = negatedRepeat;
         }
-        return body;
+        return true;
     }
 
     internal static Utf8SliceNode? TryConvertRoot(Utf8TreeNode root, Utf8CaptureCatalog catalog,
