@@ -59,14 +59,22 @@ internal sealed class Utf8TreeNode
         object? payload, int m, int n, object? children, Utf8TreeNode? parent, bool matchCaseInsensitive,
         bool isCompactFoldedUtf8Run = false)
     {
-        // The parser already owns rollback for the tree. AllocateObject admits
-        // and refunds this individual node, so it can use that owner directly.
+        // The parser owns rollback for the tree. Admit the node before
+        // construction and refund its charge if acquisition fails.
         using var scope = Utf8ConstructionScope.IsActive ? null : Utf8ConstructionScope.Enter();
-        var node = Utf8ConstructionScope.CurrentBudget.AllocateObject(new ConstructionState(children, parent, kind, options,
-            matchCaseInsensitive, isCompactFoldedUtf8Run, payload, ch, m, n, n == int.MaxValue),
-            static state => new Utf8TreeNode(state));
-        scope?.Complete();
-        return node;
+        var budget = Utf8ConstructionScope.CurrentBudget;
+        var bytes = Math.Max(128ul, Utf8ConstructionBudget.ObjectBytes<ConstructionState>());
+        budget.CheckBytes(bytes);
+        budget.Checkpoint();
+        budget.ReserveBytes(bytes);
+        try
+        {
+            var node = new Utf8TreeNode(new ConstructionState(children, parent, kind, options,
+                matchCaseInsensitive, isCompactFoldedUtf8Run, payload, ch, m, n, n == int.MaxValue));
+            scope?.Complete();
+            return node;
+        }
+        catch { budget.ReleaseBytes(bytes); throw; }
     }
 
     public Utf8TreeNodeKind Kind { get; set; }
