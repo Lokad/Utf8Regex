@@ -67,6 +67,31 @@ public sealed class Utf8SearchPlanTests
         Assert.Equal(6, (regex.Match("a😀b"u8).EndOffsetInBytes - regex.Match("a😀b"u8).StartOffsetInBytes));
     }
 
+    [Theory]
+    [InlineData(@"\b(\w+)\s+(Holmes|Watson)", RegexOptions.None)]
+    [InlineData(@"\b(\w+)\s+(Holmes|Watson)", RegexOptions.RightToLeft)]
+    [InlineData(@"(?<x>é😀)(?(x)[ab]{1,3}|c)", RegexOptions.None)]
+    [InlineData(@"(?i:Kelvin)[\p{Lu}\p{Nd}]+", RegexOptions.None)]
+    [InlineData(@"(?<!é)(?:[0-9]{1,3}\.){3}[0-9]{1,3}(?!😀)", RegexOptions.None)]
+    public void FallbackCompilationPreservesStandaloneSearchFacts(string pattern, RegexOptions options)
+    {
+        options |= RegexOptions.CultureInvariant;
+        var standalone = Utf8RegexPreparer.Prepare(Utf8FrontEnd.Analyze(pattern, options), options);
+        var compiled = Utf8FrontEnd.Compile(pattern, options);
+        Assert.Equal(NativeExecutionKind.FallbackRegex, compiled.ExecutionKind);
+
+        ref readonly var expected = ref standalone.SearchPlan;
+        ref readonly var actual = ref compiled.SearchPlan;
+        Assert.Equal(expected.Kind, actual.Kind);
+        Assert.Equal(expected.MinRequiredLength, actual.MinRequiredLength);
+        Assert.Equal(expected.ExactRequiredLength, actual.ExactRequiredLength);
+        Assert.Equal(expected.MaxPossibleLength, actual.MaxPossibleLength);
+        Assert.Equal(expected.CanGuideFallbackStarts, actual.CanGuideFallbackStarts);
+        Assert.Equal(expected.LiteralUtf8, actual.LiteralUtf8);
+        Assert.Equal(expected.LeadingBoundary, actual.LeadingBoundary);
+        Assert.Equal(expected.TrailingBoundary, actual.TrailingBoundary);
+    }
+
     [Fact]
     public void ConstructorCanCreateAlternationPrefixSearchPlanForAsciiAlternation()
     {

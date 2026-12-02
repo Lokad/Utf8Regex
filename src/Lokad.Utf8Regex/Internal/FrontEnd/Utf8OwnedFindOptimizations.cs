@@ -29,7 +29,10 @@ internal static class Utf8OwnedFindOptimizations
             {
                 budget.Checkpoint();
                 var width = new WidthFrame(node).Complete();
-                return (width, selectFixedLiteral && width.IsFixed && ExactLiteralLength(node) > 0 ? (node, 0) : null);
+                var facts = new ByteFacts(selectFixedLiteral);
+                facts.Enter(node, 0);
+                facts.Observe(node, 0, width);
+                return (width, facts.FixedLiteral);
             }
             finally { budget.LeaveDepth(); }
         }
@@ -43,13 +46,8 @@ internal static class Utf8OwnedFindOptimizations
         WidthFrame thirdChild = default;
         Utf8ConstructionFrames<WidthFrame>? continuations = null;
         var index = 0;
-        (Utf8TreeNode Node, int Distance)? fixedLiteral = null;
-        var bestLength = 0;
-        var distance = 0;
-        // Only concatenation and its structural wrappers expose their children
-        // as a sequence. Use one completed width for an alternative, assertion
-        // or repeat, without treating its children as mandatory literals.
-        var prefixAtom = selectFixedLiteral && IsPrefixAtom(node) ? 0 : -1;
+        var byteFacts = new ByteFacts(selectFixedLiteral);
+        byteFacts.Enter(node, 0);
         var slots = budget.Reserved;
         var bytes = budget.ReservedBytes;
         var depth = budget.Depth;
@@ -63,7 +61,7 @@ internal static class Utf8OwnedFindOptimizations
                 if (frame.NextChild < frame.Node.ChildCount)
                 {
                     var child = frame.Node.Child(frame.NextChild++);
-                    var startsPrefixAtom = selectFixedLiteral && prefixAtom < 0 && IsPrefixAtom(child);
+                    byteFacts.Enter(child, index + 1);
                     if (child.ChildCount == 0)
                     {
                         // A leaf can complete without suspending the walk.
@@ -73,14 +71,13 @@ internal static class Utf8OwnedFindOptimizations
                         {
                             budget.Checkpoint();
                             childWidth = new WidthFrame(child).Complete();
-                            if (startsPrefixAtom) ObservePrefixAtom(child, childWidth);
+                            byteFacts.Observe(child, index + 1, childWidth);
                         }
                         finally { budget.LeaveDepth(); }
-                        frame.AddChild(childWidth, budget);
+                        frame.Width.AddChild(frame.Node.Kind, frame.NextChild, childWidth);
                     }
                     else
                     {
-                        if (startsPrefixAtom) prefixAtom = index + 1;
                         if (index + 1 < localFrameCount)
                         {
                             budget.EnterDepth();
@@ -94,15 +91,12 @@ internal static class Utf8OwnedFindOptimizations
                 }
 
                 var width = frame.Complete();
-                if (index == prefixAtom)
-                {
-                    prefixAtom = -1;
-                    ObservePrefixAtom(frame.Node, width);
-                }
-                if (index == 0) return (width, fixedLiteral);
+                byteFacts.Observe(frame.Node, index, width);
+                if (index == 0) return (width, byteFacts.FixedLiteral);
                 if (index < localFrameCount) budget.LeaveDepth();
                 else continuations.GetValueOrDefault().Pop();
-                CurrentFrame(--index, ref root, ref firstChild, ref secondChild, ref thirdChild, continuations).AddChild(width, budget);
+                ref var parent = ref CurrentFrame(--index, ref root, ref firstChild, ref secondChild, ref thirdChild, continuations);
+                parent.Width.AddChild(parent.Node.Kind, parent.NextChild, width);
             }
         }
         finally
@@ -119,19 +113,39 @@ internal static class Utf8OwnedFindOptimizations
             }
         }
 
-        void ObservePrefixAtom(Utf8TreeNode atom, ByteWidth width)
-        {
-            // A variable-width atom ends the fixed-distance prefix.
-            selectFixedLiteral = width.IsFixed && width.Minimum <= int.MaxValue - distance;
-            if (!selectFixedLiteral) return;
+    }
 
-            var length = ExactLiteralLength(atom);
-            if (length > 0 && length >= bestLength)
+    // Both traversals visit children in subject order. Only concatenation and
+    // its wrappers expose their children as a prefix sequence.
+    internal struct ByteFacts(bool selectFixedLiteral)
+    {
+        private bool _selectFixedLiteral = selectFixedLiteral;
+        private int _prefixAtomDepth = -1;
+        private int _bestLength;
+        private int _distance;
+        internal bool Enabled { get; } = true;
+        internal ByteWidth Width { get; private set; }
+        internal (Utf8TreeNode Node, int Distance)? FixedLiteral { get; private set; }
+
+        internal void Enter(Utf8TreeNode node, int depth)
+        {
+            if (_selectFixedLiteral && _prefixAtomDepth < 0 && IsPrefixAtom(node)) _prefixAtomDepth = depth;
+        }
+
+        internal void Observe(Utf8TreeNode node, int depth, ByteWidth width)
+        {
+            if (depth == 0) Width = width;
+            if (depth != _prefixAtomDepth) return;
+            _prefixAtomDepth = -1;
+            _selectFixedLiteral = width.IsFixed && width.Minimum <= int.MaxValue - _distance;
+            if (!_selectFixedLiteral) return;
+            var length = ExactLiteralLength(node);
+            if (length > 0 && length >= _bestLength)
             {
-                fixedLiteral = (atom, distance);
-                bestLength = length;
+                FixedLiteral = (node, _distance);
+                _bestLength = length;
             }
-            distance += width.Minimum;
+            _distance += width.Minimum;
         }
     }
 
@@ -160,48 +174,56 @@ internal static class Utf8OwnedFindOptimizations
     {
         internal readonly Utf8TreeNode Node = node;
         internal int NextChild;
-        private ByteWidth _width = node.Kind is Utf8TreeNodeKind.Alternate or Utf8TreeNodeKind.BackreferenceConditional or
-            Utf8TreeNodeKind.ExpressionConditional ? new(int.MaxValue, 0) : new(0, 0);
+        internal WidthAccumulator Width = new(node.Kind);
+        internal readonly ByteWidth Complete() => Width.Complete(Node);
+    }
 
-        internal void AddChild(ByteWidth child, Utf8ConstructionBudget budget)
+    internal struct WidthAccumulator(Utf8TreeNodeKind kind)
+    {
+        private int _minimum = kind is Utf8TreeNodeKind.Alternate or Utf8TreeNodeKind.BackreferenceConditional or
+            Utf8TreeNodeKind.ExpressionConditional ? int.MaxValue : 0;
+        // All valid widths are nonnegative. A negative maximum means unknown.
+        private int _maximum;
+        private readonly int? Maximum => _maximum < 0 ? null : _maximum;
+
+        internal void AddChild(Utf8TreeNodeKind parent, int nextChild, ByteWidth child)
         {
-            switch (Node.Kind)
+            switch (parent)
             {
                 case Utf8TreeNodeKind.Loop:
                 case Utf8TreeNodeKind.Lazyloop:
-                    _width = child;
+                    _minimum = child.Minimum;
+                    _maximum = child.Maximum ?? -1;
                     break;
                 case Utf8TreeNodeKind.Capture:
                 case Utf8TreeNodeKind.Group:
                 case Utf8TreeNodeKind.Atomic:
                 case Utf8TreeNodeKind.Concatenate:
-                    budget.Checkpoint();
-                    _width = new(CapMinimum((long)_width.Minimum + child.Minimum),
-                        _width.Maximum is int head && child.Maximum is int tail ? CapMaximum((long)head + tail) : null);
+                    _minimum = CapMinimum((long)_minimum + child.Minimum);
+                    _maximum = _maximum >= 0 && child.Maximum is int tail ? CapMaximum((long)_maximum + tail) ?? -1 : -1;
                     break;
-                case Utf8TreeNodeKind.ExpressionConditional when NextChild == 1:
+                case Utf8TreeNodeKind.ExpressionConditional when nextChild == 1:
                     // The condition selects a branch without consuming input.
                     break;
                 case Utf8TreeNodeKind.Alternate:
                 case Utf8TreeNodeKind.BackreferenceConditional:
                 case Utf8TreeNodeKind.ExpressionConditional:
-                    budget.Checkpoint();
-                    _width = new(Math.Min(_width.Minimum, child.Minimum),
-                        _width.Maximum is int current && child.Maximum is int bound ? Math.Max(current, bound) : null);
+                    _minimum = Math.Min(_minimum, child.Minimum);
+                    _maximum = _maximum >= 0 && child.Maximum is int bound ? Math.Max(_maximum, bound) : -1;
                     break;
             }
         }
 
-        internal readonly ByteWidth Complete() => Node.Kind switch
+        internal readonly ByteWidth Complete(Utf8TreeNode node) => node.Kind switch
         {
-            Utf8TreeNodeKind.Loop or Utf8TreeNodeKind.Lazyloop => Node.ChildCount == 1
-                ? Repeat(_width, Node.M, Node.N) : new(0, null),
-            Utf8TreeNodeKind.Alternate when Node.ChildCount == 0 => new(0, 0),
-            Utf8TreeNodeKind.BackreferenceConditional when Node.ChildCount < 2 => new(0, _width.Maximum),
-            Utf8TreeNodeKind.ExpressionConditional when Node.ChildCount < 3 => new(0, _width.Maximum),
+            Utf8TreeNodeKind.Loop or Utf8TreeNodeKind.Lazyloop => node.ChildCount == 1
+                ? Repeat(new(_minimum, Maximum), node.M, node.N) : new(0, null),
+            Utf8TreeNodeKind.Alternate when node.ChildCount == 0 => new(0, 0),
+            Utf8TreeNodeKind.BackreferenceConditional when node.ChildCount < 2 => new(0, Maximum),
+            Utf8TreeNodeKind.ExpressionConditional when node.ChildCount < 3 => new(0, Maximum),
             Utf8TreeNodeKind.Capture or Utf8TreeNodeKind.Group or Utf8TreeNodeKind.Atomic or Utf8TreeNodeKind.Concatenate or
-                Utf8TreeNodeKind.Alternate or Utf8TreeNodeKind.BackreferenceConditional or Utf8TreeNodeKind.ExpressionConditional => _width,
-            _ => MeasureAtomWidth(Node),
+                Utf8TreeNodeKind.Alternate or Utf8TreeNodeKind.BackreferenceConditional or Utf8TreeNodeKind.ExpressionConditional => new(_minimum, Maximum),
+            _ => MeasureAtomWidth(node),
         };
     }
 

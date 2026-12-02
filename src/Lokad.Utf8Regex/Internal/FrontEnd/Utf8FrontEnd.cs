@@ -21,7 +21,7 @@ internal static class Utf8FrontEnd
     {
         using var owner = budget is null ? Utf8ConstructionScope.Enter() : null;
         budget ??= owner!.Budget;
-        var analysis = Analyze(pattern, options, budget);
+        var analysis = Analyze(pattern, options, budget, deferFallbackSearch: true);
         var result = Utf8RegexPreparer.Prepare(analysis, scalarOptions, proofCompilation, budget);
         // The caller may read the root while deriving literal capture facts.
         // Published preparation holds only the results of those analyses.
@@ -38,7 +38,8 @@ internal static class Utf8FrontEnd
         return analysis;
     }
 
-    private static Utf8RegexAnalysis Analyze(Utf8ConstructionPattern pattern, RegexOptions options, Utf8ConstructionBudget budget)
+    private static Utf8RegexAnalysis Analyze(Utf8ConstructionPattern pattern, RegexOptions options,
+        Utf8ConstructionBudget budget, bool deferFallbackSearch = false)
     {
         var effectiveOptions = options;
         var consumedOptions = Utf8OwnedOptionPrelude.ConsumeLeadingGlobalOptions(pattern, ref effectiveOptions);
@@ -53,6 +54,6 @@ internal static class Utf8FrontEnd
             pattern.IsUtf8 ? 0 : consumedOptions,
             effectiveOptions,
             runtimeTree);
-        return Utf8FrontEndAnalyzer.Analyze(semanticRegex, budget);
+        return Utf8FrontEndAnalyzer.Analyze(semanticRegex, budget, deferFallbackSearch);
     }
 }

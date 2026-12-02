@@ -78,15 +78,23 @@ internal static class Utf8OwnedTreeSliceLowerer
         ? (Utf8AsciiBytePredicates.WhitespaceMask, 0UL)
         : (~Utf8AsciiBytePredicates.WhitespaceMask, ulong.MaxValue);
 
-    private struct ConversionFrame(Utf8TreeNode node)
+    private struct ConversionFrame(Utf8TreeNode node, bool measureWidth)
     {
         internal readonly Utf8TreeNode Node = node;
         internal Utf8SliceNode[]? Children;
         internal int NextChild;
         internal bool ChildWritesCaptures;
+        internal Utf8OwnedFindOptimizations.WidthAccumulator Width = measureWidth ? new(node.Kind) : default;
+    }
+
+    internal static Utf8SliceProgram? TryLower(Utf8OwnedRegexTree tree, RegexOptions options)
+    {
+        var byteFacts = default(Utf8OwnedFindOptimizations.ByteFacts);
+        return TryLower(tree, options, ref byteFacts);
     }
 
     internal static Utf8SliceProgram? TryLower(Utf8OwnedRegexTree tree, RegexOptions options,
+        ref Utf8OwnedFindOptimizations.ByteFacts byteFacts,
         Utf8BoundedProgramEmitter.Compilation proofCompilation = default, Utf8ConstructionBudget? budget = null)
     {
         if (tree.CaptureCatalog is not { } catalog)
@@ -109,7 +117,7 @@ internal static class Utf8OwnedTreeSliceLowerer
         // ordinary engine for this diagnosed case, per the user's guidance.
         var hasCaptureWritingLazyRange = false;
         var caseBehavior = Utf8SliceCaseEquivalences.GetBehavior(tree.Culture, options);
-        var root = TryConvertRoot(tree.Root, catalog, arena, caseBehavior, ref hasBalancing, ref hasCaptureWritingLazyRange);
+        var root = TryConvertRoot(tree.Root, catalog, arena, caseBehavior, ref hasBalancing, ref hasCaptureWritingLazyRange, ref byteFacts);
         if ((options & RegexOptions.Compiled) != 0)
             proofCompilation = proofCompilation == Utf8BoundedProgramEmitter.Compilation.Tiered
                 ? Utf8BoundedProgramEmitter.Compilation.EagerOrTiered : Utf8BoundedProgramEmitter.Compilation.Eager;
@@ -128,16 +136,38 @@ internal static class Utf8OwnedTreeSliceLowerer
         Utf8ConstructionArena arena, Utf8ScalarCaseBehavior caseBehavior,
         ref bool hasBalancing, ref bool hasCaptureWritingLazyRange)
     {
+        var byteFacts = default(Utf8OwnedFindOptimizations.ByteFacts);
+        return TryConvertRoot(root, catalog, arena, caseBehavior, ref hasBalancing, ref hasCaptureWritingLazyRange, ref byteFacts);
+    }
+
+    private static Utf8SliceNode? TryConvertRoot(Utf8TreeNode root, Utf8CaptureCatalog catalog,
+        Utf8ConstructionArena arena, Utf8ScalarCaseBehavior caseBehavior, ref bool hasBalancing,
+        ref bool hasCaptureWritingLazyRange, ref Utf8OwnedFindOptimizations.ByteFacts byteFacts)
+    {
+        var measureWidth = byteFacts.Enabled;
+        var budget = arena.Budget;
+        var entryDepth = budget.Depth;
+        if (measureWidth)
+        {
+            budget.EnterDepth();
+            byteFacts.Enter(root, 0);
+        }
         if (root.ChildCount == 0)
         {
-            Utf8ConstructionScope.Checkpoint();
-            return ConvertNode(root, catalog, 0, null, null, false, arena, caseBehavior,
-                ref hasBalancing, ref hasCaptureWritingLazyRange);
+            try
+            {
+                budget.Checkpoint();
+                if (measureWidth)
+                    byteFacts.Observe(root, 0, new Utf8OwnedFindOptimizations.WidthAccumulator(root.Kind).Complete(root));
+                return ConvertNode(root, catalog, 0, null, null, false, arena, caseBehavior,
+                    ref hasBalancing, ref hasCaptureWritingLazyRange);
+            }
+            finally { if (measureWidth) budget.LeaveDepth(); }
         }
 
         // The root wrapper and a flat body can both resume from local frames.
         // Admit a buffer when a third compound node needs to suspend.
-        var rootFrame = new ConversionFrame(root);
+        var rootFrame = new ConversionFrame(root, measureWidth);
         ConversionFrame firstChild = default;
         Utf8ConstructionBuffer<ConversionFrame>? continuations = null;
         var depth = 0;
@@ -146,18 +176,24 @@ internal static class Utf8OwnedTreeSliceLowerer
             Utf8SliceNode? singleChild = null;
             while (true)
             {
-                Utf8ConstructionScope.Checkpoint();
+                budget.Checkpoint();
                 ref var frame = ref CurrentFrame(depth, ref rootFrame, ref firstChild, continuations);
                 var node = frame.Node;
                 var childCount = node.ChildCount;
                 Utf8SliceNode? lowered;
                 bool captures;
+                Utf8OwnedFindOptimizations.ByteWidth width = default;
                 if (frame.NextChild < childCount)
                 {
                     var child = node.Child(frame.NextChild++);
+                    if (measureWidth)
+                    {
+                        budget.EnterDepth();
+                        byteFacts.Enter(child, depth + 1);
+                    }
                     if (child.ChildCount != 0)
                     {
-                        var childFrame = new ConversionFrame(child);
+                        var childFrame = new ConversionFrame(child, measureWidth);
                         if (depth == 0) firstChild = childFrame;
                         else
                         {
@@ -176,16 +212,28 @@ internal static class Utf8OwnedTreeSliceLowerer
                         continue;
                     }
 
-                    Utf8ConstructionScope.Checkpoint();
+                    budget.Checkpoint();
                     lowered = ConvertNode(child, catalog, depth + 1, null, null, false, arena, caseBehavior,
                         ref hasBalancing, ref hasCaptureWritingLazyRange);
                     captures = WritesCapture(child);
+                    if (measureWidth)
+                    {
+                        width = new Utf8OwnedFindOptimizations.WidthAccumulator(child.Kind).Complete(child);
+                        byteFacts.Observe(child, depth + 1, width);
+                        budget.LeaveDepth();
+                    }
                 }
                 else
                 {
                     captures = frame.ChildWritesCaptures || WritesCapture(node);
                     lowered = ConvertNode(node, catalog, depth, childCount == 1 ? singleChild : null,
                         frame.Children, frame.ChildWritesCaptures, arena, caseBehavior, ref hasBalancing, ref hasCaptureWritingLazyRange);
+                    if (measureWidth)
+                    {
+                        width = frame.Width.Complete(node);
+                        byteFacts.Observe(node, depth, width);
+                        budget.LeaveDepth();
+                    }
                     if (depth == 0) return lowered;
                     if (depth > 1) continuations!.Pop();
                     depth--;
@@ -193,6 +241,7 @@ internal static class Utf8OwnedTreeSliceLowerer
                 if (lowered is null) return null;
                 ref var parent = ref CurrentFrame(depth, ref rootFrame, ref firstChild, continuations);
                 parent.ChildWritesCaptures |= captures;
+                if (measureWidth) parent.Width.AddChild(parent.Node.Kind, parent.NextChild, width);
                 // A unary parent resumes immediately. For other parents, write
                 // straight into the admitted array in the order emission uses.
                 var siblingCount = parent.Node.ChildCount;
@@ -206,7 +255,11 @@ internal static class Utf8OwnedTreeSliceLowerer
                 }
             }
         }
-        finally { continuations?.Dispose(); }
+        finally
+        {
+            try { continuations?.Dispose(); }
+            finally { if (measureWidth) while (budget.Depth > entryDepth) budget.LeaveDepth(); }
+        }
 
         static ref ConversionFrame CurrentFrame(int depth, ref ConversionFrame rootFrame,
             ref ConversionFrame firstChild, Utf8ConstructionBuffer<ConversionFrame>? continuations)

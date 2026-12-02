@@ -21,13 +21,20 @@ internal static class Utf8SliceParser
         return program;
     }
 
+    internal static Utf8SliceProgram? TryParse(RegexOptions options, Utf8OwnedRegexTree? tree)
+    {
+        var byteFacts = default(Utf8OwnedFindOptimizations.ByteFacts);
+        return TryParse(options, tree, ref byteFacts);
+    }
+
     internal static Utf8SliceProgram? TryParse(RegexOptions options, Utf8OwnedRegexTree? tree,
+        ref Utf8OwnedFindOptimizations.ByteFacts byteFacts,
         Utf8BoundedProgramEmitter.Compilation proofCompilation = default, Utf8ConstructionBudget? budget = null)
     {
         if (tree is null) return null;
         if ((options & RegexOptions.NonBacktracking) != 0 &&
             Utf8NonBacktrackingGrammar.FindUnsupportedConstruct(tree.Root) is not null) return null;
-        return Utf8OwnedTreeSliceLowerer.TryLower(tree, options, proofCompilation, budget);
+        return Utf8OwnedTreeSliceLowerer.TryLower(tree, options, ref byteFacts, proofCompilation, budget);
     }
 
     internal static bool IsNonBacktrackingFlatGraph(Utf8OwnedRegexTree? tree)

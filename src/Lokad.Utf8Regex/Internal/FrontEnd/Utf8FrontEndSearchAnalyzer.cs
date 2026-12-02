@@ -12,16 +12,18 @@ internal static class Utf8FrontEndSearchAnalyzer
         // Front-end compilation rolls back the full analysis together.
         using var scope = budget is null ? Utf8ConstructionScope.Enter() : null;
         budget ??= scope!.Budget;
-        var result = AnalyzeTree(tree, semanticRegex.ExecutionOptions, budget);
+        var options = semanticRegex.ExecutionOptions;
+        var (width, fixedLiteral) = Utf8OwnedFindOptimizations.MeasureByteFacts(tree.Root, !UsesInvariantIgnoreCase(options));
+        var result = AnalyzeTree(tree, options, budget, width, fixedLiteral);
         scope?.Complete();
         return result;
     }
 
-    private static Utf8SearchFacts AnalyzeTree(Utf8OwnedRegexTree tree, RegexOptions options, Utf8ConstructionBudget budget)
+    internal static Utf8SearchFacts AnalyzeTree(Utf8OwnedRegexTree tree, RegexOptions options, Utf8ConstructionBudget budget,
+        Utf8OwnedFindOptimizations.ByteWidth width, (Utf8TreeNode Node, int Distance)? fixedLiteral)
     {
         var root = tree.Root;
         var invariantIgnoreCase = UsesInvariantIgnoreCase(options);
-        var (width, fixedLiteral) = Utf8OwnedFindOptimizations.MeasureByteFacts(root, !invariantIgnoreCase);
         var (requiredLiteral, requiredAlternatives) = Utf8OwnedRequiredLiterals.FindBestRequiredLiterals(root);
         TrySelectBoundaryRequirements(root, out var leadingBoundary, out var trailingBoundary);
         var facts = new Utf8SearchFacts
@@ -123,7 +125,7 @@ internal static class Utf8FrontEndSearchAnalyzer
             : [];
     }
 
-    private static bool UsesInvariantIgnoreCase(RegexOptions options)
+    internal static bool UsesInvariantIgnoreCase(RegexOptions options)
     {
         return (options & RegexOptions.IgnoreCase) != 0 &&
             (options & RegexOptions.CultureInvariant) != 0;

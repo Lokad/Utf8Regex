@@ -6,13 +6,14 @@ internal readonly struct Utf8RegexAnalysis
 {
     private Utf8RegexAnalysis(
         Utf8SemanticRegex semanticRegex, Utf8RegexFeatures features, in Utf8SearchFacts searchFacts,
-        NativeExecutionKind executionKind, byte[]? literalUtf8)
+        NativeExecutionKind executionKind, byte[]? literalUtf8, bool needsFallbackSearchFacts = false)
     {
         SemanticRegex = semanticRegex;
         Features = features;
         SearchFacts = searchFacts;
         ExecutionKind = executionKind;
         LiteralUtf8 = literalUtf8;
+        NeedsFallbackSearchFacts = needsFallbackSearchFacts;
     }
 
     public Utf8SemanticRegex SemanticRegex { get; }
@@ -25,6 +26,10 @@ internal readonly struct Utf8RegexAnalysis
     public NativeExecutionKind ExecutionKind { get; }
 
     public byte[]? LiteralUtf8 { get; }
+    internal bool NeedsFallbackSearchFacts { get; }
+
+    internal static Utf8RegexAnalysis DeferFallback(Utf8SemanticRegex semanticRegex, Utf8RegexFeatures features) =>
+        new(semanticRegex, features, default, NativeExecutionKind.FallbackRegex, null, needsFallbackSearchFacts: true);
 
     public static Utf8RegexAnalysis Create(
         Utf8SemanticRegex semanticRegex, Utf8RegexFeatures features, in Utf8SearchFacts searchFacts, NativeExecutionKind executionKind)
