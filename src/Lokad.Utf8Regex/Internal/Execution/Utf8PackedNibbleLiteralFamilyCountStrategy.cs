@@ -8,7 +8,7 @@ internal sealed class Utf8PackedNibbleLiteralFamilyCountStrategy
 {
     private readonly PreparedMultiLiteralCandidatePrefilter _prefilter;
 
-    private Utf8PackedNibbleLiteralFamilyCountStrategy(PreparedMultiLiteralCandidatePrefilter prefilter)
+    private Utf8PackedNibbleLiteralFamilyCountStrategy(in PreparedMultiLiteralCandidatePrefilter prefilter)
     {
         _prefilter = prefilter;
     }
@@ -152,10 +152,17 @@ internal sealed class Utf8PackedNibbleLiteralFamilyCountStrategy
     private static Utf8PackedNibbleLiteralFamilyCountStrategy? Create(byte[][] literals)
     {
         var prefilter = PreparedMultiLiteralCandidatePrefilter.CreatePackedNibbleSimd(literals);
-        return prefilter.HasValue
-            ? Utf8ConstructionScope.CurrentBudget.AllocateObject(prefilter,
-                static state => new Utf8PackedNibbleLiteralFamilyCountStrategy(state))
-            : null;
+        if (!prefilter.HasValue) return null;
+
+        // Keep the full state charge and checkpoint. Pass the prepared value
+        // directly to its owner instead of copying it through a value factory.
+        var budget = Utf8ConstructionScope.CurrentBudget;
+        var bytes = Math.Max(128ul, Utf8ConstructionBudget.ObjectBytes<PreparedMultiLiteralCandidatePrefilter>());
+        budget.CheckBytes(bytes);
+        budget.Checkpoint();
+        budget.ReserveBytes(bytes);
+        try { return new Utf8PackedNibbleLiteralFamilyCountStrategy(in prefilter); }
+        catch { budget.ReleaseBytes(bytes); throw; }
     }
 
     private static bool HasThreeByteLiteralPrefix(ReadOnlySpan<byte[]> literals)
