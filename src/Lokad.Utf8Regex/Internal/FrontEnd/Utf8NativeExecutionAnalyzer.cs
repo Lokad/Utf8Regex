@@ -712,22 +712,24 @@ internal static class Utf8NativeExecutionAnalyzer
     private static bool TryGetLiteralBranchUtf8(Utf8TreeNode node, out byte[] literal)
     {
         literal = [];
-        using var construction = Utf8ConstructionScope.Enter();
-        var owner = construction.Budget;
+        // The unwrap only borrows tree nodes. Encoding owns its failure
+        // cleanup, and the alternation owns rollback of completed branches.
+        var owner = Utf8ConstructionScope.CurrentBudget;
         var depth = owner.Depth;
         owner.EnterDepth();
-        while (node.Kind is Utf8TreeNodeKind.Capture or Utf8TreeNodeKind.Group && node.ChildCount == 1)
+        try
         {
+            while (node.Kind is Utf8TreeNodeKind.Capture or Utf8TreeNodeKind.Group && node.ChildCount == 1)
+            {
+                owner.Checkpoint();
+                node = node.Child(0);
+                owner.EnterDepth();
+            }
             owner.Checkpoint();
-            node = node.Child(0);
-            owner.EnterDepth();
+            return (node.Kind is Utf8TreeNodeKind.One or Utf8TreeNodeKind.Multi) &&
+                TryGetNativeLookaheadLiteralUtf8(node, node.Options, out literal);
         }
-        owner.Checkpoint();
-        if (node.Kind is not Utf8TreeNodeKind.One and not Utf8TreeNodeKind.Multi ||
-            !TryGetNativeLookaheadLiteralUtf8(node, node.Options, out literal)) return false;
-        owner.Rollback(owner.Reserved, owner.ReservedBytes, depth);
-        construction.Complete();
-        return true;
+        finally { owner.Rollback(owner.Reserved, owner.ReservedBytes, depth); }
     }
 
     private static bool TryExtractBoundaryWrappedLiteralTree(
