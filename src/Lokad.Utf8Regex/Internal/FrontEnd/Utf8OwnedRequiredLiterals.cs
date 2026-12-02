@@ -89,31 +89,19 @@ internal static class Utf8OwnedRequiredLiterals
         using var scope = Utf8ConstructionScope.Enter();
         var budget = scope.Budget;
 
-        Utf8ConstructionArena? branchArena = null;
-        try
-        {
-            var (literal, family) = CollectRoot(node);
-            if (literal is null && family is null) return default;
-            if (family is [var member]) literal = member;
-            var alternatives = family is { Length: > 1 } ? family : null;
-            if (alternatives is not null)
-            {
-                // Publish the sorted vector with the existing peak admission
-                // for both the selected payload and the live candidate loans.
-                budget.CheckBytes(Utf8ConstructionBudget.ArrayBytes<byte[]>(alternatives.Length));
-                BranchArena().Retain(alternatives);
-            }
-            budget.Checkpoint();
-            branchArena?.Complete();
-            scope.Complete();
-            return (literal, alternatives);
-        }
-        finally
-        {
-            branchArena?.Dispose();
-        }
-
-        Utf8ConstructionArena BranchArena() => branchArena ??= Utf8ConstructionArena.Create(budget);
+        ulong candidateVectorBytes = 0;
+        var (literal, family) = CollectRoot(node);
+        if (literal is null && family is null) return default;
+        if (family is [var member]) literal = member;
+        var alternatives = family is { Length: > 1 } ? family : null;
+        // All candidate vectors already have a loan. The selected vector
+        // keeps its original loan, including when borrowed from a child.
+        if (alternatives is not null)
+            candidateVectorBytes -= Utf8ConstructionBudget.ArrayBytes<byte[]>(alternatives.Length);
+        budget.Checkpoint();
+        budget.ReleaseBytes(candidateVectorBytes);
+        scope.Complete();
+        return (literal, alternatives);
 
         (byte[]? Literal, byte[][]? Family) CollectRoot(Utf8TreeNode root)
         {
@@ -243,7 +231,8 @@ internal static class Utf8OwnedRequiredLiterals
                 var utf8 = node.LiteralUtf8;
                 if (branchFamilies is not null)
                 {
-                    var member = BranchArena().Allocate<byte[]>(1, false);
+                    var member = budget.AllocateArray<byte[]>(1, false);
+                    candidateVectorBytes += Utf8ConstructionBudget.ArrayBytes<byte[]>(1);
                     member[0] = utf8 ?? budget.EncodeUtf8(text);
                     branchFamilies.Add(member);
                     return;
@@ -304,17 +293,28 @@ internal static class Utf8OwnedRequiredLiterals
 
         byte[][]? UnionCleanBranches(Utf8TreeNode node)
         {
-            if (node.ChildCount == 0) return null;
-            using var result = Utf8ConstructionBuffer<byte[]>.Create(budget);
-            for (var i = 0; i < node.ChildCount; i++)
+            var count = node.ChildCount;
+            if (count == 0) return null;
+            // A small final vector costs less than the growing buffer's
+            // descriptor. Large or dirty choices can still decline early.
+            var result = count <= 8 ? budget.AllocateArray<byte[]>(count, false) : null;
+            using var buffer = result is null ? Utf8ConstructionBuffer<byte[]>.Create(budget) : null;
+            for (var i = 0; i < count; i++)
             {
                 budget.Checkpoint();
                 var literal = BranchBytes(node.Child(i), budget);
-                if (literal is null) return null;
-                result.Add(literal);
+                if (literal is null)
+                {
+                    if (result is not null) budget.ReleaseArray(result, false);
+                    return null;
+                }
+                if (result is null) buffer!.Add(literal);
+                else result[i] = literal;
             }
-            result.Sort(CompareBytes);
-            return BranchArena().Take(result, false);
+            result ??= buffer!.Take();
+            Utf8ConstructionSort.Sort(result.AsSpan(), CompareBytes, budget);
+            candidateVectorBytes += Utf8ConstructionBudget.ArrayBytes<byte[]>(result.Length);
+            return result;
         }
 
         static int CompareBytes(byte[] left, byte[] right)
@@ -404,6 +404,9 @@ internal static class Utf8OwnedRequiredLiterals
             {
                 while (budget.Depth > parentDepth) budget.LeaveDepth();
             }
+            if (node is { Kind: Utf8TreeNodeKind.Multi, MatchCaseInsensitive: false,
+                LiteralUtf8: null, Str: { Length: > 0 } text })
+                return budget.TryGetUtf8ByteCount(text, out var length) ? budget.EncodeUtf8(text, checked((int)length)) : null;
             return node.Kind switch
             {
                 Utf8TreeNodeKind.One when Utf8OwnedFindOptimizations.IsExactLiteral(node) => budget.EncodeUtf8([node.Ch]),
