@@ -98,7 +98,13 @@ internal static class Utf8NativeExecutionAnalyzer
             return TryCreateLiteralAnalyzedRegex(semanticRegex, features, wrappedLiteral, executionOptions, out analyzedRegex);
         }
 
-        if (TryExtractBoundaryWrappedLiteralTree(semanticRegex, out var boundaryLiteral, out var leadingBoundary, out var trailingBoundary))
+        var body = semanticRegex.RuntimeTree?.Root;
+        var leadingBoundary = Utf8BoundaryRequirement.None;
+        var trailingBoundary = Utf8BoundaryRequirement.None;
+        var boundaryAtom = body is { Kind: Utf8TreeNodeKind.Concatenate }
+            ? GetBoundaryWrappedAtom(body, out leadingBoundary, out trailingBoundary)
+            : null;
+        if (TryExtractBoundaryWrappedLiteralTree(semanticRegex, boundaryAtom, out var boundaryLiteral))
         {
             return TryCreateLiteralAnalyzedRegex(
                 semanticRegex,
@@ -150,7 +156,8 @@ internal static class Utf8NativeExecutionAnalyzer
         }
 
         if ((executionOptions & RegexOptions.RightToLeft) == 0 &&
-            TryExtractUtf8LiteralAlternationTree(semanticRegex, out var alternateLiterals, out var alternationLeadingBoundary, out var alternationTrailingBoundary))
+            TryExtractUtf8LiteralAlternationTree(body is { Kind: Utf8TreeNodeKind.Concatenate } ? boundaryAtom : body,
+                out var alternateLiterals))
         {
             var ignoreCase = (executionOptions & RegexOptions.IgnoreCase) != 0;
             var hasNonAscii = false;
@@ -179,8 +186,8 @@ internal static class Utf8NativeExecutionAnalyzer
                 new(searchKind)
                 {
                     AlternateLiteralsUtf8 = alternateLiterals,
-                    LeadingBoundary = alternationLeadingBoundary,
-                    TrailingBoundary = alternationTrailingBoundary,
+                    LeadingBoundary = leadingBoundary,
+                    TrailingBoundary = trailingBoundary,
                 },
                 executionKind);
             return true;
@@ -537,16 +544,9 @@ internal static class Utf8NativeExecutionAnalyzer
     }
 
     private static bool TryExtractUtf8LiteralAlternationTree(
-        Utf8SemanticRegex semanticRegex, out byte[][] alternateLiteralsUtf8, out Utf8BoundaryRequirement leadingBoundary, out Utf8BoundaryRequirement trailingBoundary)
+        Utf8TreeNode? atom, out byte[][] alternateLiteralsUtf8)
     {
-        alternateLiteralsUtf8 = []; leadingBoundary = Utf8BoundaryRequirement.None; trailingBoundary = Utf8BoundaryRequirement.None;
-        if (semanticRegex.RuntimeTree?.Root is not { } body) return false;
-
-        var leading = Utf8BoundaryRequirement.None;
-        var trailing = Utf8BoundaryRequirement.None;
-        var atom = body.Kind == Utf8TreeNodeKind.Concatenate
-            ? GetBoundaryWrappedAtom(body, out leading, out trailing)
-            : body;
+        alternateLiteralsUtf8 = [];
         if (atom is null || atom.Kind is not (Utf8TreeNodeKind.Alternate or Utf8TreeNodeKind.Set or Utf8TreeNodeKind.Capture or Utf8TreeNodeKind.Group))
             return false;
 
@@ -564,8 +564,6 @@ internal static class Utf8NativeExecutionAnalyzer
             if (literals[index].Length == 0) return false;
         }
         alternateLiteralsUtf8 = literals;
-        leadingBoundary = leading;
-        trailingBoundary = trailing;
         owner.LeaveDepth();
         construction.Complete();
         return true;
@@ -702,13 +700,10 @@ internal static class Utf8NativeExecutionAnalyzer
     }
 
     private static bool TryExtractBoundaryWrappedLiteralTree(
-        Utf8SemanticRegex semanticRegex, out string literal, out Utf8BoundaryRequirement leadingBoundary, out Utf8BoundaryRequirement trailingBoundary)
+        Utf8SemanticRegex semanticRegex, Utf8TreeNode? atom, out string literal)
     {
         literal = string.Empty;
-        leadingBoundary = Utf8BoundaryRequirement.None;
-        trailingBoundary = Utf8BoundaryRequirement.None;
-        if (semanticRegex.RuntimeTree?.Root is not { Kind: Utf8TreeNodeKind.Concatenate } body ||
-            GetBoundaryWrappedAtom(body, out var leading, out var trailing) is not { } atom)
+        if (atom is not ({ Kind: Utf8TreeNodeKind.One } or { Kind: Utf8TreeNodeKind.Multi, HasLiteralText: true }))
             return false;
 
         using var construction = Utf8ConstructionScope.Enter();
@@ -724,8 +719,6 @@ internal static class Utf8NativeExecutionAnalyzer
         owner.LeaveDepth();
         owner.LeaveDepth();
         literal = matchedLiteral;
-        leadingBoundary = leading;
-        trailingBoundary = trailing;
         construction.Complete();
         return true;
     }

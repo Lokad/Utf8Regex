@@ -5,7 +5,6 @@ using System.Text;
 using System.Text.RegularExpressions;
 using Lokad.Utf8Regex.Internal.Execution;
 using Lokad.Utf8Regex.Internal.FrontEnd;
-using Lokad.Utf8Regex.Internal.Planning;
 
 namespace Lokad.Utf8Regex.Tests;
 
@@ -85,7 +84,9 @@ public sealed class Utf8NativeEncodingPreparationTests
         object?[] args = route switch
         {
             5 => [root, Utf8ConstructionScope.CurrentBudget, null],
-            6 or 7 or 8 => [input.Semantic, null, null, null],
+            6 => [root.Child(1), null],
+            7 => [input.Semantic, root.Child(1), null],
+            8 => [root, null],
             9 => [input.Semantic, null, null],
             _ => [input.Semantic, null, null, null],
         };
@@ -93,11 +94,9 @@ public sealed class Utf8NativeEncodingPreparationTests
         switch (route)
         {
             case 5: Assert.Equal("é"u8.ToArray(), args[2]); break;
-            case 7: Assert.Equal("é", args[1]); break;
+            case 7: Assert.Equal("é", args[2]); break;
             case 6 or 8:
                 Assert.Equal(new[] { "a", "😀" }, Assert.IsType<byte[][]>(args[1]).Select(Encoding.UTF8.GetString));
-                var boundary = route == 6 ? Utf8BoundaryRequirement.Boundary : Utf8BoundaryRequirement.None;
-                Assert.Equal(boundary, args[2]); Assert.Equal(boundary, args[3]);
                 break;
             case 9: Assert.Equal("é😀"u8.ToArray(), args[1]); Assert.Equal("x", Encoding.UTF8.GetString(Assert.IsType<byte[]>(args[2]))); break;
             case 10: Assert.Equal(new[] { "a", "😀" }, Assert.IsType<byte[][]>(args[1]).Select(Encoding.UTF8.GetString)); break;
@@ -191,10 +190,12 @@ public sealed class Utf8NativeEncodingPreparationTests
     {
         const RegexOptions options = RegexOptions.CultureInvariant;
         var semantic = Semantic(Node(Utf8TreeNodeKind.Concatenate, One('a'), One('b'), One('c')), "abc", options);
+        var single = One('a');
+        var group = Node(Utf8TreeNodeKind.Group, single);
         using var owner = new Utf8ConstructionScope(0, 0, 0);
 
-        Assert.Equal(false, Call("TryExtractBoundaryWrappedLiteralTree", semantic, null, null, null));
-        Assert.Equal(false, Call("TryExtractUtf8LiteralAlternationTree", semantic, null, null, null));
+        Assert.Equal(false, Call("TryExtractBoundaryWrappedLiteralTree", semantic, group, null));
+        Assert.Equal(false, Call("TryExtractUtf8LiteralAlternationTree", single, null));
         Assert.Equal(false, Call("TryExtractLiteralWithPositiveLiteralLookaheadTree", semantic, null, null));
         Assert.Equal(false, Call("TryExtractLiteralAlternationWithPositiveLiteralLookaheadTree", semantic, null, null, null));
         Assert.Equal(0ul, owner.Budget.PeakDepth);
@@ -207,6 +208,7 @@ public sealed class Utf8NativeEncodingPreparationTests
     {
         var alternate = Node(Utf8TreeNodeKind.Alternate, One('a'), Text(""));
         var empty = Node(Utf8TreeNodeKind.Empty);
+        var single = One('a');
         const RegexOptions options = RegexOptions.CultureInvariant;
         object?[] args = route switch
         {
@@ -214,10 +216,9 @@ public sealed class Utf8NativeEncodingPreparationTests
             1 => [Semantic(Node(Utf8TreeNodeKind.Concatenate,
                 Node(Utf8TreeNodeKind.Alternate, One('a'), empty), Node(Utf8TreeNodeKind.PositiveLookaround, One('x'))),
                 "(?:a|)(?=x)", options), null, null, null],
-            2 => [Semantic(Node(Utf8TreeNodeKind.Concatenate, Node(Utf8TreeNodeKind.Boundary), alternate, Node(Utf8TreeNodeKind.Boundary)),
-                @"\b(?:a|)\b", options), null, null, null],
-            3 => [Semantic(Node(Utf8TreeNodeKind.Concatenate, Node(Utf8TreeNodeKind.Boundary), One('a'), Node(Utf8TreeNodeKind.Boundary)),
-                @"\b a \b", options | RegexOptions.IgnorePatternWhitespace), null, null, null],
+            2 => [alternate, null],
+            3 => [Semantic(Node(Utf8TreeNodeKind.Concatenate, Node(Utf8TreeNodeKind.Boundary), single, Node(Utf8TreeNodeKind.Boundary)),
+                @"\b a \b", options | RegexOptions.IgnorePatternWhitespace), single, null],
             _ => [],
         };
         var name = route switch { 0 => "TryExtractLiteralWithPositiveLiteralLookaheadTree", 1 => "TryExtractLiteralAlternationWithPositiveLiteralLookaheadTree",
