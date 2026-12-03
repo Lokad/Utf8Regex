@@ -456,7 +456,8 @@ internal static class Utf8OwnedTreeParser
 
                     if (IsLiteralChar(character))
                     {
-                        if (char.IsAsciiLetterOrDigit(character) &&
+                        var asciiAlphanumeric = char.IsAsciiLetterOrDigit(character);
+                        if (asciiAlphanumeric &&
                             ((state.Options & RegexOptions.IgnoreCase) == 0
                                 ? state.Position + 1 < state.Pattern.Length &&
                                   char.IsAsciiLetterOrDigit(state.Pattern[state.Position + 1]) &&
@@ -465,6 +466,10 @@ internal static class Utf8OwnedTreeParser
                                   (state.Depth0Atom == 0 || run.Length >= AsciiLiteralRunLength) &&
                                   TryAppendAsciiRun(ref run, ref state, ref frame,
                                       run.Length >= AsciiLiteralRunLength ? 1 : AsciiLiteralRunLength)))
+                            continue;
+
+                        if (!asciiAlphanumeric && char.IsAscii(character) && run.Length == 0 &&
+                            TryBorrowAsciiPair(ref state, ref frame))
                             continue;
 
                         var nextPosition = state.Position;
@@ -790,6 +795,28 @@ internal static class Utf8OwnedTreeParser
             final = next is -1 or '|' or ')';
             return final || next is '.' or '[' or '^' or '$' ||
                 next == '\\' && end + 1 < pattern.Length && Utf8ScalarClass.GetUnicodeShorthand(pattern[end + 1]) is not null;
+        }
+
+        static bool TryBorrowAsciiPair(ref ParserState state, ref OwnedParseFrame frame)
+        {
+            if (state.Pattern.IsUtf8 ||
+                (state.Options & (RegexOptions.IgnoreCase | RegexOptions.IgnorePatternWhitespace)) != 0 ||
+                state.Pattern.Length - state.Position < 2)
+                return false;
+            var start = state.Position;
+            var second = state.Pattern[start + 1];
+            if (!char.IsAscii(second) || !IsLiteralChar(second)) return false;
+            var end = start + 2;
+            // An ordinary group opener flushes the run. A (?...) comment
+            // can join it to later text and must let the parser decide.
+            if (!EndsAsciiRun(state.Pattern, end, out var final) &&
+                !(end + 1 < state.Pattern.Length && state.Pattern[end] == '(' && state.Pattern[end + 1] != '?'))
+                return false;
+            state.Storage.Budget.Checkpoint();
+            var literal = Utf8TreeNode.CreateSourceAsciiLiteral(state.Options, state.Pattern.Text, start, 2);
+            AddConcatenationChild(state.Storage, ref frame, literal, final);
+            state.Position = end;
+            return true;
         }
 
         static void AppendLiteral(in ParserState state, ref OwnedParseFrame frame,
