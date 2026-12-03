@@ -900,8 +900,9 @@ internal sealed class Utf8SliceProgram
         budget.Checkpoint();
         for (var pc = 0; pc < instructions.Length; pc++)
         {
-            var instruction = instructions[pc];
-            switch (instruction.Kind)
+            ref readonly var instruction = ref instructions[pc];
+            var kind = instruction.Kind;
+            switch (kind)
             {
                 case Utf8SliceInstructionKind.RepeatGreedy:
                 case Utf8SliceInstructionKind.RepeatLazy:
@@ -994,7 +995,7 @@ internal sealed class Utf8SliceProgram
             }
             if (nonBacktrackingEpsilonAncestors.Length == 0) continue;
             var bit = 1UL << pc;
-            switch (instruction.Kind)
+            switch (kind)
             {
                 case Utf8SliceInstructionKind.Accept:
                     accepts |= nonBacktrackingEpsilonAncestors[pc];
