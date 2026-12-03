@@ -1935,7 +1935,8 @@ internal static class Utf8SliceLowerer
             }
             else if (!categorySet.Negated && !foldCategorySet && pureCategory == Utf8SliceScalarClasses.WordCategories)
             {
-                if (!ReferenceEquals(categoryMask, Utf8SliceCategoryTable.UnicodeWordAsciiMask))
+                // A projected mask already includes the immutable word mask.
+                if (projectedMask is null && !ReferenceEquals(categoryMask, Utf8SliceCategoryTable.UnicodeWordAsciiMask))
                 {
                     Budget.Checkpoint();
                     var low = BinaryPrimitives.ReadUInt64LittleEndian(categoryMask);

@@ -76,48 +76,6 @@ internal static class Utf8ScalarAsciiProjector
         return asciiOnly && (low | high) != 0;
     }
 
-    // Construction queries may inspect any owned class on the ASCII domain.
-    // This does not qualify Unicode execution by the native byte interpreter.
-    // All ranges, predicates and right-associated subtraction stay borrowed;
-    // constant scratch replaces the former copied wire-segment buffers.
-    internal static bool TryProjectAsciiQuery(Utf8ScalarClass? scalarClass, out AsciiCharClass charClass)
-    {
-        charClass = default;
-        var data = scalarClass.GetValueOrDefault().Data;
-        if (data.IsEmpty) return false;
-        ulong unresolvedLow = ulong.MaxValue, unresolvedHigh = ulong.MaxValue;
-        ulong acceptedLow = 0, acceptedHigh = 0;
-        var position = 0;
-        var depth = 0;
-        while (position < data.Length)
-        {
-            Utf8ConstructionScope.Checkpoint();
-            if (data.Length - position < 3) return false;
-            var negated = data[position] != 0;
-            var rangeCount = data[position + 1];
-            var predicateCount = data[position + 2];
-            position += 3;
-            if (rangeCount < 0 || predicateCount < 0 ||
-                (long)rangeCount + predicateCount > data.Length - position ||
-                !TryProjectRanges(data.Slice(position, rangeCount), 0x110000, out var ranges) ||
-                !TryProjectPredicates(data.Slice(position + rangeCount, predicateCount), out var predicates)) return false;
-            position += rangeCount + predicateCount;
-            var low = ranges.ActualLowMask | predicates.ActualLowMask;
-            var high = ranges.ActualHighMask | predicates.ActualHighMask;
-            if (negated) { low = ~low; high = ~high; }
-            if ((depth++ & 1) != 0)
-            {
-                acceptedLow |= unresolvedLow & ~low;
-                acceptedHigh |= unresolvedHigh & ~high;
-            }
-            unresolvedLow &= low;
-            unresolvedHigh &= high;
-        }
-        if ((depth & 1) != 0) { acceptedLow |= unresolvedLow; acceptedHigh |= unresolvedHigh; }
-        charClass = new AsciiCharClass(acceptedLow, acceptedHigh);
-        return true;
-    }
-
     internal static bool TryProjectRanges(ReadOnlySpan<int> ranges, int maximumEnd, out AsciiCharClass charClass)
     {
         charClass = default;
@@ -141,66 +99,6 @@ internal static class Utf8ScalarAsciiProjector
     // The caller supplies a nonempty half-open interval within one word.
     private static ulong RangeBits(int start, int end) =>
         (ulong.MaxValue << start) & (ulong.MaxValue >> (64 - end));
-
-    private static bool TryProjectPredicates(ReadOnlySpan<int> predicates, out AsciiCharClass charClass)
-    {
-        charClass = default;
-        ulong low = 0, high = 0;
-        uint categoryMask = 0;
-        for (var index = 0; index < predicates.Length; index++)
-        {
-            Utf8ConstructionScope.Checkpoint();
-            var code = predicates[index];
-            if (code is 100 or -100)
-            {
-                low |= code > 0 ? Utf8AsciiBytePredicates.WhitespaceMask : ~Utf8AsciiBytePredicates.WhitespaceMask;
-                if (code < 0) high = ulong.MaxValue;
-            }
-            else if (code == Utf8ScalarClass.RangePredicateCode)
-            {
-                if (predicates.Length - index < 3) return false;
-                var negated = predicates[++index] != 0;
-                var count = predicates[++index];
-                if (count < 0 || count > predicates.Length - index - 1 ||
-                    !TryProjectRanges(predicates.Slice(index + 1, count), 0x110000, out var ranges)) return false;
-                low |= negated ? ~ranges.ActualLowMask : ranges.ActualLowMask;
-                high |= negated ? ~ranges.ActualHighMask : ranges.ActualHighMask;
-                index += count;
-            }
-            else if (code == 0)
-            {
-                uint positive = 0, negative = 0;
-                var start = index;
-                while (++index < predicates.Length && predicates[index] != 0)
-                {
-                    Utf8ConstructionScope.Checkpoint();
-                    var member = predicates[index];
-                    if (member is < -30 or > 30) return false;
-                    if (member > 0) positive |= 1u << (member - 1);
-                    else negative |= 1u << (-member - 1);
-                }
-                if (index == predicates.Length || index == start + 1) return false;
-                categoryMask |= positive == 0 ? ~negative : positive & ~negative;
-            }
-            else
-            {
-                if (code is < -30 or > 30) return false;
-                categoryMask |= code > 0 ? 1u << (code - 1) : ~(1u << (-code - 1));
-            }
-        }
-        if (categoryMask != 0)
-        {
-            for (var value = 0; value < 128; value++)
-            {
-                Utf8ConstructionScope.Checkpoint();
-                if ((categoryMask & (1u << (int)char.GetUnicodeCategory((char)value))) == 0) continue;
-                if (value < 64) low |= 1UL << value;
-                else high |= 1UL << (value - 64);
-            }
-        }
-        charClass = new AsciiCharClass(low, high);
-        return true;
-    }
 
     internal static bool TryCreateToken(Utf8ScalarClass? scalarClass, out AsciiPatternToken token)
     {

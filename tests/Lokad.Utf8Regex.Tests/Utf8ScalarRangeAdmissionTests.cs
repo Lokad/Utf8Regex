@@ -32,13 +32,12 @@ public sealed class Utf8ScalarRangeAdmissionTests
         Assert.Equal(Utf8TreeNodeKind.Set, root.Kind);
         Assert.Null(root.Str);
         Assert.NotNull(root.ScalarClass);
-        Assert.True(Utf8ScalarAsciiProjector.TryProjectAsciiQuery(root.ScalarClass, out var mask));
-        Assert.True(mask.Contains((byte)'A'));
-        Assert.False(mask.Contains((byte)'B'));
-        Assert.False(mask.Contains((byte)'a'));
         var program = Utf8OwnedTreeSliceLowerer.TryLower(tree, RegexOptions.CultureInvariant);
         Assert.NotNull(program);
         var regex = new Utf8Regex(pattern, options: RegexOptions.CultureInvariant);
+        Assert.True(regex.IsMatch("A"u8));
+        Assert.False(regex.IsMatch("B"u8));
+        Assert.False(regex.IsMatch("a"u8));
         Assert.Equal(2, regex.Count(Encoding.UTF8.GetBytes("\U00010400\U00010401\U00010402")));
         Assert.True(regex.Inspection.PreparedRegex.ScalarProgram is not null);
     }
