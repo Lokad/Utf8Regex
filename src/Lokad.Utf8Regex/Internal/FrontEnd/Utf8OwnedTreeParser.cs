@@ -355,67 +355,21 @@ internal static class Utf8OwnedTreeParser
 
                         if (head is >= '1' and <= '9')
                         {
-                            var backrefDigits = ScanBackrefDigits(ref state, head, out var knownSlot);
-                            FlushRun(state, ref frame, run);
-                            var tentative = Utf8TreeNode.Create(Utf8TreeNodeKind.Backreference, state.Options);
-                            tentative.M = knownSlot;
-                            tentative.N = -1;
-                            var backrefAtom = tentative;
-                            if (!ParseQuantifier(ref state, ref backrefAtom, out var decayedBackref))
+                            if (!AppendNumericReference(ref state, ref frame, ref run, head))
                             {
                                 context.Fail();
                                 return false;
                             }
-
-                            if (decayedBackref)
-                            {
-                                OwnedLiteralRun.ForAppend(ref run, state).Append('{');
-                            }
-
-                            if (backrefDigits is not null)
-                            {
-                                if (backrefAtom.Kind == Utf8TreeNodeKind.Empty)
-                                    state.AddBackrefFixup(new OwnedBackrefFixup(backrefAtom, backrefDigits, state.Position, null, false, false, null));
-                                else if (ReferenceEquals(backrefAtom, tentative))
-                                    state.AddBackrefFixup(new OwnedBackrefFixup(tentative, backrefDigits, state.Position, null, false, false, null));
-                                else if (backrefAtom.Kind is Utf8TreeNodeKind.Loop or Utf8TreeNodeKind.Lazyloop &&
-                                    backrefAtom.ChildCount == 1 &&
-                                    ReferenceEquals(backrefAtom.Child(0), tentative))
-                                    state.AddBackrefFixup(new OwnedBackrefFixup(tentative, backrefDigits, state.Position, null, false, false, backrefAtom));
-                            }
-
-                            AddConcatenationChild(state.Storage, ref frame, backrefAtom);
                             continue;
                         }
 
                         if (head == 'k' && TryScanNamedBackref(ref state) is { } backrefName)
                         {
-                            var referenceEnd = state.Position;
-                            FlushRun(state, ref frame, run);
-                            var namedBackref = Utf8TreeNode.Create(Utf8TreeNodeKind.Backreference, state.Options);
-                            namedBackref.Str = backrefName;
-                            namedBackref.N = 0;
-                            var namedAtom = namedBackref;
-                            if (!ParseQuantifier(ref state, ref namedAtom, out var decayedNamed))
+                            if (!AppendNamedReference(ref state, ref frame, ref run, backrefName))
                             {
                                 context.Fail();
                                 return false;
                             }
-
-                            if (decayedNamed)
-                            {
-                                OwnedLiteralRun.ForAppend(ref run, state).Append('{');
-                            }
-
-                            if (namedAtom.Kind == Utf8TreeNodeKind.Empty)
-                            {
-                                state.AddBackrefFixup(new OwnedBackrefFixup(namedAtom, null, referenceEnd, backrefName, false, false, null));
-                                AddConcatenationChild(state.Storage, ref frame, namedAtom);
-                                continue;
-                            }
-
-                            state.AddBackrefFixup(new OwnedBackrefFixup(namedBackref, null, referenceEnd, backrefName, false, false, null));
-                            AddConcatenationChild(state.Storage, ref frame, namedAtom);
                             continue;
                         }
 
@@ -706,6 +660,43 @@ internal static class Utf8OwnedTreeParser
 
             static bool IsSurvivingSetRepeat(Utf8TreeNode node) =>
                 node is { Kind: Utf8TreeNodeKind.Setloop or Utf8TreeNodeKind.Setlazy, N: > 0 };
+        }
+
+        static bool AppendNumericReference(ref ParserState state, ref OwnedParseFrame frame, ref OwnedLiteralRun run, char head)
+        {
+            var digits = ScanBackrefDigits(ref state, head, out var slot);
+            FlushRun(state, ref frame, run);
+            var reference = Utf8TreeNode.Create(Utf8TreeNodeKind.Backreference, state.Options, slot, -1);
+            var atom = reference;
+            if (!ParseQuantifier(ref state, ref atom, out var decayedBrace)) return false;
+            if (decayedBrace) OwnedLiteralRun.ForAppend(ref run, state).Append('{');
+
+            if (digits is not null)
+            {
+                if (atom.Kind == Utf8TreeNodeKind.Empty || ReferenceEquals(atom, reference))
+                    state.AddBackrefFixup(new OwnedBackrefFixup(atom, digits, state.Position, null, false, false, null));
+                else if (atom.Kind is Utf8TreeNodeKind.Loop or Utf8TreeNodeKind.Lazyloop && atom.ChildCount == 1 &&
+                    ReferenceEquals(atom.Child(0), reference))
+                    state.AddBackrefFixup(new OwnedBackrefFixup(reference, digits, state.Position, null, false, false, atom));
+            }
+
+            AddConcatenationChild(state.Storage, ref frame, atom);
+            return true;
+        }
+
+        static bool AppendNamedReference(ref ParserState state, ref OwnedParseFrame frame, ref OwnedLiteralRun run, string name)
+        {
+            var referenceEnd = state.Position;
+            FlushRun(state, ref frame, run);
+            var reference = Utf8TreeNode.Create(Utf8TreeNodeKind.Backreference, state.Options, name);
+            var atom = reference;
+            if (!ParseQuantifier(ref state, ref atom, out var decayedBrace)) return false;
+            if (decayedBrace) OwnedLiteralRun.ForAppend(ref run, state).Append('{');
+
+            state.AddBackrefFixup(new OwnedBackrefFixup(atom.Kind == Utf8TreeNodeKind.Empty ? atom : reference,
+                null, referenceEnd, name, false, false, null));
+            AddConcatenationChild(state.Storage, ref frame, atom);
+            return true;
         }
 
         static void AddConcatenationChild(Utf8ConstructionSession storage, ref OwnedParseFrame frame, Utf8TreeNode child,
