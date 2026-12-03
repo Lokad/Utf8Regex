@@ -56,8 +56,9 @@ internal sealed class Utf8ConstructionScope : IDisposable
 
     internal Utf8ConstructionBudget Budget { get; }
     internal static bool IsActive => s_current is not null;
+    internal static Utf8ConstructionBudget? ActiveBudget => s_current?.Budget;
     internal static void Checkpoint() => s_current?.Budget.Checkpoint();
-    internal static Utf8ConstructionBudget CurrentBudget => s_current?.Budget
+    internal static Utf8ConstructionBudget CurrentBudget => ActiveBudget
         ?? throw new InvalidOperationException("No construction owner is active.");
 
     // Constructor and lowerer entry points are synchronous. Nested core/adaptor

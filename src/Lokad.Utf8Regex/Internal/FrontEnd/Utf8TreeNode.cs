@@ -21,7 +21,7 @@ internal sealed class Utf8TreeNode
 
     public object? Children;
 
-    private Utf8TreeNode(ConstructionState state)
+    private Utf8TreeNode(in ConstructionState state)
     {
         Children = state.Children;
         Kind = state.Kind;
@@ -71,21 +71,29 @@ internal sealed class Utf8TreeNode
     private static Utf8TreeNode CreatePayload(Utf8TreeNodeKind kind, RegexOptions options, char ch,
         object? payload, int m, int n, object? children, Traits traits)
     {
-        // The parser owns rollback for the tree. Admit the node before
-        // construction and refund its charge if acquisition fails.
-        using var scope = Utf8ConstructionScope.IsActive ? null : Utf8ConstructionScope.Enter();
-        var budget = Utf8ConstructionScope.CurrentBudget;
+        if (n == int.MaxValue) traits |= Traits.UnboundedRepeat;
+        var state = new ConstructionState(children, kind, options, traits, payload, ch, m, n);
+        var budget = Utf8ConstructionScope.ActiveBudget;
+        return budget is null ? CreateStandalone(in state) : Allocate(budget, in state);
+    }
+
+    private static Utf8TreeNode CreateStandalone(in ConstructionState state)
+    {
+        using var scope = Utf8ConstructionScope.Enter();
+        var node = Allocate(scope.Budget, in state);
+        scope.Complete();
+        return node;
+    }
+
+    private static Utf8TreeNode Allocate(Utf8ConstructionBudget budget, in ConstructionState state)
+    {
+        // The caller's construction owns tree rollback. Refund a failed
+        // individual acquisition before returning to that scope.
         var bytes = Math.Max(128ul, Utf8ConstructionBudget.ObjectBytes<ConstructionState>());
         budget.CheckBytes(bytes);
         budget.Checkpoint();
         budget.ReserveBytes(bytes);
-        try
-        {
-            if (n == int.MaxValue) traits |= Traits.UnboundedRepeat;
-            var node = new Utf8TreeNode(new ConstructionState(children, kind, options, traits, payload, ch, m, n));
-            scope?.Complete();
-            return node;
-        }
+        try { return new Utf8TreeNode(in state); }
         catch { budget.ReleaseBytes(bytes); throw; }
     }
 
