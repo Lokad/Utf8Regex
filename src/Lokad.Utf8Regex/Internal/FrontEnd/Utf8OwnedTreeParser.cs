@@ -48,8 +48,9 @@ internal static class Utf8OwnedTreeParser
             var localFrameCount = construction is null && !budget.HasMemoryAllowance &&
                 budget.MaximumBytes == Utf8ConstructionScope.DefaultBufferBytes &&
                 budget.MaximumDepth == Utf8ConstructionScope.DefaultDepth ? 4 : 2;
-            var alternation = new OwnedParseFrame(OwnedParseProduction.Alternation, 0);
-            OwnedParseFrame concatenation = default;
+            var alternation = new OwnedParseFrame(OwnedParseProduction.Alternation, 0)
+                { EntryOptions = context.State.Options, Stage = 1 };
+            var concatenation = new OwnedParseFrame(OwnedParseProduction.Concatenation, 0);
             OwnedParseFrame third = default;
             OwnedParseFrame fourth = default;
             Utf8ConstructionFrames<OwnedParseFrame>? overflow = null;
@@ -58,6 +59,12 @@ internal static class Utf8OwnedTreeParser
             var frameCount = 1;
             try
             {
+                // The root alternation always opens a concatenation. Keep
+                // both admission depths and the normal production checkpoints.
+                budget.Checkpoint();
+                Utf8ConstructionScope.Checkpoint();
+                budget.EnterDepth();
+                frameCount = 2;
                 while (frameCount != 0 && !context.Failed)
                 {
                     budget.Checkpoint();
