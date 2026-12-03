@@ -689,8 +689,8 @@ internal static class Utf8OwnedTreeParser
             if (frame.SecondNode is { } second)
             {
                 var first = frame.FirstNode!;
-                // A surviving single-set repeat prevents a literal merge.
-                // Both children are complete and neither can be pruned.
+                // Publish a finished array only when no child can be merged
+                // or pruned, as required by FinalizeTree's array path.
                 if (IsSurvivingSetRepeat(first) && IsMergeableLiteral(second) ||
                     IsSurvivingSetRepeat(second) && IsMergeableLiteral(first))
                 {
@@ -2588,9 +2588,12 @@ internal static class Utf8OwnedTreeParser
                 budget.Checkpoint();
                 ref var frame = ref FinalizationFrames.Peek(ref frames);
                 var current = frame.Node;
+                // Published concatenation arrays contain complete terminals.
+                // Numeric repairs that insert siblings still use a builder.
+                var publishedConcat = current is { Kind: Utf8TreeNodeKind.Concatenate, Children: Utf8TreeNode[] };
                 var discardedLoop = current.Kind is Utf8TreeNodeKind.Loop or Utf8TreeNodeKind.Lazyloop or Utf8TreeNodeKind.Oneloop or Utf8TreeNodeKind.Onelazy or Utf8TreeNodeKind.Setloop or Utf8TreeNodeKind.Setlazy &&
                     current.M == 0 && current.N == 0;
-                if (!discardedLoop && frame.NextChild < current.ChildCount)
+                if (!publishedConcat && !discardedLoop && frame.NextChild < current.ChildCount)
                 {
                     var childIndex = frame.NextChild++;
                     var child = current.Child(childIndex);
@@ -2608,7 +2611,7 @@ internal static class Utf8OwnedTreeParser
                     ReplaceMergedChild(current, childIndex, child, MergeNode(storage, child, native));
                     continue;
                 }
-                var merged = MergeNode(storage, current, native);
+                var merged = publishedConcat ? current : MergeNode(storage, current, native);
                 var finalizedChildCount = merged.ChildCount;
                 if (ReferenceEquals(merged, current) && finalizedChildCount != 0)
                 {
