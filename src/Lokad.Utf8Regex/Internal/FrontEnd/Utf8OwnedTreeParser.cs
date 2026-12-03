@@ -373,50 +373,11 @@ internal static class Utf8OwnedTreeParser
                             continue;
                         }
 
-                        if (!DecodeEscape(ref state, out var escaped))
+                        if (!AppendEscapedLiteral(ref state, ref frame, ref run))
                         {
                             context.Fail();
                             return false;
                         }
-
-                        if (escaped > 0xffff) { OwnedLiteralRun.ForAppend(ref run, state).AppendScalar(escaped); continue; }
-                        if (escaped is >= 0xd800 and <= 0xdfff)
-                        {
-                            if (char.IsHighSurrogate((char)escaped) && TryTakeLowSurrogate(ref state, out var low))
-                            {
-                                OwnedLiteralRun.ForAppend(ref run, state).AppendScalar(char.ConvertToUtf32((char)escaped, low));
-                                continue;
-                            }
-                            FlushRun(state, ref frame, run);
-                            var impossible = Utf8TreeNode.Create(Utf8TreeNodeKind.Nothing, state.Options);
-                            if (!ParseQuantifier(ref state, ref impossible, out _))
-                            {
-                                context.Fail();
-                                return false;
-                            }
-                            AddConcatenationChild(state.Storage, ref frame, impossible);
-                            continue;
-                        }
-
-                        if (FoldedSet(state.Options, (char)escaped, state.CaseBehavior) is { } escapedAtom)
-                        {
-                            FlushRun(state, ref frame, run);
-                            if (!ParseQuantifier(ref state, ref escapedAtom, out var decayedEscaped))
-                            {
-                                context.Fail();
-                                return false;
-                            }
-
-                            if (decayedEscaped)
-                            {
-                                OwnedLiteralRun.ForAppend(ref run, state).Append('{');
-                            }
-
-                            AddConcatenationChild(state.Storage, ref frame, escapedAtom);
-                            continue;
-                        }
-
-                        AppendLiteral(state, ref frame, ref run, (char)escaped, state.Position);
                         continue;
                     }
 
@@ -713,6 +674,41 @@ internal static class Utf8OwnedTreeParser
             state.AddBackrefFixup(new OwnedBackrefFixup(atom.Kind == Utf8TreeNodeKind.Empty ? atom : reference,
                 null, referenceEnd, name, false, false, null));
             AddConcatenationChild(state.Storage, ref frame, atom);
+            return true;
+        }
+
+        static bool AppendEscapedLiteral(ref ParserState state, ref OwnedParseFrame frame, ref OwnedLiteralRun run)
+        {
+            if (!DecodeEscape(ref state, out var escaped)) return false;
+
+            if (escaped > 0xffff)
+            {
+                OwnedLiteralRun.ForAppend(ref run, state).AppendScalar(escaped);
+                return true;
+            }
+            if (escaped is >= 0xd800 and <= 0xdfff)
+            {
+                if (char.IsHighSurrogate((char)escaped) && TryTakeLowSurrogate(ref state, out var low))
+                {
+                    OwnedLiteralRun.ForAppend(ref run, state).AppendScalar(char.ConvertToUtf32((char)escaped, low));
+                    return true;
+                }
+                FlushRun(state, ref frame, run);
+                var impossible = Utf8TreeNode.Create(Utf8TreeNodeKind.Nothing, state.Options);
+                if (!ParseQuantifier(ref state, ref impossible, out _)) return false;
+                AddConcatenationChild(state.Storage, ref frame, impossible);
+                return true;
+            }
+            if (FoldedSet(state.Options, (char)escaped, state.CaseBehavior) is { } escapedAtom)
+            {
+                FlushRun(state, ref frame, run);
+                if (!ParseQuantifier(ref state, ref escapedAtom, out var decayedBrace)) return false;
+                if (decayedBrace) OwnedLiteralRun.ForAppend(ref run, state).Append('{');
+                AddConcatenationChild(state.Storage, ref frame, escapedAtom);
+                return true;
+            }
+
+            AppendLiteral(state, ref frame, ref run, (char)escaped, state.Position);
             return true;
         }
 
