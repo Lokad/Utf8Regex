@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Reflection;
+using System.Runtime.InteropServices;
 using System.Text.RegularExpressions;
 using Lokad.Utf8Regex.Internal.FrontEnd;
 
@@ -11,7 +12,7 @@ public sealed class Utf8TreeObjectAdmissionTests
 
     public static IEnumerable<object[]> NodeLimits()
     {
-        for (var route = 0; route < 7; route++)
+        for (var route = 0; route < 8; route++)
             foreach (var kind in new[] { Utf8ResourceLimitKind.ConstructionBytes})
                 yield return [route, kind];
     }
@@ -31,10 +32,11 @@ public sealed class Utf8TreeObjectAdmissionTests
             3 => Utf8TreeNode.Create(Utf8TreeNodeKind.Loop, RegexOptions.IgnoreCase, 2, 7),
             4 => Utf8TreeNode.Create(Utf8TreeNodeKind.Capture, RegexOptions.IgnoreCase, 9, 0),
             5 => Utf8TreeNode.Create(Utf8TreeNodeKind.Multi, RegexOptions.None, 'é', text, 2, 7, borrowed, true),
-            _ => Utf8TreeNode.CreateUtf8Literal(RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, bytes,
+            6 => Utf8TreeNode.CreateUtf8Literal(RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, bytes,
                 isCompactFoldedUtf8Run: true),
+            _ => Utf8TreeNode.CreateSourceAsciiLiteral(RegexOptions.CultureInvariant, "xword!", 1, 4)
         };
-        var loan = CompleteLoan(typeof(Utf8TreeNode), 10);
+        var loan = CompleteLoan(typeof(Utf8TreeNode), 11);
         Assert.Equal(128ul, loan);
         var maximum = kind == Utf8ResourceLimitKind.ConstructionBytes ? loan : 2;
         foreach (var cutoff in new[] { 0ul, 1ul, maximum - 1, maximum, maximum + 1 }.Distinct())
@@ -63,8 +65,9 @@ public sealed class Utf8TreeObjectAdmissionTests
                 Assert.Null(failure);
                 Assert.NotNull(node);
                 Assert.Equal(128 + loan, owner.Budget.ReservedBytes);
-                Assert.True(node.MatchCaseInsensitive);
+                Assert.Equal(route != 7, node.MatchCaseInsensitive);
                 Assert.Equal(route == 6, node.IsCompactFoldedUtf8Run);
+                Assert.Equal(route == 7, node.IsSourceAsciiLiteral);
                 if (route is 2 or 5) Assert.Same(text, node.Str);
                 if (route == 6) Assert.Same(bytes, node.LiteralUtf8);
                 if (route == 5)
@@ -73,6 +76,14 @@ public sealed class Utf8TreeObjectAdmissionTests
                     Assert.Equal('é', node.Ch);
                     Assert.Equal(2, node.M);
                     Assert.Equal(7, node.N);
+                }
+                if (route == 7)
+                {
+                    Assert.True(MemoryMarshal.TryGetString(node.LiteralText, out var source, out var start, out var length));
+                    Assert.Same("xword!", source);
+                    Assert.Equal(1, start);
+                    Assert.Equal(4, length);
+                    Assert.Null(node.Str);
                 }
             }
         }

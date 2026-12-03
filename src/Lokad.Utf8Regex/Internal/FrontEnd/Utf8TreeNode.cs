@@ -8,7 +8,7 @@ internal sealed class Utf8TreeNode
 {
     private readonly record struct ConstructionState(object? Children,
         Utf8TreeNodeKind Kind, RegexOptions Options, bool MatchCaseInsensitive, bool IsCompactFoldedUtf8Run,
-        object? Payload, char Ch, int M, int N, bool IsUnboundedRepeat);
+        bool IsSourceAsciiLiteral, object? Payload, char Ch, int M, int N, bool IsUnboundedRepeat);
 
     public object? Children;
 
@@ -19,6 +19,7 @@ internal sealed class Utf8TreeNode
         Options = state.Options;
         MatchCaseInsensitive = state.MatchCaseInsensitive;
         IsCompactFoldedUtf8Run = state.IsCompactFoldedUtf8Run;
+        IsSourceAsciiLiteral = state.IsSourceAsciiLiteral;
         _payload = state.Payload;
         Ch = state.Ch;
         M = state.M;
@@ -45,7 +46,7 @@ internal sealed class Utf8TreeNode
     // The parser already checked this entire ASCII run. Reuse the two
     // otherwise unused operands of Multi to address the immutable source.
     internal static Utf8TreeNode CreateSourceAsciiLiteral(RegexOptions options, string source, int start, int length) =>
-        CreatePayload(Utf8TreeNodeKind.Multi, options, '\0', source, start, length, null, false);
+        CreatePayload(Utf8TreeNodeKind.Multi, options, '\0', source, start, length, null, false, isSourceAsciiLiteral: true);
 
     internal static Utf8TreeNode Create(Utf8TreeNodeKind kind, RegexOptions options, int m, int n) =>
         Create(kind, options, '\0', null, m, n, null, (options & RegexOptions.IgnoreCase) != 0);
@@ -59,7 +60,7 @@ internal sealed class Utf8TreeNode
 
     private static Utf8TreeNode CreatePayload(Utf8TreeNodeKind kind, RegexOptions options, char ch,
         object? payload, int m, int n, object? children, bool matchCaseInsensitive,
-        bool isCompactFoldedUtf8Run = false)
+        bool isCompactFoldedUtf8Run = false, bool isSourceAsciiLiteral = false)
     {
         // The parser owns rollback for the tree. Admit the node before
         // construction and refund its charge if acquisition fails.
@@ -72,7 +73,7 @@ internal sealed class Utf8TreeNode
         try
         {
             var node = new Utf8TreeNode(new ConstructionState(children, kind, options,
-                matchCaseInsensitive, isCompactFoldedUtf8Run, payload, ch, m, n, n == int.MaxValue));
+                matchCaseInsensitive, isCompactFoldedUtf8Run, isSourceAsciiLiteral, payload, ch, m, n, n == int.MaxValue));
             scope?.Complete();
             return node;
         }
@@ -87,6 +88,7 @@ internal sealed class Utf8TreeNode
     // consumes a partially expanded set and clears IgnoreCase on that node.
     internal bool MatchCaseInsensitive { get; set; }
     internal bool IsCompactFoldedUtf8Run { get; }
+    internal bool IsSourceAsciiLiteral { get; }
 
     private object? _payload;
     // Only unresolved numeric references and their repeat wrappers need an
@@ -113,7 +115,6 @@ internal sealed class Utf8TreeNode
 
     internal Utf8ScalarClass? ScalarClass => Utf8ScalarClass.FromPayload(_payload);
     internal byte[]? LiteralUtf8 => _payload as byte[];
-    internal bool IsSourceAsciiLiteral => Kind == Utf8TreeNodeKind.Multi && N > 0;
     internal bool HasLiteralText => _payload is string;
     internal ReadOnlyMemory<char> LiteralText => _payload is string text
         ? IsSourceAsciiLiteral ? text.AsMemory(M, N) : text.AsMemory()
