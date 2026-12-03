@@ -8,6 +8,10 @@ namespace Lokad.Utf8Regex.Internal.Execution;
 
 internal sealed class Utf8EmittedLiteralFamilyCounter
 {
+    // Each callback emits a byte-at-a-time comparison. Wider families use
+    // the prepared search, which compares spans without generating code.
+    internal const int MaximumComparedBytes = 128;
+
     internal delegate int CountDelegate(Utf8EmittedLiteralFamilyCounter counter, ReadOnlySpan<byte> input);
     internal delegate bool IsMatchDelegate(Utf8EmittedLiteralFamilyCounter counter, ReadOnlySpan<byte> input);
     internal delegate bool TryMatchDelegate(
@@ -86,7 +90,6 @@ internal sealed class Utf8EmittedLiteralFamilyCounter
         using var scope = Utf8ConstructionScope.Enter();
         var budget = scope.Budget;
         budget.EnterDepth();
-        byte[][]? singleLiteralBuckets = null;
         try
         {
             var canUseFastConfirmation = CanUseScalarBoundaryOnlyConfirmation(plan, search.Confirmation);
@@ -95,9 +98,8 @@ internal sealed class Utf8EmittedLiteralFamilyCounter
             CountDelegate count;
             IsMatchDelegate? isMatch = null;
             TryMatchDelegate? tryMatch = null;
-            if (TryGetSmallSingleLiteralBuckets(plan, out var loweredLiterals))
+            if (TryGetSmallSingleLiteralBuckets(plan, budget, out var loweredLiterals))
             {
-                singleLiteralBuckets = loweredLiterals;
                 count = CompileSingleLiteralBucketCount(canUseFastConfirmation, loweredLiterals).Callback;
                 if (emitMatchOperations)
                 {
@@ -105,7 +107,7 @@ internal sealed class Utf8EmittedLiteralFamilyCounter
                     tryMatch = CompileSingleLiteralBucketTryMatch(canUseFastConfirmation, loweredLiterals).Callback;
                 }
             }
-            else if (TryGetSmallSingleBucketPrefixFamily(plan, out var commonPrefix, out var prefixLiterals))
+            else if (TryGetSmallSingleBucketPrefixFamily(plan, budget, out var commonPrefix, out var prefixLiterals))
             {
                 count = CompileSingleBucketPrefixCount(canUseFastConfirmation, commonPrefix, prefixLiterals).Callback;
                 if (emitMatchOperations)
@@ -125,11 +127,7 @@ internal sealed class Utf8EmittedLiteralFamilyCounter
             scope.Complete();
             return true;
         }
-        finally
-        {
-            if (singleLiteralBuckets is not null) budget.ReleaseArray(singleLiteralBuckets, false);
-            budget.LeaveDepth();
-        }
+        finally { budget.LeaveDepth(); }
     }
 
     internal int Count(ReadOnlySpan<byte> input) => _count(this, input);
@@ -196,65 +194,27 @@ internal sealed class Utf8EmittedLiteralFamilyCounter
             confirmation.Kind == Utf8ConfirmationKind.BoundaryRequirements;
     }
 
-    private static bool TryGetSmallSingleLiteralBuckets(Utf8SearchPlan plan, out byte[][] literals)
+    private static bool TryGetSmallSingleLiteralBuckets(in Utf8SearchPlan plan, Utf8ConstructionBudget budget,
+        out byte[][] literals)
     {
-        using var scope = Utf8ConstructionScope.Enter();
-        var budget = scope.Budget;
-        budget.EnterDepth();
-        try
-        {
-            literals = [];
+        literals = [];
+        ref readonly var search = ref plan.AlternateLiteralSearch;
+        if (plan.MultiLiteralSearch.Kind is not (PreparedMultiLiteralKind.ExactDirect or PreparedMultiLiteralKind.ExactEarliest) ||
+            search.Strategy != PreparedLiteralSetStrategy.SingleLiteralBuckets ||
+            search.SearchData.Buckets.Length is < 2 or > 3)
+            return false;
 
-            if (plan.Kind is not (Utf8SearchKind.ExactAsciiLiterals or Utf8SearchKind.ExactUtf8Literals) ||
-                !plan.AlternateLiteralSearch.HasValue ||
-                plan.MultiLiteralSearch.Kind is not (PreparedMultiLiteralKind.ExactDirect or PreparedMultiLiteralKind.ExactEarliest))
-            {
-                return false;
-            }
-
-            ref readonly var search = ref plan.AlternateLiteralSearch;
-            if (search.Strategy != PreparedLiteralSetStrategy.SingleLiteralBuckets)
-            {
-                return false;
-            }
-
-            var buckets = search.SearchData.Buckets;
-            if (buckets.Length is < 2 or > 3)
-            {
-                return false;
-            }
-
-            foreach (var bucket in buckets)
-            {
-                budget.Checkpoint();
-                if (bucket.Literals.Length != 1) return false;
-            }
-            literals = budget.AllocateArray<byte[]>(buckets.Length, false);
-            for (var i = 0; i < buckets.Length; i++)
-            {
-                budget.Checkpoint();
-                literals[i] = buckets[i].Literals[0];
-            }
-
-            scope.Complete();
-            return true;
-        }
-        finally
-        {
-            budget.LeaveDepth();
-        }
+        var ordered = search.SearchData.LiteralsInBucketOrder;
+        if (!FitsEmittedComparison(ordered, 0, budget)) return false;
+        literals = ordered;
+        return true;
     }
 
-    private static bool TryGetSmallSingleBucketPrefixFamily(Utf8SearchPlan plan, out byte[] commonPrefix, out byte[][] literals)
+    private static bool TryGetSmallSingleBucketPrefixFamily(in Utf8SearchPlan plan, Utf8ConstructionBudget budget,
+        out byte[] commonPrefix, out byte[][] literals)
     {
         commonPrefix = [];
         literals = [];
-
-        if (plan.Kind is not (Utf8SearchKind.ExactAsciiLiterals or Utf8SearchKind.ExactUtf8Literals) ||
-            !plan.AlternateLiteralSearch.HasValue)
-        {
-            return false;
-        }
 
         ref readonly var search = ref plan.AlternateLiteralSearch;
         if (search.Strategy != PreparedLiteralSetStrategy.SingleBucketPrefix)
@@ -274,8 +234,25 @@ internal sealed class Utf8EmittedLiteralFamilyCounter
             return false;
         }
 
+        var ordered = search.SearchData.LiteralsInBucketOrder;
+        if (!FitsEmittedComparison(ordered, bucket.CommonPrefix.Length, budget)) return false;
         commonPrefix = bucket.CommonPrefix;
-        literals = search.SearchData.LiteralsInBucketOrder;
+        literals = ordered;
+        return true;
+    }
+
+    private static bool FitsEmittedComparison(byte[][] literals, int commonPrefixLength, Utf8ConstructionBudget budget)
+    {
+        // Candidate discovery checks the first byte. A shared prefix is
+        // emitted once, followed by each tail past its discriminator byte.
+        long compared = Math.Max(0, commonPrefixLength - 1);
+        if (compared > MaximumComparedBytes) return false;
+        foreach (var literal in literals)
+        {
+            budget.Checkpoint();
+            compared += literal.Length - commonPrefixLength - 1;
+            if (compared > MaximumComparedBytes) return false;
+        }
         return true;
     }
 

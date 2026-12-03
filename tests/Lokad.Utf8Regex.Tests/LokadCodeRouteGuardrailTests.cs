@@ -1,3 +1,5 @@
+using System.Runtime.CompilerServices;
+using System.Text;
 using System.Text.RegularExpressions;
 using Lokad.Utf8Regex.Internal.Execution;
 using Lokad.Utf8Regex.Internal.Planning;
@@ -73,5 +75,62 @@ public sealed class LokadCodeRouteGuardrailTests
         Assert.Equal(System.Text.Encoding.UTF8.GetByteCount(input.AsSpan(0, expectedMatch.Index)), match.StartOffsetInBytes);
         Assert.Equal(System.Text.Encoding.UTF8.GetByteCount(expectedMatch.Value), match.EndOffsetInBytes - match.StartOffsetInBytes);
         Assert.True(regex.Inspection.PreparedRegex.ScalarProgram is not null);
+    }
+
+    [Theory]
+    [InlineData(true, 0)]
+    [InlineData(true, 1)]
+    [InlineData(false, 0)]
+    [InlineData(false, 1)]
+    public void LiteralFamiliesLimitEmittedComparisonsAndKeepPublicResults(bool sharedPrefix, int excess)
+    {
+        var compared = Utf8EmittedLiteralFamilyCounter.MaximumComparedBytes + excess;
+        var prefix = new string('a', compared + 1);
+        var first = sharedPrefix ? prefix + "x" : new string('a', compared / 2) + "x";
+        var second = sharedPrefix ? prefix + "y" : new string('b', compared - compared / 2) + "y";
+        var pattern = $@"\b(?:{first}|{second})\b";
+        var text = $"é{first}; {second}! {first}_ {first}.";
+        var input = Encoding.UTF8.GetBytes(text);
+        var oracle = new Regex(pattern, RegexOptions.CultureInvariant);
+        using var regex = new Utf8Regex(pattern);
+
+        Assert.Equal(Utf8CompiledEngineKind.LiteralFamily, regex.Inspection.CompiledEngineKind);
+        Assert.Equal(RuntimeFeature.IsDynamicCodeSupported && excess == 0, regex.Inspection.HasEmittedLiteralFamily);
+        Assert.Equal(oracle.Count(text), regex.Count(input));
+        Assert.True(regex.IsMatch(input));
+        var expected = oracle.Match(text);
+        var start = Encoding.UTF8.GetByteCount(text.AsSpan(0, expected.Index));
+        Assert.Equal(new Utf8CaptureRange(start, start + expected.Length), regex.Match(input));
+
+        using var source = new CancellationTokenSource();
+        source.Cancel();
+        Assert.Equal(source.Token, Assert.Throws<OperationCanceledException>(() => regex.Count(input, source.Token)).CancellationToken);
+    }
+
+    [Fact]
+    public void WideSharedPrefixConstructsWithinThePreparedSearchBudget()
+    {
+        var prefix = new string('a', 2050);
+        var pattern = $"(?:{prefix}A|{prefix}B|{prefix}C|{prefix}D)";
+        using var regex = Utf8Regex.Compile(Encoding.UTF8.GetBytes(pattern), policy: new()
+        {
+            ConstructionPolicy = new() { MaxBytes = 1024 * 1024 }
+        });
+        using var finite = new Utf8Regex(pattern, policy: new()
+        {
+            ResourcePolicy = new() { MaxWorkingBytes = 1024 * 1024, MaxDepth = 1024, MaxResultBytes = 1024 * 1024 }
+        });
+        using var ordinary = new Utf8Regex(pattern);
+        var input = Encoding.UTF8.GetBytes($"!{prefix}Z? {prefix}C.");
+
+        Assert.False(ordinary.Inspection.HasEmittedLiteralFamily);
+        Assert.Equal(1, ordinary.Count(input));
+        Assert.Equal(1, regex.Count(input));
+        Assert.Equal(1, finite.Count(input));
+        var start = prefix.Length + 4;
+        var expected = new Utf8CaptureRange(start, start + prefix.Length + 1);
+        Assert.Equal(expected, ordinary.Match(input));
+        Assert.Equal(expected, regex.Match(input));
+        Assert.Equal(expected, finite.Match(input));
     }
 }
