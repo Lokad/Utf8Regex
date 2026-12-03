@@ -89,6 +89,8 @@ internal static class Utf8OwnedTreeParser
                     }
                     if (frameCount < localFrameCount)
                     {
+                        if (frame.ClosesGroup && child.Production == OwnedParseProduction.Concatenation &&
+                            TryCompletePlainArm(ref context, budget)) continue;
                         budget.EnterDepth();
                         PeekLocal(frameCount + 1, ref alternation, ref concatenation, ref third, ref fourth) = child;
                     }
@@ -764,15 +766,7 @@ internal static class Utf8OwnedTreeParser
                 // lexical transformation can change its source slice.
                 var budget = state.Storage.Budget;
                 budget.Checkpoint();
-                Utf8TreeNode literal;
-                if (state.Pattern.IsUtf8)
-                {
-                    var bytes = state.Storage.Allocate<byte>(length);
-                    budget.Checkpoint();
-                    state.Pattern.Utf8.Slice(start, length).CopyTo(bytes);
-                    literal = Utf8TreeNode.CreateUtf8Literal(state.Options, bytes);
-                }
-                else literal = Utf8TreeNode.CreateSourceAsciiLiteral(state.Options, state.Pattern.Text, start, length);
+                var literal = CreateAsciiLiteral(ref state, start, length, budget);
                 AddConcatenationChild(state.Storage, ref frame, literal, final);
                 state.Position = end;
                 return true;
@@ -783,6 +777,43 @@ internal static class Utf8OwnedTreeParser
             else target.AppendText(state.Pattern.Text.AsSpan(start, length));
             state.Position = end;
             return true;
+        }
+
+        static bool TryCompletePlainArm(ref OwnedParseContext context, Utf8ConstructionBudget budget)
+        {
+            ref var state = ref context.State;
+            if ((state.Options & RegexOptions.IgnoreCase) != 0) return false;
+            var start = state.Position;
+            var pattern = state.Pattern;
+            var limit = Math.Min(AsciiLiteralRunLength, pattern.Length - start);
+            var length = 0;
+            while (length < limit && char.IsAsciiLetterOrDigit(pattern[start + length])) length++;
+            var end = start + length;
+            if (length < 2 || end == pattern.Length || pattern[end] is not ('|' or ')')) return false;
+
+            // A plain arm is already the concatenation's sole terminal. Keep
+            // its depth admission and let the existing parser consume its delimiter.
+            budget.EnterDepth();
+            try
+            {
+                budget.Checkpoint();
+                context.Complete(CreateAsciiLiteral(ref state, start, length, budget));
+                state.Position = end;
+                budget.Checkpoint();
+                return true;
+            }
+            finally { budget.LeaveDepth(); }
+        }
+
+        static Utf8TreeNode CreateAsciiLiteral(ref ParserState state, int start, int length, Utf8ConstructionBudget budget)
+        {
+            if (!state.Pattern.IsUtf8)
+                return Utf8TreeNode.CreateSourceAsciiLiteral(state.Options, state.Pattern.Text, start, length);
+
+            var bytes = state.Storage.Allocate<byte>(length);
+            budget.Checkpoint();
+            state.Pattern.Utf8.Slice(start, length).CopyTo(bytes);
+            return Utf8TreeNode.CreateUtf8Literal(state.Options, bytes);
         }
 
         static bool EndsAsciiRun(Utf8ConstructionPattern pattern, int end, out bool final)
