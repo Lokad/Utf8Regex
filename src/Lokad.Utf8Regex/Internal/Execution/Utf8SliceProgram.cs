@@ -1822,15 +1822,20 @@ internal static class Utf8SliceLowerer
 
         private void EmitLiteral(int value, bool foldCase)
         {
-            // An invalid scalar is an impossible atom. Repetition still
-            // controls whether that atom must execute.
-            if (Rune.TryCreate(value, out var scalar)) EmitLiteral(scalar, foldCase);
-            else Emit(new Utf8SliceInstruction(Utf8SliceInstructionKind.Fail, 0, 0, 0, 0));
+            Emit(CreateLiteralInstruction(value, foldCase));
         }
 
-        private void EmitLiteral(Rune scalar, bool foldCase) =>
-            Emit(new Utf8SliceInstruction(Utf8SliceInstructionKind.Literal, scalar.Value,
-                foldCase && Utf8SliceCaseEquivalences.HasAlternateScalar(scalar, CaseBehavior) ? 1 : 0, 0, 0));
+        // An invalid scalar is an impossible atom. Repetition still controls
+        // whether that atom must execute.
+        private Utf8SliceInstruction CreateLiteralInstruction(int value, bool foldCase) =>
+            Rune.TryCreate(value, out var scalar) ? CreateLiteralInstruction(scalar, foldCase)
+                : new(Utf8SliceInstructionKind.Fail, 0, 0, 0, 0);
+
+        private void EmitLiteral(Rune scalar, bool foldCase) => Emit(CreateLiteralInstruction(scalar, foldCase));
+
+        private Utf8SliceInstruction CreateLiteralInstruction(Rune scalar, bool foldCase) =>
+            new(Utf8SliceInstructionKind.Literal, scalar.Value,
+                foldCase && Utf8SliceCaseEquivalences.HasAlternateScalar(scalar, CaseBehavior) ? 1 : 0, 0, 0);
 
         internal byte[][] TakeSetMasks() => TakeClassTables<byte>(_setMasks);
 
@@ -1848,8 +1853,13 @@ internal static class Utf8SliceLowerer
         {
             if (tables is null) return [];
             if (tables is Utf8ConstructionBuffer<T[]> buffer) return buffer.Take();
+            return PublishSingleClassTable((T[])tables);
+        }
+
+        private T[][] PublishSingleClassTable<T>(T[] table)
+        {
             var result = Budget.AllocateArray<T[]>(1, false);
-            result[0] = (T[])tables;
+            result[0] = table;
             return result;
         }
 
@@ -1881,30 +1891,25 @@ internal static class Utf8SliceLowerer
 
         private void EmitSet(Utf8SliceNode.SetNode node)
         {
+            CheckSetMask(node);
+            Emit(CreateSetInstruction(node, AddClassTable(ref _setMasks, node.Mask16)));
+        }
+
+        private static void CheckSetMask(Utf8SliceNode.SetNode node)
+        {
             if (node.Mask16.Length != 16)
-            {
                 throw new ArgumentException("Slice set masks cover 16 bytes (128 ASCII bits).", nameof(node));
-            }
+        }
 
+        private static Utf8SliceInstruction CreateSetInstruction(Utf8SliceNode.SetNode node, int maskIndex)
+        {
             if (node.Members.Length == 0)
-            {
-                EmitPureSet(node.Mask16, node.Negated, node.FoldCase);
-            }
-            else
-            {
-                // Mixed classes keep shorthand members alongside the
-                // ASCII mask: the mask (with shorthand ASCII parts
-                // folded in) decides ASCII bytes, the members decide
-                // non-ASCII scalars with full Unicode categories.
-                var memberMask = 0;
-                foreach (var member in node.Members)
-                {
-                    memberMask |= 1 << (int)member;
-                }
+                return CreatePureSetInstruction(node.Mask16, maskIndex, node.Negated, node.FoldCase);
 
-                var maskIndex = AddClassTable(ref _setMasks, node.Mask16);
-                Emit(new Utf8SliceInstruction(Utf8SliceInstructionKind.Hybrid, maskIndex, node.Negated ? 1 : 0, memberMask, node.FoldCase ? 1 : 0));
-            }
+            // The mask decides ASCII bytes. The shorthand members decide wider scalars.
+            var memberMask = 0;
+            foreach (var member in node.Members) memberMask |= 1 << (int)member;
+            return new(Utf8SliceInstructionKind.Hybrid, maskIndex, node.Negated ? 1 : 0, memberMask, node.FoldCase ? 1 : 0);
         }
 
         private void EmitCategorySet(Utf8SliceNode.CategorySetNode categorySet, byte[]? projectedMask = null)
@@ -1986,11 +1991,13 @@ internal static class Utf8SliceLowerer
                 isDecimalDigitSet: isDecimalDigitSet));
         }
 
-        private void EmitPureSet(byte[] mask, bool negated, bool folded)
+        private void EmitPureSet(byte[] mask, bool negated, bool folded) =>
+            Emit(CreatePureSetInstruction(mask, AddClassTable(ref _setMasks, mask), negated, folded));
+
+        private static Utf8SliceInstruction CreatePureSetInstruction(byte[] mask, int maskIndex, bool negated, bool folded)
         {
-            var maskIndex = AddClassTable(ref _setMasks, mask);
             var range = !negated && !folded ? GetAsciiRange(mask) : 0;
-            Emit(new(Utf8SliceInstructionKind.Set, maskIndex, negated ? 1 : 0, folded ? 1 : 0, range));
+            return new(Utf8SliceInstructionKind.Set, maskIndex, negated ? 1 : 0, folded ? 1 : 0, range);
         }
 
         private byte[]? PrepareOwnedAsciiMask(Utf8ScalarClass scalar, Utf8ConstructionArena arena)
@@ -2526,18 +2533,21 @@ internal static class Utf8SliceLowerer
 
         private bool EmitBoundedAssertionBody(EmissionRequest request)
         {
+            // These streamed leaves need only their atom and Accept. Keep
+            // incremental admission when the exact body cannot be reserved.
+            if (request.Node is Utf8SliceNode.SetNode or Utf8SliceNode.LiteralNode &&
+                GroupNames is { } names && !NonBacktracking && !Budget.HasMemoryAllowance &&
+                Budget.Depth < Budget.MaximumDepth && Budget.Maximum - Budget.Reserved >= 2 &&
+                Budget.AvailableArrayCapacity<Utf8SliceInstruction>() >= 2)
+            {
+                LastSubprogram = CreateSingleAtomBody(request.Node, names, request.RightToLeft);
+                return true;
+            }
+
             var body = new Lowering(GroupNames, MaintainBalance, MatchCaseInsensitive, request.RightToLeft,
                 CaseBehavior, NonBacktracking, Budget) { CaptureCatalog = CaptureCatalog };
             try
             {
-                // These leaves emit one instruction without allocating a
-                // payload. Reserve the exact body and Accept together when
-                // both fit and the leaf can enter its original depth.
-                if (request.Node is Utf8SliceNode.SetNode or Utf8SliceNode.LiteralNode &&
-                    !Budget.HasMemoryAllowance && Budget.Depth < Budget.MaximumDepth &&
-                    Budget.Maximum - Budget.Reserved >= 2 &&
-                    Budget.AvailableArrayCapacity<Utf8SliceInstruction>() >= 2)
-                    body.Instructions.EnsureCapacity(2, exact: true);
                 if (!body.EmitBoundedNode(request.Node)) return false;
                 LastSubprogram = FinishLowering(body, request.Node.Facts.CanMatchEmpty, isRoot: false,
                     usesInterpretedLazyLoopSemantics: false, usesLiteralClassBracketSyntax: false,
@@ -2545,6 +2555,44 @@ internal static class Utf8SliceLowerer
                 return true;
             }
             finally { body.Dispose(); }
+        }
+
+        private Utf8SliceProgram CreateSingleAtomBody(Utf8SliceNode node, string[] groupNames, bool rightToLeft)
+        {
+            var instructions = Budget.AllocateArray<Utf8SliceInstruction>(2, instructions: true);
+            var set = node as Utf8SliceNode.SetNode;
+            try
+            {
+                Budget.Checkpoint();
+                Budget.EnterDepth();
+                try
+                {
+                    Budget.Checkpoint();
+                    if (set is not null)
+                    {
+                        CheckSetMask(set);
+                        instructions[0] = CreateSetInstruction(set, 0);
+                    }
+                    else
+                    {
+                        var literal = (Utf8SliceNode.LiteralNode)node;
+                        instructions[0] = CreateLiteralInstruction(literal.Value, literal.FoldCase);
+                    }
+                }
+                finally { Budget.LeaveDepth(); }
+                instructions[1] = new(Utf8SliceInstructionKind.Accept, 0, 0, 0, 0);
+            }
+            catch { Budget.ReleaseArray(instructions, instructions: true); throw; }
+
+            Budget.Checkpoint();
+            return Utf8SliceProgram.Create(Budget, instructions,
+                set is null ? [] : PublishSingleClassTable(set.Mask16), [], repeatCount: 0,
+                groupCount: groupNames.Length - 1, assertions: [], groupNames, hasBalancing: MaintainBalance,
+                ignoreCase: MatchCaseInsensitive, hasContiguousAnchor: false, hasConditionalTest: false,
+                rightToLeft, sawLookaround: false, node.Facts.CanMatchEmpty, CaptureCatalog,
+                usesInterpretedLazyLoopSemantics: false, usesLiteralClassBracketSyntax: false, CaseBehavior,
+                isNonBacktracking: false, nonBacktrackingCaptureOpeningCount: 0, nonBacktrackingEpsilonOrder: [],
+                nonBacktrackingEpsilonAncestors: [], backreferenceLowerings: [], isRoot: false);
         }
 
         private void EmitUnfoldedAsciiRun(object source, int count)
