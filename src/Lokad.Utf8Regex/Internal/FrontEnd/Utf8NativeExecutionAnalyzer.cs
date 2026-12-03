@@ -10,6 +10,14 @@ internal static class Utf8NativeExecutionAnalyzer
     public static bool TryAnalyze(
         Utf8SemanticRegex semanticRegex, Utf8RegexFeatures features, out Utf8RegexAnalysis analyzedRegex)
     {
+        // The native classifiers admit exact literals, finite expansion and
+        // literal tail assertions. Search hints for unbounded repeats are
+        // derived separately when the scalar program is prepared.
+        if (features.HasUnboundedRepeat)
+        {
+            analyzedRegex = default;
+            return false;
+        }
         var executionOptions = semanticRegex.ExecutionOptions;
         if (semanticRegex.RuntimeTree is { UsesIgnoreCase: true } foldedTree &&
             Utf8SliceCaseEquivalences.GetBehavior(foldedTree.Culture, executionOptions) != Utf8ScalarCaseBehavior.Invariant)

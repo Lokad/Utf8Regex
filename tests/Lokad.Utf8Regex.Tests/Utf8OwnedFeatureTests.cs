@@ -154,4 +154,17 @@ public sealed class Utf8OwnedFeatureTests
         Assert.NotNull(tree);
         Assert.Equal(new Utf8RegexFeatures(hasStartAnchor, hasCapture), tree.Features);
     }
+
+    [Theory]
+    [InlineData(@"a*?", true)]
+    [InlineData(@"(?<x>a)+", true)]
+    [InlineData(@"(?=a+)b", true)]
+    [InlineData(@"(?:a+){0}b", false)]
+    [InlineData(@"a{2,4}", false)]
+    public void ReportsOnlySurvivingUnboundedRepeats(string pattern, bool expected)
+    {
+        var tree = Utf8OwnedTreeParser.TryParse(pattern, RegexOptions.CultureInvariant);
+        Assert.NotNull(tree);
+        Assert.Equal(expected, tree.Features.HasUnboundedRepeat);
+    }
 }
