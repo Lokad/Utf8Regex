@@ -74,6 +74,15 @@ internal static class Utf8NativeExecutionAnalyzer
         }
 
         var body = semanticRegex.RuntimeTree?.Root;
+        // A terminal backreference reads a matched capture, so the complete
+        // sequence cannot use any of the literal or literal-assertion plans.
+        if (body is { Kind: Utf8TreeNodeKind.Concatenate, Children: Utf8TreeNode[] children } &&
+            children is [.., { Kind: Utf8TreeNodeKind.Backreference }] && !owner.HasActiveCheckpoint)
+        {
+            analyzedRegex = default;
+            return false;
+        }
+
         // An unfolded leading class or boundary requires regex syntax.
         // Boundary wrapping takes at most three terms. A longer sequence
         // can only enter this literal lane with a tail assertion.
