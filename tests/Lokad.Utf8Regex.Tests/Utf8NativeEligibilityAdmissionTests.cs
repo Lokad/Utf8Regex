@@ -149,6 +149,29 @@ public sealed class Utf8NativeEligibilityAdmissionTests
         Assert.Equal(text.LiteralEligibility, bytes.LiteralEligibility);
     }
 
+    [Fact]
+    public void UnboundedRepeatDiscardsNativeProofAndKeepsImpossibleScalarSemantics()
+    {
+        const string pattern = @"\w+é\uD800x|ok";
+        const RegexOptions options = RegexOptions.CultureInvariant;
+        var patternBytes = System.Text.Encoding.UTF8.GetBytes(pattern);
+        var textTree = Utf8OwnedTreeParser.TryParse(pattern, options);
+        var byteTree = Utf8OwnedTreeParser.TryParse(patternBytes, options, out _);
+        Assert.NotNull(textTree);
+        Assert.NotNull(byteTree);
+        Assert.True(textTree.Features.HasUnboundedRepeat);
+        Assert.Equal(textTree.Features, byteTree.Features);
+        Assert.Equal(default, textTree.LiteralEligibility);
+        Assert.Equal(textTree.LiteralEligibility, byteTree.LiteralEligibility);
+
+        using var textRegex = new Utf8Regex(pattern, options);
+        using var byteRegex = Utf8Regex.Compile(patternBytes, options);
+        Assert.Equal(0, textRegex.Count("aé�x"u8));
+        Assert.Equal(0, byteRegex.Count("aé�x"u8));
+        Assert.Equal(1, textRegex.Count("aé�x | ok"u8));
+        Assert.Equal(1, byteRegex.Count("aé�x | ok"u8));
+    }
+
     [Theory]
     [InlineData(2047)]
     [InlineData(2048)]

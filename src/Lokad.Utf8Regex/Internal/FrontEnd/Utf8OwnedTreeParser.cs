@@ -2593,20 +2593,27 @@ internal static class Utf8OwnedTreeParser
                 }
             }
             return (node, new(hasAbsoluteStart, hasCaptureNodes, hasUnboundedRepeat),
-                (hasImpossibleAtom, supportsFiniteLiteral && !hasImpossibleAtom));
+                hasUnboundedRepeat ? default : (hasImpossibleAtom, supportsFiniteLiteral && !hasImpossibleAtom));
 
             void Observe(Utf8TreeNode final)
             {
                 hasAbsoluteStart |= final.Kind is Utf8TreeNodeKind.Bol or Utf8TreeNodeKind.Beginning;
                 hasCaptureNodes |= final.Kind == Utf8TreeNodeKind.Capture && final.M > 0;
-                hasUnboundedRepeat |= final.IsUnboundedRepeat &&
-                    final.Kind is Utf8TreeNodeKind.Loop or Utf8TreeNodeKind.Lazyloop or
-                        Utf8TreeNodeKind.Oneloop or Utf8TreeNodeKind.Onelazy or
-                        Utf8TreeNodeKind.Setloop or Utf8TreeNodeKind.Setlazy;
-                if (!hasImpossibleAtom)
-                    hasImpossibleAtom = IsImpossibleLiteralAtom(final, budget, ref supportsFiniteLiteral);
-                if (supportsFiniteLiteral)
-                    supportsFiniteLiteral = SupportsFiniteLiteralNode(final);
+                if (!hasUnboundedRepeat)
+                {
+                    hasUnboundedRepeat = final.IsUnboundedRepeat &&
+                        final.Kind is Utf8TreeNodeKind.Loop or Utf8TreeNodeKind.Lazyloop or
+                            Utf8TreeNodeKind.Oneloop or Utf8TreeNodeKind.Onelazy or
+                            Utf8TreeNodeKind.Setloop or Utf8TreeNodeKind.Setlazy;
+                    // The native classifier rejects unbounded repeats. Scalar
+                    // lowering still validates and emits each surviving atom.
+                    if (!hasUnboundedRepeat && !hasImpossibleAtom)
+                    {
+                        hasImpossibleAtom = IsImpossibleLiteralAtom(final, budget, ref supportsFiniteLiteral);
+                        if (supportsFiniteLiteral)
+                            supportsFiniteLiteral = SupportsFiniteLiteralNode(final);
+                    }
+                }
                 if (final.Children is Utf8ConstructionBuffer<Utf8TreeNode> children)
                     final.Children = storage.Take(children);
             }
