@@ -170,91 +170,58 @@ internal static class Utf8FrontEndSearchAnalyzer
         trailingBoundary = Utf8BoundaryRequirement.None;
 
         var body = UnwrapStructuralNode(root);
-        if (TryGetBoundaryRequirement(body.Kind, out var wholeBoundary))
+        var wholeBoundary = GetBoundaryRequirement(body.Kind);
+        if (wholeBoundary != Utf8BoundaryRequirement.None)
         {
             leadingBoundary = wholeBoundary;
             trailingBoundary = wholeBoundary;
             return;
         }
 
-        if (body.Kind != Utf8TreeNodeKind.Concatenate || body.ChildCount == 0)
+        if (body.Kind != Utf8TreeNodeKind.Concatenate) return;
+        var count = body.ChildCount;
+        var start = 0;
+        var firstBoundary = Utf8BoundaryRequirement.None;
+        for (; start < count; start++)
         {
-            return;
-        }
-
-        var startIndex = FindLeadingBoundaryChildIndex(body);
-        var endIndex = FindTrailingBoundaryChildIndex(body);
-        if (startIndex < 0 || endIndex < startIndex)
-        {
-            return;
-        }
-
-        if (TryGetBoundaryRequirement(body.Child(startIndex).Kind, out var startBoundary))
-        {
-            leadingBoundary = startBoundary;
-        }
-
-        if (TryGetBoundaryRequirement(body.Child(endIndex).Kind, out var endBoundary))
-        {
-            trailingBoundary = endBoundary;
-        }
-    }
-
-    private static bool TryGetBoundaryRequirement(Utf8TreeNodeKind kind, out Utf8BoundaryRequirement requirement)
-    {
-        requirement = kind switch
-        {
-            Utf8TreeNodeKind.Boundary => Utf8BoundaryRequirement.Boundary,
-            Utf8TreeNodeKind.NonBoundary => Utf8BoundaryRequirement.NonBoundary,
-            _ => Utf8BoundaryRequirement.None,
-        };
-
-        return requirement != Utf8BoundaryRequirement.None;
-    }
-
-    private static int FindLeadingBoundaryChildIndex(Utf8TreeNode node)
-    {
-        for (var i = 0; i < node.ChildCount; i++)
-        {
-            var kind = node.Child(i).Kind;
-            if (kind is Utf8TreeNodeKind.Boundary or Utf8TreeNodeKind.NonBoundary)
-            {
-                return i;
-            }
-
+            var kind = body.Child(start).Kind;
+            firstBoundary = GetBoundaryRequirement(kind);
+            if (firstBoundary != Utf8BoundaryRequirement.None) break;
             if (kind is not Utf8TreeNodeKind.Bol and
                 not Utf8TreeNodeKind.Eol and
                 not Utf8TreeNodeKind.Beginning and
                 not Utf8TreeNodeKind.Start)
             {
-                break;
+                return;
             }
         }
 
-        return -1;
-    }
-
-    private static int FindTrailingBoundaryChildIndex(Utf8TreeNode node)
-    {
-        for (var i = node.ChildCount - 1; i >= 0; i--)
+        for (var end = count - 1; end >= start; end--)
         {
-            var kind = node.Child(i).Kind;
-            if (kind is Utf8TreeNodeKind.Boundary or Utf8TreeNodeKind.NonBoundary)
+            var kind = body.Child(end).Kind;
+            var lastBoundary = GetBoundaryRequirement(kind);
+            if (lastBoundary != Utf8BoundaryRequirement.None)
             {
-                return i;
+                leadingBoundary = firstBoundary;
+                trailingBoundary = lastBoundary;
+                return;
             }
-
             if (kind is not Utf8TreeNodeKind.Bol and
                 not Utf8TreeNodeKind.Eol and
                 not Utf8TreeNodeKind.End and
                 not Utf8TreeNodeKind.EndZ)
             {
-                break;
+                return;
             }
         }
-
-        return -1;
     }
+
+    private static Utf8BoundaryRequirement GetBoundaryRequirement(Utf8TreeNodeKind kind) => kind switch
+    {
+        Utf8TreeNodeKind.Boundary => Utf8BoundaryRequirement.Boundary,
+        Utf8TreeNodeKind.NonBoundary => Utf8BoundaryRequirement.NonBoundary,
+        _ => Utf8BoundaryRequirement.None,
+    };
 
     private static bool TrySelectTrailingFixedLengthAnchor(Utf8TreeNode root,
         Utf8OwnedFindOptimizations.ByteWidth width, out Utf8SearchKind kind)
