@@ -36,7 +36,7 @@ public sealed class Utf8TreeObjectAdmissionTests
                 isCompactFoldedUtf8Run: true),
             _ => Utf8TreeNode.CreateSourceAsciiLiteral(RegexOptions.CultureInvariant, "xword!", 1, 4)
         };
-        var loan = CompleteLoan(typeof(Utf8TreeNode), 11);
+        var loan = CompleteLoan(typeof(Utf8TreeNode), 8);
         Assert.Equal(128ul, loan);
         var maximum = kind == Utf8ResourceLimitKind.ConstructionBytes ? loan : 2;
         foreach (var cutoff in new[] { 0ul, 1ul, maximum - 1, maximum, maximum + 1 }.Distinct())

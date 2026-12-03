@@ -6,9 +6,18 @@ namespace Lokad.Utf8Regex.Internal.FrontEnd;
 // or per-node runtime parity facts.
 internal sealed class Utf8TreeNode
 {
+    [Flags]
+    private enum Traits : byte
+    {
+        None = 0,
+        MatchCaseInsensitive = 1,
+        CompactFoldedUtf8Run = 2,
+        SourceAsciiLiteral = 4,
+        UnboundedRepeat = 8,
+    }
+
     private readonly record struct ConstructionState(object? Children,
-        Utf8TreeNodeKind Kind, RegexOptions Options, bool MatchCaseInsensitive, bool IsCompactFoldedUtf8Run,
-        bool IsSourceAsciiLiteral, object? Payload, char Ch, int M, int N, bool IsUnboundedRepeat);
+        Utf8TreeNodeKind Kind, RegexOptions Options, Traits NodeTraits, object? Payload, char Ch, int M, int N);
 
     public object? Children;
 
@@ -17,50 +26,50 @@ internal sealed class Utf8TreeNode
         Children = state.Children;
         Kind = state.Kind;
         Options = state.Options;
-        MatchCaseInsensitive = state.MatchCaseInsensitive;
-        IsCompactFoldedUtf8Run = state.IsCompactFoldedUtf8Run;
-        IsSourceAsciiLiteral = state.IsSourceAsciiLiteral;
+        _traits = state.NodeTraits;
         _payload = state.Payload;
         Ch = state.Ch;
         M = state.M;
         N = state.N;
-        IsUnboundedRepeat = state.IsUnboundedRepeat;
     }
 
     internal static Utf8TreeNode Create(Utf8TreeNodeKind kind, RegexOptions options) =>
-        Create(kind, options, '\0', null, 0, 0, null, (options & RegexOptions.IgnoreCase) != 0);
+        CreatePayload(kind, options, '\0', null, 0, 0, null, LexicalTraits(options));
 
     internal static Utf8TreeNode Create(Utf8TreeNodeKind kind, RegexOptions options, char ch) =>
-        Create(kind, options, ch, null, 0, 0, null, (options & RegexOptions.IgnoreCase) != 0);
+        CreatePayload(kind, options, ch, null, 0, 0, null, LexicalTraits(options));
 
     internal static Utf8TreeNode Create(Utf8TreeNodeKind kind, RegexOptions options, string? str) =>
-        Create(kind, options, '\0', str, 0, 0, null, (options & RegexOptions.IgnoreCase) != 0);
+        CreatePayload(kind, options, '\0', str, 0, 0, null, LexicalTraits(options));
 
     internal static Utf8TreeNode Create(Utf8TreeNodeKind kind, RegexOptions options, Utf8ScalarClass scalarClass) =>
-        CreatePayload(kind, options, '\0', scalarClass.Payload, 0, 0, null, (options & RegexOptions.IgnoreCase) != 0);
+        CreatePayload(kind, options, '\0', scalarClass.Payload, 0, 0, null, LexicalTraits(options));
 
     internal static Utf8TreeNode CreateUtf8Literal(RegexOptions options, byte[] literal, bool isCompactFoldedUtf8Run = false) =>
         CreatePayload(Utf8TreeNodeKind.Multi, options & ~RegexOptions.IgnoreCase, '\0', literal, 0, 0, null,
-            (options & RegexOptions.IgnoreCase) != 0, isCompactFoldedUtf8Run);
+            LexicalTraits(options) | (isCompactFoldedUtf8Run ? Traits.CompactFoldedUtf8Run : Traits.None));
 
     // The parser already checked this entire ASCII run. Reuse the two
     // otherwise unused operands of Multi to address the immutable source.
     internal static Utf8TreeNode CreateSourceAsciiLiteral(RegexOptions options, string source, int start, int length) =>
-        CreatePayload(Utf8TreeNodeKind.Multi, options, '\0', source, start, length, null, false, isSourceAsciiLiteral: true);
+        CreatePayload(Utf8TreeNodeKind.Multi, options, '\0', source, start, length, null, Traits.SourceAsciiLiteral);
 
     internal static Utf8TreeNode Create(Utf8TreeNodeKind kind, RegexOptions options, int m, int n) =>
-        Create(kind, options, '\0', null, m, n, null, (options & RegexOptions.IgnoreCase) != 0);
+        CreatePayload(kind, options, '\0', null, m, n, null, LexicalTraits(options));
+
+    private static Traits LexicalTraits(RegexOptions options) =>
+        (options & RegexOptions.IgnoreCase) != 0 ? Traits.MatchCaseInsensitive : Traits.None;
 
     // Strings and children are borrowed here; their separate acquisition loans
     // are charged by their producers. The complete node and its retaining root
     // are admitted before the only constructor can run.
     internal static Utf8TreeNode Create(Utf8TreeNodeKind kind, RegexOptions options, char ch,
         string? str, int m, int n, object? children, bool matchCaseInsensitive)
-        => CreatePayload(kind, options, ch, str, m, n, children, matchCaseInsensitive);
+        => CreatePayload(kind, options, ch, str, m, n, children,
+            matchCaseInsensitive ? Traits.MatchCaseInsensitive : Traits.None);
 
     private static Utf8TreeNode CreatePayload(Utf8TreeNodeKind kind, RegexOptions options, char ch,
-        object? payload, int m, int n, object? children, bool matchCaseInsensitive,
-        bool isCompactFoldedUtf8Run = false, bool isSourceAsciiLiteral = false)
+        object? payload, int m, int n, object? children, Traits traits)
     {
         // The parser owns rollback for the tree. Admit the node before
         // construction and refund its charge if acquisition fails.
@@ -72,8 +81,8 @@ internal sealed class Utf8TreeNode
         budget.ReserveBytes(bytes);
         try
         {
-            var node = new Utf8TreeNode(new ConstructionState(children, kind, options,
-                matchCaseInsensitive, isCompactFoldedUtf8Run, isSourceAsciiLiteral, payload, ch, m, n, n == int.MaxValue));
+            if (n == int.MaxValue) traits |= Traits.UnboundedRepeat;
+            var node = new Utf8TreeNode(new ConstructionState(children, kind, options, traits, payload, ch, m, n));
             scope?.Complete();
             return node;
         }
@@ -84,11 +93,18 @@ internal sealed class Utf8TreeNode
 
     public RegexOptions Options { get; }
 
+    private Traits _traits;
+
     // Execution retains the lexical fold flag even when structural analysis
     // consumes a partially expanded set and clears IgnoreCase on that node.
-    internal bool MatchCaseInsensitive { get; set; }
-    internal bool IsCompactFoldedUtf8Run { get; }
-    internal bool IsSourceAsciiLiteral { get; }
+    internal bool MatchCaseInsensitive
+    {
+        get => (_traits & Traits.MatchCaseInsensitive) != 0;
+        set => _traits = value ? _traits | Traits.MatchCaseInsensitive : _traits & ~Traits.MatchCaseInsensitive;
+    }
+
+    internal bool IsCompactFoldedUtf8Run => (_traits & Traits.CompactFoldedUtf8Run) != 0;
+    internal bool IsSourceAsciiLiteral => (_traits & Traits.SourceAsciiLiteral) != 0;
 
     private object? _payload;
     // Only unresolved numeric references and their repeat wrappers need an
@@ -134,7 +150,11 @@ internal sealed class Utf8TreeNode
     // Bound-only factories retain their internal int.MaxValue convention. The
     // parser records the actual grammar distinction before publishing a repeat;
     // numeric/octal fixups must copy this fact along with M/N.
-    internal bool IsUnboundedRepeat { get; set; }
+    internal bool IsUnboundedRepeat
+    {
+        get => (_traits & Traits.UnboundedRepeat) != 0;
+        set => _traits = value ? _traits | Traits.UnboundedRepeat : _traits & ~Traits.UnboundedRepeat;
+    }
 
     public int ChildCount => Children switch
     {
