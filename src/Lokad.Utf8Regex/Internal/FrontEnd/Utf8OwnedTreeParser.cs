@@ -326,7 +326,7 @@ internal static class Utf8OwnedTreeParser
 
                     if (depth == 0)
                     {
-                        var childCount = frame.Nodes?.Count ?? (frame.SecondNode is not null ? 2 : frame.FirstNode is not null ? 1 : 0);
+                        var childCount = frame.Nodes?.Count ?? frame.ConcatenationCount;
                         state.Depth0Atom = childCount + (run.Length > 0 ? 1 : 0);
                     }
 
@@ -639,20 +639,25 @@ internal static class Utf8OwnedTreeParser
             if (frame.SecondNode is { } second)
             {
                 var first = frame.FirstNode!;
-                // A fixed pair needs no growable builder when finalization
+                var third = frame.ThirdNode;
+                var fourth = frame.FourthNode;
+                // A short sequence needs no growable builder when finalization
                 // can rewrite its children without changing their extent.
-                if (IsSurvivingSetRepeat(first) && IsMergeableLiteral(second) ||
-                    IsSurvivingSetRepeat(second) && IsMergeableLiteral(first) ||
-                    !state.HasNumericFixups && KeepsPairSlot(first) && KeepsPairSlot(second) &&
-                    !(IsMergeableLiteral(first) && IsMergeableLiteral(second)))
+                if (third is null && (IsSurvivingSetRepeat(first) && IsMergeableLiteral(second) ||
+                        IsSurvivingSetRepeat(second) && IsMergeableLiteral(first)) ||
+                    !state.HasNumericFixups && KeepsConcatenationSlot(first, null) && KeepsConcatenationSlot(second, first) &&
+                    (third is null || KeepsConcatenationSlot(third, second)) &&
+                    (fourth is null || KeepsConcatenationSlot(fourth, third)))
                 {
-                    var pair = state.Storage.Allocate<Utf8TreeNode>(2);
-                    pair[0] = first;
-                    pair[1] = second;
-                    context.Complete(CreateComposite(Utf8TreeNodeKind.Concatenate, frame.EntryOptions, pair, ref state));
+                    var sequence = state.Storage.Allocate<Utf8TreeNode>(frame.ConcatenationCount);
+                    sequence[0] = first;
+                    sequence[1] = second;
+                    if (third is not null) sequence[2] = third;
+                    if (fourth is not null) sequence[3] = fourth;
+                    context.Complete(CreateComposite(Utf8TreeNodeKind.Concatenate, frame.EntryOptions, sequence, ref state));
                     return false;
                 }
-                frame.Nodes = StartConcatenationChildren(state.Storage, ref frame, 2);
+                frame.Nodes = StartConcatenationChildren(state.Storage, ref frame, frame.ConcatenationCount);
             }
             var node = frame.Nodes is { } children
                 ? CreateComposite(Utf8TreeNodeKind.Concatenate, frame.EntryOptions, children, ref state)
@@ -663,8 +668,9 @@ internal static class Utf8OwnedTreeParser
             static bool IsSurvivingSetRepeat(Utf8TreeNode node) =>
                 node is { Kind: Utf8TreeNodeKind.Setloop or Utf8TreeNodeKind.Setlazy, N: > 0 };
 
-            static bool KeepsPairSlot(Utf8TreeNode node) =>
-                node.Kind is not (Utf8TreeNodeKind.Empty or Utf8TreeNodeKind.Concatenate) && !IsDiscardedLoop(node);
+            static bool KeepsConcatenationSlot(Utf8TreeNode node, Utf8TreeNode? previous) =>
+                node.Kind is not (Utf8TreeNodeKind.Empty or Utf8TreeNodeKind.Concatenate) && !IsDiscardedLoop(node) &&
+                (previous is null || !IsMergeableLiteral(node) || !IsMergeableLiteral(previous));
         }
 
         static bool AppendNumericReference(ref ParserState state, ref OwnedParseFrame frame, ref OwnedLiteralRun run, char head)
@@ -726,7 +732,8 @@ internal static class Utf8OwnedTreeParser
 
             // A completed literal, class repeat, literal sequence has no
             // adjacent runs to merge, empty child to remove, or reference to fix up.
-            if (final && frame.SecondNode is { Kind: Utf8TreeNodeKind.Setloop or Utf8TreeNodeKind.Setlazy, N: > 0 }
+            if (frame.ThirdNode is null && final &&
+                frame.SecondNode is { Kind: Utf8TreeNodeKind.Setloop or Utf8TreeNodeKind.Setlazy, N: > 0 }
                 && IsMergeableLiteral(frame.FirstNode) && IsMergeableLiteral(child))
             {
                 var finished = storage.Allocate<Utf8TreeNode>(3);
@@ -738,9 +745,18 @@ internal static class Utf8OwnedTreeParser
                 return;
             }
 
-            // A final third child needs no spare slot. Keep the mutable
-            // buffer for fixups and let finalization transfer its array.
-            frame.Nodes = StartConcatenationChildren(storage, ref frame, final ? 3 : 4);
+            if (frame.ThirdNode is null)
+            {
+                frame.ThirdNode = child;
+                return;
+            }
+            if (frame.FourthNode is null)
+            {
+                frame.FourthNode = child;
+                return;
+            }
+
+            frame.Nodes = StartConcatenationChildren(storage, ref frame, final ? 5 : 8);
             frame.Nodes.Add(child);
         }
 
@@ -751,8 +767,12 @@ internal static class Utf8OwnedTreeParser
             children.EnsureCapacity(capacity);
             children.Add(frame.FirstNode!);
             children.Add(frame.SecondNode!);
+            if (frame.ThirdNode is { } third) children.Add(third);
+            if (frame.FourthNode is { } fourth) children.Add(fourth);
             frame.FirstNode = null;
             frame.SecondNode = null;
+            frame.ThirdNode = null;
+            frame.FourthNode = null;
             return children;
         }
 
@@ -2604,10 +2624,12 @@ internal static class Utf8OwnedTreeParser
                 budget.Checkpoint();
                 ref var frame = ref FinalizationFrames.Peek(ref frames);
                 var current = frame.Node;
-                // A fixed pair can still contain a subtree that must be
-                // finalized. The three-term array already contains terminals.
+                // Published sequences can still contain subtrees that need
+                // finalization. Only skip the traversal for terminal leaves.
                 var settledConcat = current is { Kind: Utf8TreeNodeKind.Concatenate, Children: Utf8TreeNode[] terms } &&
-                    (terms.Length != 2 || terms is [{ Children: null }, { Children: null }]);
+                    terms is [{ Children: null }, { Children: null }] or
+                        [{ Children: null }, { Children: null }, { Children: null }] or
+                        [{ Children: null }, { Children: null }, { Children: null }, { Children: null }];
                 if (!settledConcat && frame.NextChild == 0 && current is
                     { Kind: Utf8TreeNodeKind.Concatenate, Children: Utf8ConstructionBuffer<Utf8TreeNode> children } &&
                     IsSettledConcatenation(children.Span))
@@ -3820,10 +3842,12 @@ internal static class Utf8OwnedTreeParser
         internal Utf8TreeNodeKind Kind;
         internal bool YesIsEmpty, ClosesGroup;
         internal string? Name, GroupReference;
-        // A concatenation holds two children before spilling to Nodes.
-        // A conditional keeps its expression and yes branch in the same slots.
-        internal Utf8TreeNode? FirstNode, SecondNode;
+        // A concatenation holds four children before spilling to Nodes.
+        // A conditional keeps its expression and yes branch in the first two slots.
+        internal Utf8TreeNode? FirstNode, SecondNode, ThirdNode, FourthNode;
         internal Utf8ConstructionBuffer<Utf8TreeNode>? Nodes;
+        internal readonly int ConcatenationCount => FourthNode is not null ? 4 : ThirdNode is not null ? 3 :
+            SecondNode is not null ? 2 : FirstNode is not null ? 1 : 0;
     }
 
     private ref struct OwnedParseContext
