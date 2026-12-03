@@ -15,6 +15,7 @@ public sealed class Utf8ParserLexicalStorageAdmissionTests
     {
         yield return ["", Options];
         yield return ["café😀", Options];
+        yield return ["(?im)(?-m)😀z", Options];
         yield return ["ab😀{2}z", Options];
         yield return ["(?:a|bc|😀){1,3}z", Options];
         yield return ["(?<x>ab)(?<90000>😀)\\k<x>", Options];
@@ -242,60 +243,6 @@ public sealed class Utf8ParserLexicalStorageAdmissionTests
         using (var discarded = Utf8ConstructionScope.Enter()) Create("a", Options);
         Assert.True(owner.Budget.DiagnosticCheckpoints > spent);
         AssertParent(owner.Budget, checkpoint, parent);
-    }
-
-    [Fact]
-    public void LeadingOptionsReturnASourceOffsetWithNoByteHeadroom()
-    {
-        const string pattern = "(?im)(?-m)😀z";
-        using var owner = new Utf8ConstructionScope(0, 0, ulong.MaxValue);
-        var options = Options;
-        var offset = Utf8OwnedOptionPrelude.ConsumeLeadingGlobalOptions(new(pattern), ref options);
-        Assert.True(pattern.AsSpan(offset).SequenceEqual("😀z"));
-        Assert.Equal(Options | RegexOptions.IgnoreCase, options);
-        Assert.Equal(0, Utf8OwnedOptionPrelude.ConsumeLeadingGlobalOptions(new("abc"), ref options));
-        Assert.Equal(0ul, owner.Budget.PeakBytes);
-    }
-
-    [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public void EveryOptionWorkCutoffAndInterruptionPreservesParentAndRefOptions(bool timeout)
-    {
-        using var checkpointObservation = global::Lokad.Utf8Regex.Internal.Diagnostics.Utf8SearchDiagnosticsSession.Start();
-        const string pattern = "(?im)(?-m)😀z";
-        ulong work;
-        var checkpoints = 0;
-        using (var measured = Utf8ConstructionScope.Enter())
-        {
-            measured.Budget.CheckpointHook = () => checkpoints++;
-            var options = Options;
-            _ = Utf8OwnedOptionPrelude.ConsumeLeadingGlobalOptions(new(pattern), ref options);
-            work = measured.Budget.DiagnosticCheckpoints;
-        }
-        for (var target = 1; target <= checkpoints; target++)
-        {
-            using var owner = Utf8ConstructionScope.Enter();
-            var parent = owner.Budget.AllocateObject(17, static value => new ParentValue(value));
-            var checkpoint = owner.Budget.ReservedBytes;
-            using var cancellation = new CancellationTokenSource();
-            long ticks = 0;
-            using var clock = Utf8ExecutionDeadline.UseClockForDiagnostics(() => ticks);
-            owner.Budget.Deadline = Utf8ExecutionDeadline.Start(TimeSpan.FromSeconds(30));
-            owner.Budget.CancellationToken = cancellation.Token;
-            var current = 0;
-            owner.Budget.CheckpointHook = () =>
-            {
-                if (++current != target) return;
-                if (timeout) ticks = 30000; else cancellation.Cancel();
-            };
-            var options = Options;
-            var failure = Record.Exception(() => Utf8OwnedOptionPrelude.ConsumeLeadingGlobalOptions(new(pattern), ref options));
-            if (timeout) Assert.IsType<Utf8ExecutionDeadlineExpiredException>(failure);
-            else Assert.Equal(cancellation.Token, Assert.IsType<OperationCanceledException>(failure).CancellationToken);
-            Assert.Equal(Options, options);
-            AssertParent(owner.Budget, checkpoint, parent);
-        }
     }
 
     [Theory]

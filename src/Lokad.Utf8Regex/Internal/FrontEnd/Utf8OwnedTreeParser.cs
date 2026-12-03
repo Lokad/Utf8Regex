@@ -27,8 +27,14 @@ internal static class Utf8OwnedTreeParser
 
     internal static Utf8OwnedRegexTree? TryParse(Utf8ConstructionPattern pattern, RegexOptions options,
         out Utf8PatternDiagnostic diagnostic, Utf8ConstructionBudget? budget = null)
+        => TryParse(pattern, options, out diagnostic, out _, budget);
+
+    internal static Utf8OwnedRegexTree? TryParse(Utf8ConstructionPattern pattern, RegexOptions options,
+        out Utf8PatternDiagnostic diagnostic, out (int Offset, RegexOptions Options) leadingOptions,
+        Utf8ConstructionBudget? budget = null)
     {
         diagnostic = default;
+        leadingOptions = (0, options);
         // Front-end analysis aborts on a syntax failure. Standalone callers
         // can recover from a failed parse, so they keep their own rollback.
         using var construction = budget is null ? Utf8ConstructionScope.Enter() : null;
@@ -180,6 +186,7 @@ internal static class Utf8OwnedTreeParser
             var culture = state.ConstructionCulture;
             var result = Utf8OwnedRegexTree.Create(root, treeOptions, culture, captureCatalog,
                 state.UsesLiteralClassBracketSyntax, state.UsesIgnoreCase, features, literalEligibility);
+            leadingOptions = state.LeadingGlobalOptions;
             storage.Complete();
             construction?.Complete();
             return result;
@@ -2895,8 +2902,9 @@ internal static class Utf8OwnedTreeParser
 
         static bool TryTakeToggle(ref ParserState state, int depth)
         {
+            var start = state.Position;
             state.Position += 2;
-            ParseOptionCluster(ref state, out var on, out var off);
+            ParseOptionCluster(ref state, out var on, out var off, out var nativeSpelling);
 
             if (state.AtEnd || state.Pattern[state.Position] != ')')
             {
@@ -2908,6 +2916,10 @@ internal static class Utf8OwnedTreeParser
             if (depth == 0 && state.Depth0Branch == 0 && state.Depth0Atom == 0)
             {
                 state.TreeSeen = (state.TreeSeen | on) & ~off;
+                // Native analysis consumes adjacent lowercase option groups.
+                // All valid spellings still update the parser's lexical options.
+                if (start == state.LeadingGlobalOptions.Offset && nativeSpelling && (on | off) != RegexOptions.None)
+                    state.LeadingGlobalOptions = (state.Position, state.Options);
             }
 
             return true;
@@ -2918,7 +2930,7 @@ internal static class Utf8OwnedTreeParser
             scoped = state.Options;
             scopeOn = RegexOptions.None;
             scopeOff = RegexOptions.None;
-            ParseOptionCluster(ref state, out scopeOn, out scopeOff);
+            ParseOptionCluster(ref state, out scopeOn, out scopeOff, out _);
             if (state.AtEnd || state.Pattern[state.Position] != ':')
             {
                 return false;
@@ -2928,10 +2940,12 @@ internal static class Utf8OwnedTreeParser
 
             return true;
         }
-        static void ParseOptionCluster(ref ParserState state, out RegexOptions on, out RegexOptions off)
+        static void ParseOptionCluster(ref ParserState state, out RegexOptions on, out RegexOptions off,
+            out bool nativeSpelling)
         {
             on = RegexOptions.None;
             off = RegexOptions.None;
+            nativeSpelling = true;
             var negate = false;
             while (!state.AtEnd)
             {
@@ -2945,6 +2959,7 @@ internal static class Utf8OwnedTreeParser
                     else { on |= flag; off &= ~flag; }
                 }
                 else break;
+                nativeSpelling &= character is '-' or >= 'a' and <= 'z';
                 state.Position++;
             }
         }
@@ -3847,6 +3862,7 @@ internal static class Utf8OwnedTreeParser
         public Utf8ConstructionMap<int, int>? CapturePositions;
         public bool IgnoreNextUnnamedGroup;
         public RegexOptions TreeSeen;
+        public (int Offset, RegexOptions Options) LeadingGlobalOptions;
         public int Depth0Branch;
         public int Depth0Atom;
         public RegexOptions LeadingContribution;
@@ -3873,7 +3889,9 @@ internal static class Utf8OwnedTreeParser
             Storage = storage;
             Pattern = pattern;
             Options = options;
-            ConstructionCulture = Utf8OwnedOptionPrelude.GetTargetCulture(options);
+            ConstructionCulture = (options & RegexOptions.CultureInvariant) != 0
+                ? CultureInfo.InvariantCulture
+                : CultureInfo.CurrentCulture;
             CaseBehavior = Utf8SliceCaseEquivalences.GetBehavior(ConstructionCulture, options);
             Position = 0;
             Groups = 0;
@@ -3881,6 +3899,7 @@ internal static class Utf8OwnedTreeParser
             CapturePositions = null;
             IgnoreNextUnnamedGroup = false;
             TreeSeen = RegexOptions.None;
+            LeadingGlobalOptions = (0, options);
             Depth0Branch = 0;
             Depth0Atom = 0;
             LeadingContribution = RegexOptions.None;

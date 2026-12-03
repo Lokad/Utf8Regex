@@ -41,9 +41,8 @@ internal static class Utf8FrontEnd
     private static Utf8RegexAnalysis Analyze(Utf8ConstructionPattern pattern, RegexOptions options,
         Utf8ConstructionBudget budget, bool deferFallbackSearch = false)
     {
-        var effectiveOptions = options;
-        var consumedOptions = Utf8OwnedOptionPrelude.ConsumeLeadingGlobalOptions(pattern, ref effectiveOptions);
-        var runtimeTree = Utf8OwnedTreeParser.TryParse(pattern, options, out var diagnostic, budget);
+        budget.Checkpoint();
+        var runtimeTree = Utf8OwnedTreeParser.TryParse(pattern, options, out var diagnostic, out var leadingOptions, budget);
         if (diagnostic.IsSyntaxError) throw diagnostic.ToException();
         if ((options & RegexOptions.NonBacktracking) != 0 && runtimeTree is not null &&
             Utf8NonBacktrackingGrammar.FindUnsupportedConstruct(runtimeTree.Root) is { } unsupported)
@@ -51,8 +50,8 @@ internal static class Utf8FrontEnd
         var semanticRegex = new Utf8SemanticRegex(
             pattern.IsUtf8 ? null : pattern.Text,
             options,
-            pattern.IsUtf8 ? 0 : consumedOptions,
-            effectiveOptions,
+            pattern.IsUtf8 ? 0 : leadingOptions.Offset,
+            leadingOptions.Options,
             runtimeTree);
         return Utf8FrontEndAnalyzer.Analyze(semanticRegex, budget, deferFallbackSearch);
     }
