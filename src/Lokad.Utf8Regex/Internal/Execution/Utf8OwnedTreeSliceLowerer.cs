@@ -12,6 +12,7 @@ internal static class Utf8OwnedTreeSliceLowerer
 {
     internal const int MaxAsciiLiteralProbe = 2048;
     private const int MaxStreamedInstructionReservation = 64;
+    private const int StreamedCounterRepeatInstructions = 4;
 
     internal static (Utf8SliceAnchorKind Kind, bool Multiline)? GetAnchor(Utf8TreeNodeKind kind) => kind switch
     {
@@ -222,12 +223,25 @@ internal static class Utf8OwnedTreeSliceLowerer
         // the existing bounded shape walk, without scanning literal payloads.
         var instructions = 1;
         reservation = default;
+        if (body.IsLiteralClassRepeatSequence && !budget.HasActiveCheckpoint &&
+            body is { Kind: Utf8TreeNodeKind.Concatenate, Children: Utf8TreeNode[] terms })
+        {
+            // The parser already checked all three leaves. A single class
+            // cannot trigger the streamed reservation of three or more masks.
+            instructions += StreamedCounterRepeatInstructions + StreamedLiteralInstructions(terms[0]) +
+                StreamedLiteralInstructions(terms[2]);
+            if (instructions <= MaxStreamedInstructionReservation) reservation = (instructions, 0);
+            return true;
+        }
         if (body.Kind is not (Utf8TreeNodeKind.Concatenate or Utf8TreeNodeKind.Alternate or Utf8TreeNodeKind.Group)) return false;
         var remaining = 32;
         if (!CanStream(body, budget, 4, ref remaining, ref instructions, out var setMasks)) return false;
         if (instructions <= MaxStreamedInstructionReservation) reservation = (instructions, setMasks);
         return true;
     }
+
+    private static int StreamedLiteralInstructions(Utf8TreeNode node) => node.Kind == Utf8TreeNodeKind.One ? 1
+        : Math.Min(MaxStreamedInstructionReservation, node.LiteralUtf8?.Length ?? node.LiteralText.Length);
 
     private static bool CanStream(Utf8TreeNode node, Utf8ConstructionBudget budget, int depth, ref int remaining,
         ref int instructions, out int setMasks)
@@ -240,11 +254,10 @@ internal static class Utf8OwnedTreeSliceLowerer
             var count = node.Kind switch
             {
                 Utf8TreeNodeKind.Empty => 0,
-                Utf8TreeNodeKind.Multi => Math.Min(MaxStreamedInstructionReservation,
-                    node.LiteralUtf8?.Length ?? node.LiteralText.Length),
+                Utf8TreeNodeKind.One or Utf8TreeNodeKind.Multi => StreamedLiteralInstructions(node),
                 Utf8TreeNodeKind.Setloop or Utf8TreeNodeKind.Setlazy or
-                    Utf8TreeNodeKind.Oneloop or Utf8TreeNodeKind.Onelazy => 4,
-                Utf8TreeNodeKind.One or Utf8TreeNodeKind.Set or Utf8TreeNodeKind.Nothing or
+                    Utf8TreeNodeKind.Oneloop or Utf8TreeNodeKind.Onelazy => StreamedCounterRepeatInstructions,
+                Utf8TreeNodeKind.Set or Utf8TreeNodeKind.Nothing or
                     Utf8TreeNodeKind.Backreference or
                     Utf8TreeNodeKind.Beginning or Utf8TreeNodeKind.Bol or Utf8TreeNodeKind.End or Utf8TreeNodeKind.EndZ or
                     Utf8TreeNodeKind.Eol or Utf8TreeNodeKind.Start or Utf8TreeNodeKind.Boundary or Utf8TreeNodeKind.NonBoundary or

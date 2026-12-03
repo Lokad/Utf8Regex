@@ -36,6 +36,7 @@ internal sealed class Utf8ConstructionBudget
 
     internal ulong Maximum { get; }
     internal bool HasMemoryAllowance => _memoryAllowance is not null;
+    internal bool HasActiveCheckpoint => _checkpointRequired;
     internal ulong MaximumBytes { get; private set; }
     internal ulong Reserved { get; private set; }
     internal ulong Peak { get; private set; }

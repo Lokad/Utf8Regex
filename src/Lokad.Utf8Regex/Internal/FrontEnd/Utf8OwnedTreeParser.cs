@@ -737,9 +737,7 @@ internal static class Utf8OwnedTreeParser
                 finished[0] = frame.FirstNode;
                 finished[1] = frame.SecondNode;
                 finished[2] = child;
-                var node = Utf8TreeNode.Create(Utf8TreeNodeKind.Concatenate, frame.EntryOptions);
-                node.Children = finished;
-                frame.FirstNode = node;
+                frame.FirstNode = Utf8TreeNode.CreateLiteralClassRepeatSequence(frame.EntryOptions, finished);
                 frame.SecondNode = null;
                 return;
             }

@@ -14,6 +14,7 @@ internal sealed class Utf8TreeNode
         CompactFoldedUtf8Run = 2,
         SourceAsciiLiteral = 4,
         UnboundedRepeat = 8,
+        LiteralClassRepeatSequence = 16,
     }
 
     private readonly record struct ConstructionState(object? Children,
@@ -56,6 +57,10 @@ internal sealed class Utf8TreeNode
 
     internal static Utf8TreeNode Create(Utf8TreeNodeKind kind, RegexOptions options, int m, int n) =>
         CreatePayload(kind, options, '\0', null, m, n, null, LexicalTraits(options));
+
+    internal static Utf8TreeNode CreateLiteralClassRepeatSequence(RegexOptions options, Utf8TreeNode[] children) =>
+        CreatePayload(Utf8TreeNodeKind.Concatenate, options, '\0', null, 0, 0, children,
+            LexicalTraits(options) | Traits.LiteralClassRepeatSequence);
 
     private static Traits LexicalTraits(RegexOptions options) =>
         (options & RegexOptions.IgnoreCase) != 0 ? Traits.MatchCaseInsensitive : Traits.None;
@@ -113,6 +118,7 @@ internal sealed class Utf8TreeNode
 
     internal bool IsCompactFoldedUtf8Run => (_traits & Traits.CompactFoldedUtf8Run) != 0;
     internal bool IsSourceAsciiLiteral => (_traits & Traits.SourceAsciiLiteral) != 0;
+    internal bool IsLiteralClassRepeatSequence => (_traits & Traits.LiteralClassRepeatSequence) != 0;
 
     private object? _payload;
     // Only unresolved numeric references and their repeat wrappers need an
