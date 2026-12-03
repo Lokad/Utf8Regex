@@ -211,11 +211,11 @@ public sealed partial class Utf8Regex
 
     private static int GetWholeLiteralCaptureNumber(Utf8TreeNode? root)
     {
-        if (root is not { Kind: Utf8TreeNodeKind.Capture, ChildCount: 1 }) return 0;
+        if (root is null) return 0;
 
         using var owner = Utf8ConstructionScope.Enter();
         using var storage = Utf8ConstructionSession.Create(owner.Budget);
-        return TryGetWholeLiteralCaptureNumber(storage, root.Child(0), out var captureNumber)
+        return TryGetWholeLiteralCaptureNumber(storage, root, out var captureNumber)
             ? captureNumber
             : 0;
     }

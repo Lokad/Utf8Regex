@@ -14,7 +14,6 @@ public sealed class Utf8NativeEligibilityAdmissionTests
     private static Utf8TreeNode Node(Utf8TreeNodeKind kind, RegexOptions options, params Utf8TreeNode[] children)
     {
         var node = Utf8TreeNode.Create(kind, options);
-        if (kind == Utf8TreeNodeKind.Capture) { node.M = 0; node.N = -1; }
         foreach (var child in children) node.WithChild(child);
         return node;
     }
@@ -26,7 +25,7 @@ public sealed class Utf8NativeEligibilityAdmissionTests
     {
         var node = Utf8TreeNode.Create(Utf8TreeNodeKind.Multi, RegexOptions.None, "😀");
         for (var index = 0; index < depth; index++) node = Node(Utf8TreeNodeKind.Group, RegexOptions.None, node);
-        return Tree(Node(Utf8TreeNodeKind.Capture, RegexOptions.None, node));
+        return Tree(node);
     }
 
     [Theory]

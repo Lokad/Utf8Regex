@@ -65,7 +65,7 @@ public sealed class Utf8OwnedTreeContinuationTests
         // the admitted feature cursor and complete tree ownership.
         var tree = Utf8OwnedTreeParser.TryParse("(?<x>a|b)+c", RegexOptions.CultureInvariant);
         Assert.NotNull(tree);
-        var body = tree.Root.Child(0);
+        var body = tree.Root;
         for (var level = 0; level < depth; level++)
         {
             var parent = Utf8TreeNode.Create(kind, RegexOptions.CultureInvariant);
@@ -74,8 +74,9 @@ public sealed class Utf8OwnedTreeContinuationTests
             parent.Children = body;
             body = parent;
         }
-        tree.Root.Children = body;
-        AssertDeepTree(tree, depth);
+        var wrapped = Utf8OwnedRegexTree.Create(body, tree.Options, tree.Culture, tree.CaptureCatalog,
+            tree.UsesLiteralClassBracketSyntax, tree.UsesIgnoreCase, tree.Features, tree.LiteralEligibility);
+        AssertDeepTree(wrapped, depth);
     }
 
     [Theory]
@@ -91,7 +92,7 @@ public sealed class Utf8OwnedTreeContinuationTests
         var oracle = new Regex(pattern, options & ~RegexOptions.Compiled);
         Assert.Equal(oracle.GetGroupNames(), tree.CaptureCatalog!.GroupNames);
         Assert.Equal(oracle.GetGroupNumbers(), tree.CaptureCatalog!.GroupNumbers);
-        AssertDeepTree(tree, 3);
+        AssertDeepTree(tree, 2);
         var captures = new Stack<Utf8TreeNode>();
         captures.Push(tree.Root);
         var declarations = 0;
@@ -126,7 +127,7 @@ public sealed class Utf8OwnedTreeContinuationTests
             }
         }
         Assert.True(maximumDepth >= minimumDepth);
-        Assert.True(captures > 0);
+        Assert.Equal(tree.CaptureCatalog!.GroupNumbers.Length > 1, captures > 0);
     }
 
     public static IEnumerable<object[]> OwnedOperationCases()

@@ -168,12 +168,8 @@ internal static class Utf8OwnedTreeParser
                 (root, features, literalEligibility) = FinalizeTree(storage, root, pattern.IsUtf8, ref finalization);
             }
             finally { finalization.Dispose(); }
-            var tree = Utf8TreeNode.Create(Utf8TreeNodeKind.Capture, treeOptions & ~RegexOptions.IgnoreCase);
-            tree.M = 0;
-            tree.N = -1;
-            tree.Children = root;
             var culture = state.ConstructionCulture;
-            var result = Utf8OwnedRegexTree.Create(tree, treeOptions, culture, captureCatalog,
+            var result = Utf8OwnedRegexTree.Create(root, treeOptions, culture, captureCatalog,
                 state.UsesLiteralClassBracketSyntax, state.UsesIgnoreCase, features, literalEligibility);
             storage.Complete();
             construction?.Complete();

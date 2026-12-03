@@ -41,12 +41,10 @@ internal static class Utf8OwnedPrefixFamilies
         }
     }
 
-    private static byte[][]? FindCore(Utf8TreeNode root, RegexOptions options, Utf8ConstructionBudget budget)
+    private static byte[][]? FindCore(Utf8TreeNode body, RegexOptions options, Utf8ConstructionBudget budget)
     {
-        var singleCapture = root is { Kind: Utf8TreeNodeKind.Capture, ChildCount: 1 };
-        var body = singleCapture ? root.Child(0) : root;
         var topFold = (options & RegexOptions.IgnoreCase) != 0;
-        if (singleCapture && body is { Kind: Utf8TreeNodeKind.Alternate, ChildCount: > 0 } &&
+        if (body is { Kind: Utf8TreeNodeKind.Alternate, ChildCount: > 0 } &&
             body.Child(0) is { Kind: Utf8TreeNodeKind.Concatenate, ChildCount: > 0 } firstBranch &&
             IsStoppedClass(firstBranch.Child(0), limitUnfoldedProduct: !topFold))
         {
@@ -64,7 +62,7 @@ internal static class Utf8OwnedPrefixFamilies
             budget.Checkpoint();
             return null;
         }
-        if (singleCapture && body is { Kind: Utf8TreeNodeKind.Concatenate, ChildCount: > 0 })
+        if (body is { Kind: Utf8TreeNodeKind.Concatenate, ChildCount: > 0 })
         {
             var first = body.Child(0);
             if (IsStoppedClass(first, limitUnfoldedProduct: !topFold)) return FindStoppedPrefix(budget, null);
@@ -79,7 +77,7 @@ internal static class Utf8OwnedPrefixFamilies
             if (IsEmptyPrefix(first.Kind) && StartsWithStoppedClass(body, !topFold, budget))
                 return null;
         }
-        using var frames = Utf8ConstructionFrames<Frame>.Create(budget, new(root, -1, default, 0, null));
+        using var frames = Utf8ConstructionFrames<Frame>.Create(budget, new(body, -1, default, 0, null));
         using var parts = Utf8ConstructionBuffer<Part>.Create(budget);
         using var families = Utf8ConstructionBuffer<int>.Create(budget);
         parts.Add(default); // Empty pattern fragment, shared by every empty family.
@@ -88,7 +86,7 @@ internal static class Utf8OwnedPrefixFamilies
         var unrepresentable = false;
         try
         {
-            var unionRoot = root;
+            var unionRoot = body;
             while (Transparent(unionRoot) && unionRoot.ChildCount == 1)
             {
                 budget.Checkpoint();

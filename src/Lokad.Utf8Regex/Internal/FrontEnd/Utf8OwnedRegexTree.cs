@@ -40,6 +40,8 @@ internal sealed class Utf8OwnedRegexTree
         LiteralEligibility = state.LiteralEligibility;
     }
 
+    // The catalog represents the whole-match slot. The tree starts at the
+    // actual pattern, so its capture nodes represent written captures.
     public Utf8TreeNode Root { get; }
 
     public RegexOptions Options { get; }

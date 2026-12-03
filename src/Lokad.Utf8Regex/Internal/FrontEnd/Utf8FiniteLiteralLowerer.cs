@@ -31,13 +31,13 @@ internal static partial class Utf8FiniteLiteralLowerer
         RegexOptions options, out byte[][] literals)
     {
         literals = [];
-        if (semanticRegex.RuntimeTree?.Root is not { Kind: Utf8TreeNodeKind.Capture, ChildCount: 1 } root) return false;
+        if (semanticRegex.RuntimeTree?.Root is not { } root) return false;
         using var construction = Utf8ConstructionScope.Enter();
         using var storage = Utf8ConstructionSession.Create(construction.Budget);
         var preparation = construction.Budget.AllocateObject((MaxPreparationWork, MaxPreparationOutput),
             static state => new Utf8PreparationBudget(state.MaxPreparationWork, state.MaxPreparationOutput));
         var ignoreCase = (options & RegexOptions.IgnoreCase) != 0;
-        if (!TryLowerBranches(storage, root.Child(0), preparation, 0, ignoreCase, out var lowered) || lowered.Count == 0)
+        if (!TryLowerBranches(storage, root, preparation, 0, ignoreCase, out var lowered) || lowered.Count == 0)
             return false;
         var branches = storage.Allocate<AsciiPatternToken[]>(lowered.Count, false);
         for (var index = 0; index < lowered.Count; index++)

@@ -102,15 +102,15 @@ public sealed class Utf8PreparationFrameAdmissionTests
     }
 
     [Fact]
-    public void WidthOfFlatCapturedSequenceAdmitsThreeLevelsWithoutScratch()
+    public void WidthOfFlatSequenceAdmitsTwoLevelsWithoutScratch()
     {
         var root = Utf8OwnedTreeParser.TryParse(@"Sherlock\s+Holmes", RegexOptions.None)!.Root;
-        using var owner = new Utf8ConstructionScope(0, 0, 3);
+        using var owner = new Utf8ConstructionScope(0, 0, 2);
 
         var (width, fixedLiteral) = Utf8OwnedFindOptimizations.MeasureByteFacts(root);
         Assert.Equal(new Utf8OwnedFindOptimizations.ByteWidth(15, null), width);
         Assert.Equal(("Sherlock", 0), Utf8OwnedFindOptimizationsTests.ReadFixedLiteral(fixedLiteral));
-        Assert.Equal(3ul, owner.Budget.PeakDepth);
+        Assert.Equal(2ul, owner.Budget.PeakDepth);
         Assert.Equal(0ul, owner.Budget.Depth);
         Assert.Equal(0ul, owner.Budget.PeakBytes);
     }

@@ -81,8 +81,8 @@ internal static class Utf8NativeExecutionAnalyzer
             return TryCreateLiteralAnalyzedRegex(semanticRegex, features, executionPattern, executionOptions, out analyzedRegex);
         }
 
-        if (!hasExecutionPattern && semanticRegex.RuntimeTree is { Root.ChildCount: 1 } nativeTree &&
-            TryGetNativeLiteralBranch(nativeTree.Root.Child(0), executionOptions, out var nativeLiteral))
+        if (!hasExecutionPattern && semanticRegex.RuntimeTree is { } nativeTree &&
+            TryGetNativeLiteralBranch(nativeTree.Root, executionOptions, out var nativeLiteral))
         {
             return TryCreateLiteralAnalyzedRegex(semanticRegex, features, nativeLiteral, executionOptions, out analyzedRegex);
         }
@@ -92,8 +92,8 @@ internal static class Utf8NativeExecutionAnalyzer
         // and scoped folding; offsets/results retain the owned scalar program.
         if ((executionOptions & RegexOptions.NonBacktracking) != 0 &&
             (executionOptions & RegexOptions.IgnoreCase) == 0 &&
-            semanticRegex.RuntimeTree is { Root.ChildCount: 1 } literalTree &&
-            TryGetLiteralBranchUtf8(literalTree.Root.Child(0), out var wrappedLiteral))
+            semanticRegex.RuntimeTree is { } literalTree &&
+            TryGetLiteralBranchUtf8(literalTree.Root, out var wrappedLiteral))
         {
             return TryCreateLiteralAnalyzedRegex(semanticRegex, features, wrappedLiteral, executionOptions, out analyzedRegex);
         }
@@ -372,7 +372,7 @@ internal static class Utf8NativeExecutionAnalyzer
         Utf8SemanticRegex semanticRegex, out byte[] literal, out byte[] trailingLiteralUtf8)
     {
         literal = []; trailingLiteralUtf8 = [];
-        if (GetCaptureBody(semanticRegex) is not { } body || GetPositiveTailLookahead(body) is not { } lookahead)
+        if (semanticRegex.RuntimeTree?.Root is not { } body || GetPositiveTailLookahead(body) is not { } lookahead)
             return false;
 
         using var construction = Utf8ConstructionScope.Enter();
@@ -407,7 +407,7 @@ internal static class Utf8NativeExecutionAnalyzer
         Utf8SemanticRegex semanticRegex, RegexOptions executionOptions, out byte[][] alternateLiteralsUtf8, out byte[] trailingLiteralUtf8, out NativeExecutionKind executionKind, out Utf8SearchKind searchKind)
     {
         alternateLiteralsUtf8 = []; trailingLiteralUtf8 = []; executionKind = default; searchKind = default;
-        if (GetCaptureBody(semanticRegex) is not { ChildCount: 2 } body || GetPositiveTailLookahead(body) is not { } lookahead)
+        if (semanticRegex.RuntimeTree?.Root is not { ChildCount: 2 } body || GetPositiveTailLookahead(body) is not { } lookahead)
             return false;
 
         using var construction = Utf8ConstructionScope.Enter();
@@ -443,9 +443,6 @@ internal static class Utf8NativeExecutionAnalyzer
         owner.LeaveDepth();
         construction.Complete(); return true;
     }
-
-    private static Utf8TreeNode? GetCaptureBody(Utf8SemanticRegex semanticRegex) =>
-        semanticRegex.RuntimeTree?.Root is { Kind: Utf8TreeNodeKind.Capture, ChildCount: 1 } root ? root.Child(0) : null;
 
     private static Utf8TreeNode? GetPositiveTailLookahead(Utf8TreeNode body)
     {
@@ -571,7 +568,7 @@ internal static class Utf8NativeExecutionAnalyzer
         Utf8SemanticRegex semanticRegex, out byte[][] alternateLiteralsUtf8, out Utf8BoundaryRequirement leadingBoundary, out Utf8BoundaryRequirement trailingBoundary)
     {
         alternateLiteralsUtf8 = []; leadingBoundary = Utf8BoundaryRequirement.None; trailingBoundary = Utf8BoundaryRequirement.None;
-        if (GetCaptureBody(semanticRegex) is not { } body) return false;
+        if (semanticRegex.RuntimeTree?.Root is not { } body) return false;
 
         var leading = Utf8BoundaryRequirement.None;
         var trailing = Utf8BoundaryRequirement.None;
@@ -740,7 +737,7 @@ internal static class Utf8NativeExecutionAnalyzer
         literal = string.Empty;
         leadingBoundary = Utf8BoundaryRequirement.None;
         trailingBoundary = Utf8BoundaryRequirement.None;
-        if (GetCaptureBody(semanticRegex) is not { Kind: Utf8TreeNodeKind.Concatenate } body ||
+        if (semanticRegex.RuntimeTree?.Root is not { Kind: Utf8TreeNodeKind.Concatenate } body ||
             GetBoundaryWrappedAtom(body, out var leading, out var trailing) is not { } atom)
             return false;
 

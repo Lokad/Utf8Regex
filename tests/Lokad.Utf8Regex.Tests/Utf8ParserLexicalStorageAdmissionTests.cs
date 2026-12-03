@@ -41,7 +41,7 @@ public sealed class Utf8ParserLexicalStorageAdmissionTests
         using var owner = Utf8ConstructionScope.Enter();
         var tree = Utf8OwnedTreeParser.TryParse(pattern, RegexOptions.CultureInvariant);
         Assert.NotNull(tree);
-        var literal = tree.Root.Child(0).Str;
+        var literal = tree.Root.Str;
         Assert.Equal(pattern, literal);
         Assert.NotSame(pattern, literal);
         Assert.True(owner.Budget.ReservedBytes >= Utf8ConstructionBudget.StringBytes(literal.Length) + 128ul);
@@ -51,7 +51,7 @@ public sealed class Utf8ParserLexicalStorageAdmissionTests
     public void CompleteAsciiRunsBorrowTheExactSourceExtents()
     {
         var pattern = new string(@"Sherlock\s+Holmes".AsSpan());
-        var body = Create(pattern, Options).Root.Child(0);
+        var body = Create(pattern, Options).Root;
         Assert.Equal(3, body.ChildCount);
 
         Check(body.Child(0), "Sherlock");

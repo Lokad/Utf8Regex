@@ -166,9 +166,9 @@ internal static class Utf8OwnedTreeSliceLowerer
             proofCompilation = proofCompilation == Utf8BoundedProgramEmitter.Compilation.Tiered
                 ? Utf8BoundedProgramEmitter.Compilation.EagerOrTiered : Utf8BoundedProgramEmitter.Compilation.Eager;
         if ((options & (RegexOptions.RightToLeft | RegexOptions.NonBacktracking)) == 0 &&
-            GetStreamableBody(tree.Root, budget, out var reservation) is { } body)
+            CanStreamBody(tree.Root, budget, out var reservation))
         {
-            var flat = Utf8SliceLowerer.LowerOwnedBody(tree, body, reservation, options, catalog, caseBehavior,
+            var flat = Utf8SliceLowerer.LowerOwnedBody(tree, reservation, options, catalog, caseBehavior,
                 arena, proofCompilation, ref byteFacts);
             if (flat is not null) { arena.Complete(); construction?.Complete(); }
             return flat;
@@ -186,20 +186,18 @@ internal static class Utf8OwnedTreeSliceLowerer
         return program;
     }
 
-    private static Utf8TreeNode? GetStreamableBody(Utf8TreeNode root, Utf8ConstructionBudget budget,
+    private static bool CanStreamBody(Utf8TreeNode body, Utf8ConstructionBudget budget,
         out (int Instructions, int SetMasks) reservation)
     {
         // The last instruction is Accept. Collect the small capacity hint in
         // the existing bounded shape walk, without scanning literal payloads.
         var instructions = 1;
         reservation = default;
-        if (root is not { Kind: Utf8TreeNodeKind.Capture, M: 0, N: < 0, ChildCount: 1 }) return null;
-        var body = root.Child(0);
-        if (body.Kind is not (Utf8TreeNodeKind.Concatenate or Utf8TreeNodeKind.Alternate or Utf8TreeNodeKind.Group)) return null;
+        if (body.Kind is not (Utf8TreeNodeKind.Concatenate or Utf8TreeNodeKind.Alternate or Utf8TreeNodeKind.Group)) return false;
         var remaining = 32;
-        if (!CanStream(body, budget, 4, ref remaining, ref instructions, out var setMasks)) return null;
+        if (!CanStream(body, budget, 4, ref remaining, ref instructions, out var setMasks)) return false;
         if (instructions <= MaxStreamedInstructionReservation) reservation = (instructions, setMasks);
-        return body;
+        return true;
     }
 
     private static bool CanStream(Utf8TreeNode node, Utf8ConstructionBudget budget, int depth, ref int remaining,
@@ -340,13 +338,13 @@ internal static class Utf8OwnedTreeSliceLowerer
                 budget.Checkpoint();
                 if (measureWidth)
                     byteFacts.Observe(root, 0, new Utf8OwnedFindOptimizations.WidthAccumulator(root.Kind).Complete(root));
-                return ConvertNode(root, catalog, 0, null, null, false, arena, caseBehavior,
+                return ConvertNode(root, catalog, null, null, false, arena, caseBehavior,
                     ref hasBalancing, ref hasCaptureWritingLazyRange, emitRepeatBodyOnly);
             }
             finally { if (measureWidth) budget.LeaveDepth(); }
         }
 
-        // The root wrapper and a flat body can both resume from local frames.
+        // The body and its first compound child can resume from local frames.
         // Admit a buffer when a third compound node needs to suspend.
         var rootFrame = new ConversionFrame(root, measureWidth);
         ConversionFrame firstChild = default;
@@ -394,7 +392,7 @@ internal static class Utf8OwnedTreeSliceLowerer
                     }
 
                     budget.Checkpoint();
-                    lowered = ConvertNode(child, catalog, depth + 1, null, null, false, arena, caseBehavior,
+                    lowered = ConvertNode(child, catalog, null, null, false, arena, caseBehavior,
                         ref hasBalancing, ref hasCaptureWritingLazyRange);
                     captures = WritesCapture(child);
                     if (measureWidth)
@@ -407,7 +405,7 @@ internal static class Utf8OwnedTreeSliceLowerer
                 else
                 {
                     captures = frame.ChildWritesCaptures || WritesCapture(node);
-                    lowered = ConvertNode(node, catalog, depth, childCount == 1 ? singleChild : null,
+                    lowered = ConvertNode(node, catalog, childCount == 1 ? singleChild : null,
                         frame.Children, frame.ChildWritesCaptures, arena, caseBehavior, ref hasBalancing, ref hasCaptureWritingLazyRange);
                     if (measureWidth)
                     {
@@ -452,7 +450,7 @@ internal static class Utf8OwnedTreeSliceLowerer
 
         static bool WritesCapture(Utf8TreeNode node) => node.Kind == Utf8TreeNodeKind.Capture && (node.M > 0 || node.N >= 0);
 
-        static Utf8SliceNode? ConvertNode(Utf8TreeNode node, Utf8CaptureCatalog catalog, int depth,
+        static Utf8SliceNode? ConvertNode(Utf8TreeNode node, Utf8CaptureCatalog catalog,
             Utf8SliceNode? child, Utf8SliceNode[]? children, bool childWritesCaptures,
             Utf8ConstructionArena arena, Utf8ScalarCaseBehavior caseBehavior,
             ref bool hasBalancing, ref bool hasCaptureWritingLazyRange, bool emitRepeatBodyOnly = false)
@@ -570,7 +568,6 @@ internal static class Utf8OwnedTreeSliceLowerer
                         return new Utf8SliceNode.BalanceNode(popOrdinal - 1,
                             node.M < 0 ? -1 : catalog.OrdinalFromNumber(node.M) - 1, body);
                     }
-                    if (node.M == 0) return depth == 0 ? body : null;
                     var ordinal = catalog.OrdinalFromNumber(node.M);
                     return ordinal <= 0 ? null : new Utf8SliceNode.CaptureNode(ordinal - 1, body);
                 case Utf8TreeNodeKind.Backreference:

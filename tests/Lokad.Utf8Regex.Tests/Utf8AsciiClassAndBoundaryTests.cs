@@ -206,7 +206,7 @@ public sealed class Utf8AsciiClassAndBoundaryTests
     {
         var tree = Utf8OwnedTreeParser.TryParse(pattern, options);
         Assert.NotNull(tree);
-        var scalarClass = tree.Root.Child(0).ScalarClass;
+        var scalarClass = tree.Root.ScalarClass;
         Assert.NotNull(scalarClass);
         Assert.True(Utf8ScalarAsciiProjector.TryCreateToken(scalarClass, out var token));
         return token;

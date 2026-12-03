@@ -162,7 +162,7 @@ public sealed class Utf8OwnedTreeUtf8Tests
         var input = Encoding.UTF8.GetBytes(pattern);
         var tree = Utf8OwnedTreeParser.TryParse(input, RegexOptions.CultureInvariant, out _);
         Assert.NotNull(tree);
-        var literal = tree.Root.Child(0);
+        var literal = tree.Root;
         Assert.Equal(Utf8TreeNodeKind.Multi, literal.Kind);
         Assert.Null(literal.Str);
         var expected = Encoding.UTF8.GetBytes(pattern.Replace("{1}", "", StringComparison.Ordinal));

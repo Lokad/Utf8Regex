@@ -36,10 +36,11 @@ public sealed class Utf8OwnedSearchContinuationTests
     {
         var tree = Utf8OwnedTreeParser.TryParse(pattern, options);
         Assert.NotNull(tree);
-        var body = tree.Root.Child(0);
+        var body = tree.Root;
         for (var index = 0; index < depth; index++) body = Parent(kind, body);
-        tree.Root.Children = body;
-        return new Utf8SemanticRegex(pattern, options, 0, options, tree);
+        var wrapped = Utf8OwnedRegexTree.Create(body, tree.Options, tree.Culture, tree.CaptureCatalog,
+            tree.UsesLiteralClassBracketSyntax, tree.UsesIgnoreCase, tree.Features, tree.LiteralEligibility);
+        return new Utf8SemanticRegex(pattern, options, 0, options, wrapped);
     }
 
     private static string Snapshot(Utf8SearchFacts facts) => JsonSerializer.Serialize(new

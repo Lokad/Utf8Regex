@@ -62,8 +62,7 @@ internal static class Utf8SliceParser
                         Utf8TreeNodeKind.Bol or Utf8TreeNodeKind.Eol or Utf8TreeNodeKind.Beginning or Utf8TreeNodeKind.EndZ or Utf8TreeNodeKind.End or
                         Utf8TreeNodeKind.Boundary or Utf8TreeNodeKind.NonBoundary or Utf8TreeNodeKind.ECMABoundary or Utf8TreeNodeKind.NonECMABoundary))
                         return false;
-                    if (node.Kind == Utf8TreeNodeKind.Capture &&
-                        (node.N >= 0 || node.M == 0 && !ReferenceEquals(node, tree.Root))) return false;
+                    if (node.Kind == Utf8TreeNodeKind.Capture && (node.N >= 0 || node.M == 0)) return false;
                     if (node.Kind == Utf8TreeNodeKind.Set && node.ScalarClass is null ||
                         node.Kind == Utf8TreeNodeKind.Multi && !node.HasLiteralText) return false;
                     frame = frame with { Entered = true, NextChild = node.ChildCount };

@@ -18,13 +18,13 @@ public sealed class Utf8ScalarClassRepresentationTests
             '.', '.' + 1, '0', '9' + 1, 'A', 'Z' + 1, '_', '_' + 1, 'a', 'z' + 1];
         var tree = Utf8OwnedTreeParser.TryParse(pattern, RegexOptions.CultureInvariant);
         Assert.NotNull(tree);
-        Assert.Equal(expected, Assert.NotNull(tree.Root.Child(0).ScalarClass).Data.ToArray());
+        Assert.Equal(expected, Assert.NotNull(tree.Root.ScalarClass).Data.ToArray());
 
         // Overlaps collapse, while adjacent singleton and range endpoints stay separate.
         var negated = Utf8OwnedTreeParser.TryParse("[^a-fccg-pq-]", RegexOptions.CultureInvariant);
         Assert.NotNull(negated);
         int[] expectedNegated = [1, 8, 0, '-', '-' + 1, 'a', 'f' + 1, 'g', 'p' + 1, 'q', 'q' + 1];
-        Assert.Equal(expectedNegated, Assert.NotNull(negated.Root.Child(0).ScalarClass).Data.ToArray());
+        Assert.Equal(expectedNegated, Assert.NotNull(negated.Root.ScalarClass).Data.ToArray());
     }
 
     [Fact]
@@ -40,7 +40,7 @@ public sealed class Utf8ScalarClassRepresentationTests
         })
         {
             Assert.NotNull(tree);
-            Assert.Equal(expected, Assert.NotNull(tree.Root.Child(0).ScalarClass).Data.ToArray());
+            Assert.Equal(expected, Assert.NotNull(tree.Root.ScalarClass).Data.ToArray());
         }
     }
 
@@ -309,7 +309,7 @@ public sealed class Utf8ScalarClassRepresentationTests
     {
         var tree = Utf8OwnedTreeParser.TryParse("[" + SparseMembers + "]", RegexOptions.CultureInvariant);
         Assert.NotNull(tree);
-        var node = tree.Root.Child(0);
+        var node = tree.Root;
         Assert.NotNull(node.ScalarClass);
         Assert.Null(node.Str);
         Assert.Equal(new Utf8OwnedFindOptimizations.ByteWidth(4, 4), Utf8OwnedFindOptimizations.MeasureByteFacts(node, selectFixedLiteral: false).Width);
@@ -319,7 +319,7 @@ public sealed class Utf8ScalarClassRepresentationTests
             var repeatedTree = Utf8OwnedTreeParser.TryParse("[" + SparseMembers + "]{2,3}" + (lazy ? "?" : ""),
                 RegexOptions.CultureInvariant);
             Assert.NotNull(repeatedTree);
-            var repeat = repeatedTree.Root.Child(0);
+            var repeat = repeatedTree.Root;
             Assert.Equal(Assert.NotNull(node.ScalarClass).Data.ToArray(), Assert.NotNull(repeat.ScalarClass).Data.ToArray());
             Assert.Null(repeat.Str);
             Assert.Equal(node.MatchCaseInsensitive, repeat.MatchCaseInsensitive);

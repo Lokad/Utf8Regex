@@ -11,9 +11,8 @@ internal static class Utf8ScalarCaptureWitness
     {
         var tree = Utf8OwnedTreeParser.TryParse(pattern, options);
         Assert.NotNull(tree);
-        Assert.Equal(Utf8TreeNodeKind.Capture, tree.Root.Kind);
-        Assert.Equal(0, tree.Root.M);
-        var node = tree.Root.Child(0);
+        Assert.Equal(0, tree.CaptureCatalog!.GroupNumbers[0]);
+        var node = tree.Root;
         for (var index = 0; index < depth; index++)
         {
             var parent = Utf8TreeNode.Create(shape switch
@@ -22,16 +21,11 @@ internal static class Utf8ScalarCaptureWitness
                 1 => Utf8TreeNodeKind.Group,
                 _ => Utf8TreeNodeKind.Concatenate,
             }, options, 0, -1);
-            // Group zero belongs only at the root of the scalar grammar. The
-            // old byte fixture nested synthetic group-zero captures; replace
-            // that transparent wrapper with an empty concatenation here.
             if (shape == 2) parent.WithChild(Utf8TreeNode.Create(Utf8TreeNodeKind.Empty, options));
             parent.WithChild(node);
             node = parent;
         }
-        var root = Utf8TreeNode.Create(Utf8TreeNodeKind.Capture, tree.Root.Options, 0, -1);
-        root.WithChild(node);
-        var wrapped = Utf8OwnedRegexTree.Create(root, options, tree.Culture,
+        var wrapped = Utf8OwnedRegexTree.Create(node, options, tree.Culture,
             tree.CaptureCatalog, tree.UsesLiteralClassBracketSyntax, tree.UsesIgnoreCase, tree.Features, tree.LiteralEligibility);
         var program = Utf8OwnedTreeSliceLowerer.TryLower(wrapped, options);
         Assert.NotNull(program);

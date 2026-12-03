@@ -12,17 +12,17 @@ public sealed class Utf8OwnedFindContinuationTests
     {
         var tree = Utf8OwnedTreeParser.TryParse(pattern, options);
         Assert.NotNull(tree);
-        var body = tree.Root.Child(0);
+        var body = tree.Root;
         for (var level = 0; level < depth; level++)
         {
-            var wrapper = Utf8TreeNode.Create(kind, tree.Root.Options);
+            var wrapper = Utf8TreeNode.Create(kind, options & ~RegexOptions.IgnoreCase);
             wrapper.M = 1;
             wrapper.N = -1;
             wrapper.Children = body;
             body = wrapper;
         }
-        tree.Root.Children = body;
-        return tree;
+        return Utf8OwnedRegexTree.Create(body, tree.Options, tree.Culture, tree.CaptureCatalog,
+            tree.UsesLiteralClassBracketSyntax, tree.UsesIgnoreCase, tree.Features, tree.LiteralEligibility);
     }
 
     public static IEnumerable<object[]> DeepFactsCases()
@@ -65,21 +65,21 @@ public sealed class Utf8OwnedFindContinuationTests
     public void SinglePathFindScansRestoreEnclosingDepth(bool trailingAnchor)
     {
         var tree = Wrapped(trailingAnchor ? @"\z" : "abc", RegexOptions.CultureInvariant, Utf8TreeNodeKind.Group, 2);
-        using (var denied = new Utf8ConstructionScope(0, 4096, 4))
+        using (var denied = new Utf8ConstructionScope(0, 4096, 3))
         {
             denied.Budget.EnterDepth();
             var error = Assert.Throws<Utf8ResourceLimitExceededException>(() => Scan());
             Assert.Equal(Utf8ResourceLimitKind.ConstructionDepth, error.ResourceKind);
-            Assert.Equal(5UL, error.Requested);
+            Assert.Equal(4UL, error.Requested);
             Assert.Equal(1UL, denied.Budget.Depth);
             Assert.Equal(0UL, denied.Budget.ReservedBytes);
         }
 
-        using var admitted = new Utf8ConstructionScope(0, 4096, 5);
+        using var admitted = new Utf8ConstructionScope(0, 4096, 4);
         admitted.Budget.EnterDepth();
         Assert.Equal(trailingAnchor ? "End" : "abc", Scan());
         Assert.Equal(1UL, admitted.Budget.Depth);
-        Assert.Equal(5UL, admitted.Budget.PeakDepth);
+        Assert.Equal(4UL, admitted.Budget.PeakDepth);
 
         string? Scan() => trailingAnchor ? Utf8OwnedFindOptimizations.FindTrailingAnchor(tree.Root).ToString()
             : Utf8OwnedFindOptimizations.TryExtractLeadingLiteral(tree.Root)?.ToString();

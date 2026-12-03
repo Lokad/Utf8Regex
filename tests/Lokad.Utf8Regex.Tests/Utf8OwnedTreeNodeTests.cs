@@ -89,7 +89,7 @@ public sealed class Utf8OwnedTreeNodeTests
         Assert.Throws<ArgumentOutOfRangeException>(() => empty.Child(0));
         var parsed = Utf8OwnedTreeParser.TryParse("(a)(b)(c)", RegexOptions.None);
         Assert.NotNull(parsed);
-        var parent = parsed.Root.Child(0);
+        var parent = parsed.Root;
         Assert.Equal(3, parent.ChildCount);
         Assert.IsType<Utf8TreeNode[]>(parent.Children);
         for (var index = 0; index < parent.ChildCount; index++)

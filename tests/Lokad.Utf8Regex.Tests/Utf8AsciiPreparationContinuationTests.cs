@@ -232,7 +232,7 @@ public sealed class Utf8AsciiPreparationContinuationTests
         if (pattern == "[ab]{96}")
         {
             var parsed = Utf8OwnedTreeParser.TryParse(pattern, options) ?? throw new InvalidOperationException();
-            Assert.False(Lower(Compiler(), parsed.Root.Child(0), out _));
+            Assert.False(Lower(Compiler(), parsed.Root, out _));
             texts = ["", new string('a', 96), new string('b', 96), new string('a', 95), "x" + new string('a', 96) + "中"];
         }
         Utf8SliceSparseGroupTests.AssertOwnedOperations(pattern, options, texts, options);

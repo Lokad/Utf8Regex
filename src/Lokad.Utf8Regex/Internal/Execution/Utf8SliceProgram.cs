@@ -1548,7 +1548,7 @@ internal static class Utf8SliceLowerer
 
     // Flat forward sequences can emit each term as soon as it is translated.
     // Only the ordinary scalar emitter can publish its instruction stream.
-    internal static Utf8SliceProgram? LowerOwnedBody(Utf8OwnedRegexTree tree, Utf8TreeNode body,
+    internal static Utf8SliceProgram? LowerOwnedBody(Utf8OwnedRegexTree tree,
         (int Instructions, int SetMasks) reservation,
         RegexOptions options, Utf8CaptureCatalog catalog, Utf8ScalarCaseBehavior caseBehavior,
         Utf8ConstructionArena arena, Utf8BoundedProgramEmitter.Compilation proofCompilation,
@@ -1574,10 +1574,8 @@ internal static class Utf8SliceLowerer
                     reservation.SetMasks <= budget.AvailableArrayCapacity<byte[]>())
                     lowerer.ReserveSetMasks(reservation.SetMasks);
             }
-            if (byteFacts.Enabled) byteFacts.Enter(tree.Root, 0);
-            if (!lowerer.EmitOwnedNode(body, catalog, arena, 1, ref byteFacts, out var width, out var empty))
+            if (!lowerer.EmitOwnedNode(tree.Root, catalog, arena, 0, ref byteFacts, out _, out var empty))
                 return null;
-            if (byteFacts.Enabled) byteFacts.Observe(tree.Root, 0, width);
             return FinishLowering(lowerer, empty, true, false, tree.UsesLiteralClassBracketSyntax,
                 true, proofCompilation);
         }
@@ -2123,7 +2121,7 @@ internal static class Utf8SliceLowerer
             }
 
             var alternate = node.Kind == Utf8TreeNodeKind.Alternate;
-            var observeRequiredLiteral = measureWidth && depth == 1 && node.Kind == Utf8TreeNodeKind.Concatenate;
+            var observeRequiredLiteral = measureWidth && depth == 0 && node.Kind == Utf8TreeNodeKind.Concatenate;
             var requiredLiteralKnown = observeRequiredLiteral;
             var requiredLiteral = default(Utf8OwnedRequiredLiterals.LeafSelection);
             HasAlternation |= alternate;

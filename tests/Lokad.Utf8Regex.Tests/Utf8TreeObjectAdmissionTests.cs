@@ -145,7 +145,6 @@ public sealed class Utf8TreeObjectAdmissionTests
         {
             var tree = Utf8OwnedTreeParser.TryParse(pattern, RegexOptions.None)!;
             Assert.NotNull(tree.Root);
-            Assert.NotNull(tree.Root.Child(0));
             Assert.True(measured.Budget.ReservedBytes >= (ulong)minimumNodes * 128ul);
             bytes = measured.Budget.ReservedBytes;
             work = measured.Budget.DiagnosticCheckpoints;
