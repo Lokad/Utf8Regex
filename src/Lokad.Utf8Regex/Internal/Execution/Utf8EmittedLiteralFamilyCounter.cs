@@ -275,7 +275,7 @@ internal sealed class Utf8EmittedLiteralFamilyCounter
         }
 
         commonPrefix = bucket.CommonPrefix;
-        literals = bucket.Literals;
+        literals = search.SearchData.LiteralsInBucketOrder;
         return true;
     }
 

@@ -5,8 +5,9 @@ internal static partial class AsciiSearch
     public static AsciiExactLiteralSearchData CreateExactLiteralSearchData(byte[][] literals)
         => CreateExactLiteralSearchData(literals, fullMetadata: true);
 
-    // Small-family verification uses literal/discriminator maps and full literal
-    // equality. It has no consumer for prefix copies or second-byte membership.
+    // The input literal vector is immutable after publication. Buckets can
+    // borrow it when grouped; interleaved buckets share one ordered copy.
+    // Small-family verification needs no prefix copies or second-byte membership.
     internal static AsciiExactLiteralSearchData CreateExactLiteralSearchData(byte[][] literals, bool fullMetadata,
         (PreparedByteSearch FirstBytes, int Shortest, int Longest)? packedFacts = null, Utf8ConstructionBudget? budget = null)
     {
@@ -33,7 +34,7 @@ internal static partial class AsciiSearch
                 var references = budget.AllocateArray<byte[]>(1, false);
                 references[0] = [];
                 var emptyBuckets = budget.AllocateArray<AsciiExactLiteralBucket>(1, false);
-                emptyBuckets[0] = new(0, references, [], null, default);
+                emptyBuckets[0] = new(0, new(references), [], null, default);
                 var emptyMap = budget.AllocateArray<short>(256, false);
                 budget.Checkpoint();
                 Array.Fill(emptyMap, (short)-1);
@@ -50,6 +51,7 @@ internal static partial class AsciiSearch
             indexByByte.Fill(-1);
             counts.Clear();
             short distinct = 0; // At most one bucket per byte value.
+            var contiguous = true;
             foreach (var literal in literals)
             {
                 budget.Checkpoint();
@@ -61,36 +63,47 @@ internal static partial class AsciiSearch
                     indexByByte[first] = group;
                     firstBytes[group] = first;
                 }
+                else contiguous &= group == distinct - 1;
                 counts[group]++;
             }
             var buckets = budget.AllocateArray<AsciiExactLiteralBucket>(distinct, false);
-            for (var group = 0; group < distinct; group++)
+            var ordered = literals;
+            if (!contiguous)
             {
-                budget.Checkpoint();
-                buckets[group] = new(firstBytes[group], budget.AllocateArray<byte[]>(counts[group], false), [], null, default);
-                counts[group] = 0;
-            }
-            foreach (var literal in literals)
-            {
-                budget.Checkpoint();
-                var group = indexByByte[literal[0]];
-                buckets[group].Literals[counts[group]++] = literal;
+                ordered = budget.AllocateArray<byte[]>(literals.Length, false);
+                Span<int> next = stackalloc int[distinct];
+                var start = 0;
+                for (var group = 0; group < distinct; group++)
+                {
+                    budget.Checkpoint();
+                    next[group] = start;
+                    start += counts[group];
+                }
+                foreach (var literal in literals)
+                {
+                    budget.Checkpoint();
+                    var group = indexByByte[literal[0]];
+                    ordered[next[group]++] = literal;
+                }
             }
             // A multi-head packed boundary verifier uses the bucketed search.
             // Its prefix and second-byte filters remain live, but only the
             // single-head route can dispatch through a prefix discriminator.
             var useDiscriminator = !packedFacts.HasValue || distinct == 1;
+            var offset = 0;
             for (var group = 0; group < distinct; group++)
             {
                 budget.Checkpoint();
-                var references = buckets[group].Literals;
+                var segment = new ArraySegment<byte[]>(ordered, offset, counts[group]);
+                ReadOnlySpan<byte[]> references = segment;
                 var prefixLength = 0;
                 var prefix = fullMetadata || references.Length > 1
                     ? GetCommonPrefix(references, budget, fullMetadata, out prefixLength) : [];
                 // A retained prefix already proves the second byte is shared.
-                buckets[group] = new(firstBytes[group], references, prefix,
+                buckets[group] = new(firstBytes[group], segment, prefix,
                     fullMetadata && prefixLength == 0 ? GetDistinctSecondBytes(references, budget) : null,
                     useDiscriminator ? CreatePrefixDiscriminator(references, prefixLength, budget) : default);
+                offset += segment.Count;
             }
             var map = budget.AllocateArray<short>(256, false);
             budget.Checkpoint();
@@ -139,7 +152,7 @@ internal static partial class AsciiSearch
         return true;
     }
 
-    private static byte[] GetCommonPrefix(byte[][] literals, Utf8ConstructionBudget budget, bool retain, out int prefixLength)
+    private static byte[] GetCommonPrefix(ReadOnlySpan<byte[]> literals, Utf8ConstructionBudget budget, bool retain, out int prefixLength)
     {
         var first = literals[0];
         var length = first.Length;
@@ -167,7 +180,7 @@ internal static partial class AsciiSearch
         return prefix;
     }
 
-    private static byte[]? GetDistinctSecondBytes(byte[][] literals, Utf8ConstructionBudget budget)
+    private static byte[]? GetDistinctSecondBytes(ReadOnlySpan<byte[]> literals, Utf8ConstructionBudget budget)
     {
         if (literals.Length <= 1) return null;
         Span<bool> seen = stackalloc bool[256];
@@ -191,7 +204,7 @@ internal static partial class AsciiSearch
         return owned;
     }
 
-    private static AsciiExactLiteralPrefixDiscriminator CreatePrefixDiscriminator(byte[][] literals, int prefixLength,
+    private static AsciiExactLiteralPrefixDiscriminator CreatePrefixDiscriminator(ReadOnlySpan<byte[]> literals, int prefixLength,
         Utf8ConstructionBudget budget)
     {
         if (literals.Length <= 1 || literals.Length > 256 || prefixLength <= 0) return default;

@@ -2,7 +2,7 @@ namespace Lokad.Utf8Regex.Internal.Search;
 
 internal static class PreparedMultiLiteralConstruction
 {
-    internal static int GetShortestLength(byte[][] literals, Utf8ConstructionBudget budget)
+    internal static int GetShortestLength(ReadOnlySpan<byte[]> literals, Utf8ConstructionBudget budget)
     {
         var shortest = int.MaxValue;
         foreach (var literal in literals)

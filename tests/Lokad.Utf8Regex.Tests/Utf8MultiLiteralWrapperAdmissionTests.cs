@@ -48,19 +48,19 @@ public sealed class Utf8MultiLiteralWrapperAdmissionTests
         var held = owner.Budget.ReservedBytes;
         var search = Prepare(literals, mode, exact, folded);
         Assert.Equal(mode >= 2, search.Kind == PreparedMultiLiteralKind.AsciiIgnoreCase);
-        var expected = mode == 1 ? exact.SearchData.Buckets.SelectMany(b => b.Literals).ToArray()
+        var expected = mode == 1 ? exact.SearchData.Buckets.SelectMany(b => b.Literals.ToArray()).ToArray()
             : mode == 3 ? folded.Buckets.SelectMany(b => b.Literals).ToArray() : literals;
         Assert.Equal(expected.Length, search.Literals.Length);
         for (var i = 0; i < expected.Length; i++) Assert.Same(expected[i], search.Literals[i]);
         if (mode is 0 or 2) Assert.Same(literals, search.Literals);
-        var flattenedPayload = mode is 1 or 3 ? (ulong)search.Literals.Length * (ulong)Unsafe.SizeOf<byte[]>() : 0;
+        if (mode == 1) Assert.Same(exact.SearchData.LiteralsInBucketOrder, search.Literals);
+        var flattenedPayload = mode == 3 ? (ulong)search.Literals.Length * (ulong)Unsafe.SizeOf<byte[]>() : 0;
         Assert.InRange(owner.Budget.ReservedBytes, held + flattenedPayload, owner.Budget.PeakBytes);
         if (search.Kind != PreparedMultiLiteralKind.ExactDirect) Assert.Null(search.ExactSearch.SearchData.Buckets);
         if (search.Kind is not (PreparedMultiLiteralKind.ExactTrie or PreparedMultiLiteralKind.ExactAutomaton)) Assert.Null(search.TrieSearch.RootMap);
         if (search.Kind is not (PreparedMultiLiteralKind.ExactEarliest or PreparedMultiLiteralKind.ExactAutomaton)) Assert.Null(search.EarliestSearch.Literals);
         if (search.Kind == PreparedMultiLiteralKind.ExactEarliest)
-            Assert.Equal(held + Utf8ConstructionBudget.ArrayBytes<byte[]>(mode == 1 ? search.Literals.Length : 0),
-                owner.Budget.ReservedBytes);
+            Assert.Equal(held, owner.Budget.ReservedBytes);
         if (mode == 1 && search.Kind == PreparedMultiLiteralKind.ExactDirect) Assert.Same(exact.SearchData.Buckets, search.ExactSearch.SearchData.Buckets);
         if (mode == 3) Assert.Same(folded.Buckets, search.IgnoreCaseSearch.Buckets);
         Assert.Equal(17, parent.Value); Assert.Equal(0ul, owner.Budget.Depth); Assert.Equal(0ul, owner.Budget.Reserved);

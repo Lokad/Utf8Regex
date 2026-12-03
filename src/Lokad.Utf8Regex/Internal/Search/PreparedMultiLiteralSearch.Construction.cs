@@ -57,17 +57,7 @@ internal readonly partial struct PreparedMultiLiteralSearch
         budget.EnterDepth();
         try
         {
-            var count = 0;
-            foreach (var bucket in search.SearchData.Buckets)
-            { budget.Checkpoint(); count = checked(count + bucket.Literals.Length); }
-            var literals = budget.AllocateArray<byte[]>(count, false);
-            var next = 0;
-            foreach (var bucket in search.SearchData.Buckets)
-            {
-                budget.Checkpoint();
-                bucket.Literals.CopyTo(literals, next); next += bucket.Literals.Length;
-            }
-            this = PrepareExact(literals, search, budget);
+            this = PrepareExact(search.SearchData.LiteralsInBucketOrder, search, budget);
             scope.Complete();
         }
         finally { budget.LeaveDepth(); }

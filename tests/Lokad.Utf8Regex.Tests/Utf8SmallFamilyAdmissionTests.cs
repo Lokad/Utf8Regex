@@ -33,14 +33,16 @@ public sealed class Utf8SmallFamilyAdmissionTests
     private static object? Field(object value, string name) => value.GetType().GetField(name, BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(value);
     private static object? Property(object value, string name) => value.GetType().GetProperty(name)!.GetValue(value);
     private static ulong SearchLoan(PreparedByteSearch search) => Utf8ConstructionBudget.ArrayBytes<byte>(search.Count) + (search.Count > 5 ? Math.Max(128ul, Utf8ConstructionBudget.ObjectBytes<PreparedByteSetState>()) : 0);
-    private static ulong DataLoan(AsciiExactLiteralSearchData data)
+    private static ulong DataLoan(AsciiExactLiteralSearchData data, byte[][] source)
     {
         if (data.Buckets is null) return 0;
         var loan = SearchLoan(data.FirstByteSearch) + Utf8ConstructionBudget.ArrayBytes<AsciiExactLiteralBucket>(data.Buckets.Length)
             + Utf8ConstructionBudget.ArrayBytes<short>(256);
+        if (!ReferenceEquals(data.LiteralsInBucketOrder, source))
+            loan += Utf8ConstructionBudget.ArrayBytes<byte[]>(data.LiteralsInBucketOrder.Length);
         foreach (var bucket in data.Buckets)
         {
-            loan += Utf8ConstructionBudget.ArrayBytes<byte[]>(bucket.Literals.Length) + Utf8ConstructionBudget.ArrayBytes<byte>(bucket.CommonPrefix.Length);
+            loan += Utf8ConstructionBudget.ArrayBytes<byte>(bucket.CommonPrefix.Length);
             if (bucket.SecondByteCandidates is not null) loan += Utf8ConstructionBudget.ArrayBytes<byte>(bucket.SecondByteCandidates.Length);
             if (bucket.PrefixDiscriminator.HasValue) loan += Utf8ConstructionBudget.ArrayBytes<ushort>(256);
         }
@@ -98,7 +100,7 @@ public sealed class Utf8SmallFamilyAdmissionTests
             }
             foreach (var bucket in data.Buckets)
                 foreach (var value in bucket.Literals) Assert.Contains(literals, v => ReferenceEquals(value, v));
-            Assert.Equal(128 + DataLoan(data) + ExtraLoan(literals), owner.Budget.ReservedBytes);
+            Assert.Equal(128 + DataLoan(data, literals) + ExtraLoan(literals), owner.Budget.ReservedBytes);
         }
         Assert.Equal(0ul, owner.Budget.Reserved); Assert.Equal(0ul, owner.Budget.Depth); Assert.Equal(17, parent.Value);
     }
@@ -138,7 +140,7 @@ public sealed class Utf8SmallFamilyAdmissionTests
             PreparedSmallAsciiLiteralFamilySearch search = default;
             var error = Record.Exception(() => Assert.True(PreparedSmallAsciiLiteralFamilySearch.TryCreate(values, out search)));
             if (error is null)
-            { successes++; Assert.Equal(128 + DataLoan((AsciiExactLiteralSearchData)Field(search, "_searchData")!) + ExtraLoan(values), owner.Budget.ReservedBytes); }
+            { successes++; Assert.Equal(128 + DataLoan((AsciiExactLiteralSearchData)Field(search, "_searchData")!, values) + ExtraLoan(values), owner.Budget.ReservedBytes); }
             else
             {
                 Assert.Equal(Utf8ResourceLimitKind.ConstructionBytes,
@@ -192,7 +194,7 @@ Assert.Equal(0ul, owner.Budget.PeakBytes); Assert.Equal(0ul, owner.Budget.PeakDe
             var values = Enumerable.Range(0, 3).Select(i => Enumerable.Repeat((byte)(65 + i), length).ToArray()).ToArray();
             using var owner = new Utf8ConstructionScope(0, ulong.MaxValue, ulong.MaxValue);
             Assert.True(PreparedSmallAsciiLiteralFamilySearch.TryCreate(values, out var search));
-            var metadata = owner.Budget.ReservedBytes - DataLoan((AsciiExactLiteralSearchData)Field(search, "_searchData")!);
+            var metadata = owner.Budget.ReservedBytes - DataLoan((AsciiExactLiteralSearchData)Field(search, "_searchData")!, values);
             Assert.Equal(ExtraLoan(values), metadata); if (previous.HasValue) Assert.Equal(previous.Value, metadata); previous = metadata;
             if (previousTotal.HasValue) Assert.Equal(previousTotal.Value, owner.Budget.ReservedBytes);
             previousTotal = owner.Budget.ReservedBytes;

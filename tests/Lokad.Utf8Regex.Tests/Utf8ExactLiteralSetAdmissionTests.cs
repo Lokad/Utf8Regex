@@ -57,9 +57,10 @@ public sealed class Utf8ExactLiteralSetAdmissionTests
         return shortest > 0 && groups.Sum(g => g.Length) >= 8 ? PreparedLiteralSetStrategy.MultiLiteralTrie : PreparedLiteralSetStrategy.Bucketed;
     }
     private static ulong SearchLoan(PreparedByteSearch search) => Utf8ConstructionBudget.ArrayBytes<byte>(search.Count) + (search.Count > 5 ? Math.Max(128ul, Utf8ConstructionBudget.ObjectBytes<PreparedByteSetState>()) : 0);
-    private static ulong DataLoan(AsciiExactLiteralSearchData data) => SearchLoan(data.FirstByteSearch)
+    private static ulong DataLoan(AsciiExactLiteralSearchData data, byte[][] source) => SearchLoan(data.FirstByteSearch)
         + Utf8ConstructionBudget.ArrayBytes<short>(data.BucketIndexMap.Length) + Utf8ConstructionBudget.ArrayBytes<AsciiExactLiteralBucket>(data.Buckets.Length)
-        + data.Buckets.Aggregate(0ul, (sum, b) => sum + Utf8ConstructionBudget.ArrayBytes<byte[]>(b.Literals.Length)
+        + (ReferenceEquals(source, data.LiteralsInBucketOrder) ? 0 : Utf8ConstructionBudget.ArrayBytes<byte[]>(data.LiteralsInBucketOrder.Length))
+        + data.Buckets.Aggregate(0ul, (sum, b) => sum
             + (ReferenceEquals(b.Literals[0], b.CommonPrefix) ? 0 : Utf8ConstructionBudget.ArrayBytes<byte>(b.CommonPrefix.Length))
             + Utf8ConstructionBudget.ArrayBytes<byte>(b.SecondByteCandidates?.Length ?? 0)
             + (b.PrefixDiscriminator.HasValue ? Utf8ConstructionBudget.ArrayBytes<ushort>(256) : 0));
@@ -87,10 +88,13 @@ public sealed class Utf8ExactLiteralSetAdmissionTests
         Assert.Equal(literals.Length == 0 ? int.MaxValue : literals.Min(v => v.Length), data.ShortestLength);
         Assert.Equal(groups.Length, data.Buckets.Length);
         Assert.Equal(literals.Length == 0 ? Array.Empty<byte>() : data.ShortestLength == 0 ? Array.Empty<byte>() : groups.Select(g => g[0][0]).ToArray(), data.FirstByteSearch.Values.ToArray());
-        Assert.Equal(128 + DataLoan(data), owner.Budget.ReservedBytes);
+        Assert.Equal(128 + DataLoan(data, literals), owner.Budget.ReservedBytes);
+        if (data.ShortestLength > 0)
+            Assert.Equal(literals.SequenceEqual(groups.SelectMany(group => group)), ReferenceEquals(literals, data.LiteralsInBucketOrder));
         for (var group = 0; group < groups.Length; group++)
         {
             var bucket = data.Buckets[group]; var expected = groups[group]; var prefix = Prefix(expected);
+            Assert.Same(data.LiteralsInBucketOrder, bucket.LiteralStorage);
             Assert.Equal(expected[0].Length == 0 ? 0 : expected[0][0], bucket.FirstByte);
             Assert.Equal(expected.Length, bucket.Literals.Length);
             for (var i = 0; i < expected.Length; i++) Assert.Same(expected[i], bucket.Literals[i]);
@@ -117,7 +121,7 @@ public sealed class Utf8ExactLiteralSetAdmissionTests
         var parent = owner.Budget.AllocateObject(17, static value => new Box(value));
         var search = new PreparedLiteralSetSearch(values);
         Assert.Equal(Strategy(values), search.Strategy);
-        Assert.Equal(128 + DataLoan(search.SearchData) + ExtraLoan(search), owner.Budget.ReservedBytes);
+        Assert.Equal(128 + DataLoan(search.SearchData, values) + ExtraLoan(search), owner.Budget.ReservedBytes);
         if (search.Strategy != PreparedLiteralSetStrategy.UniqueAnchorByte) Assert.Null(Property(search, "UniqueAnchor"));
         if (search.Strategy != PreparedLiteralSetStrategy.MultiLiteralTrie)
         { var trie = Assert.IsType<PreparedMultiLiteralTrieSearch>(Property(search, "MultiLiteral")); Assert.Null(trie.RootMap); }
@@ -222,9 +226,9 @@ public sealed class Utf8ExactLiteralSetAdmissionTests
     private static byte[][] CutoffFamily(int kind) => Family(kind == 0 ? 5 : kind == 1 ? 7 : 9);
     private static ulong Prepare(int kind, byte[][] values)
     {
-        if (kind == 0) return DataLoan(AsciiSearch.CreateExactLiteralSearchData(values));
+        if (kind == 0) return DataLoan(AsciiSearch.CreateExactLiteralSearchData(values), values);
         var search = new PreparedLiteralSetSearch(values);
-        return DataLoan(search.SearchData) + ExtraLoan(search);
+        return DataLoan(search.SearchData, values) + ExtraLoan(search);
     }
     [Theory]
     [MemberData(nameof(Cutoffs))]
@@ -298,7 +302,7 @@ public sealed class Utf8ExactLiteralSetAdmissionTests
         Assert.Null(Property(search, "UniqueAnchor"));
         var trie = Assert.IsType<PreparedMultiLiteralTrieSearch>(Property(search, "MultiLiteral"));
         Assert.Null(trie.RootMap);
-        Assert.Equal(DataLoan(search.SearchData), owner.Budget.ReservedBytes);
+        Assert.Equal(DataLoan(search.SearchData, values), owner.Budget.ReservedBytes);
     }
 
     [Fact]

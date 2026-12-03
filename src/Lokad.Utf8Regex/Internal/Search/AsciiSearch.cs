@@ -531,6 +531,7 @@ internal readonly struct AsciiExactLiteralSearchData
     }
     public PreparedByteSearch FirstByteSearch { get; }
     public AsciiExactLiteralBucket[] Buckets { get; }
+    internal byte[][] LiteralsInBucketOrder => Buckets is { Length: > 0 } ? Buckets[0].LiteralStorage : [];
     public short[] BucketIndexMap { get; }
     public int ShortestLength { get; }
     public int LongestLength { get; }
@@ -538,11 +539,14 @@ internal readonly struct AsciiExactLiteralSearchData
 
 internal readonly struct AsciiExactLiteralBucket
 {
-    public AsciiExactLiteralBucket(byte firstByte, byte[][] literals, byte[] commonPrefix,
+    private readonly ArraySegment<byte[]> _literals;
+
+    public AsciiExactLiteralBucket(byte firstByte, ArraySegment<byte[]> literals, byte[] commonPrefix,
         byte[]? secondByteCandidates, AsciiExactLiteralPrefixDiscriminator prefixDiscriminator)
-    { FirstByte = firstByte; Literals = literals; CommonPrefix = commonPrefix; SecondByteCandidates = secondByteCandidates; PrefixDiscriminator = prefixDiscriminator; }
+    { FirstByte = firstByte; _literals = literals; CommonPrefix = commonPrefix; SecondByteCandidates = secondByteCandidates; PrefixDiscriminator = prefixDiscriminator; }
     public byte FirstByte { get; }
-    public byte[][] Literals { get; }
+    internal byte[][] LiteralStorage => _literals.Array!;
+    public ReadOnlySpan<byte[]> Literals => _literals.AsSpan();
     public byte[] CommonPrefix { get; }
     public byte[]? SecondByteCandidates { get; }
     public AsciiExactLiteralPrefixDiscriminator PrefixDiscriminator { get; }
@@ -560,7 +564,7 @@ internal readonly struct AsciiExactLiteralPrefixDiscriminator
 
     public int Offset { get; }
 
-    public byte[]? FindLiteral(byte value, byte[][] literals)
+    public byte[]? FindLiteral(byte value, ReadOnlySpan<byte[]> literals)
     {
         var ordinal = _ordinalsByByte![value];
         return ordinal == 0 ? null : literals[ordinal - 1];
