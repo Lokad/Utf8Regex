@@ -340,6 +340,16 @@ internal static partial class Utf8SliceRunner
 
     private static PreparedByteSearch BuildRegularStartSearch(ReadOnlySpan<ulong> starts, Utf8ConstructionBudget budget)
     {
+        // Unicode word verification can start at any multibyte lead. The
+        // exact same four masks can arise from several different programs.
+        if (starts[0] == Utf8AsciiBytePredicates.DecimalMask && starts[2] == 0 &&
+            starts[1] == Utf8AsciiBytePredicates.WordSearch.Mask1 &&
+            starts[3] == Utf8AsciiBytePredicates.DecimalOrScalarLead.Mask3)
+        {
+            budget.Checkpoint();
+            return UnicodeWordStarts.Search;
+        }
+
         var count = 0;
         foreach (var mask in starts) count += BitOperations.PopCount(mask);
         if (count == 0) return PreparedByteSearch.FromOwnedValues([], null);
@@ -351,14 +361,35 @@ internal static partial class Utf8SliceRunner
             // the final byte vector and give the same masks to the SIMD search.
             var values = budget.AllocateArray<byte>(count, false);
             budget.Checkpoint();
-            var write = 0;
-            for (var block = 0; block < starts.Length; block++)
-                for (var bits = starts[block]; bits != 0; bits &= bits - 1)
-                    values[write++] = (byte)(64 * block + BitOperations.TrailingZeroCount(bits));
+            WriteRegularStartValues(starts, values);
             var set = count > 5 ? PreparedByteSet.CreateOwned(starts[0], starts[1], starts[2], starts[3], budget) : null;
             return PreparedByteSearch.FromOwnedValues(values, set);
         }
         finally { budget.LeaveDepth(); }
+    }
+
+    private static void WriteRegularStartValues(ReadOnlySpan<ulong> starts, Span<byte> values)
+    {
+        var write = 0;
+        for (var block = 0; block < starts.Length; block++)
+            for (var bits = starts[block]; bits != 0; bits &= bits - 1)
+                values[write++] = (byte)(64 * block + BitOperations.TrailingZeroCount(bits));
+    }
+
+    private static class UnicodeWordStarts
+    {
+        internal static readonly PreparedByteSearch Search = Create();
+
+        private static PreparedByteSearch Create()
+        {
+            const ulong low = Utf8AsciiBytePredicates.DecimalMask;
+            var high = Utf8AsciiBytePredicates.WordSearch.Mask1;
+            var leads = Utf8AsciiBytePredicates.DecimalOrScalarLead.Mask3;
+            var values = new byte[BitOperations.PopCount(low) + BitOperations.PopCount(high) + BitOperations.PopCount(leads)];
+            Span<ulong> starts = stackalloc ulong[4] { low, high, 0, leads };
+            WriteRegularStartValues(starts, values);
+            return PreparedByteSearch.FromOwnedValues(values, new(PreparedByteSetState.FromMasks(low, high, 0, leads)));
+        }
     }
 
     private static void AddOrderedRegularStarts(Rune scalar, bool folded, Utf8ScalarCaseBehavior behavior,
