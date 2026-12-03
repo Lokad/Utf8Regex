@@ -1123,15 +1123,22 @@ internal static class Utf8OwnedTreeParser
                 int firstLow, int firstEnd, bool negated, ref int end)
             {
                 const int maxMembers = 8;
+                const int maxPredicates = 10;
+                const int rangeStart = 3;
+                const int rangeLimit = rangeStart + maxMembers * 2;
                 var pattern = state.Pattern;
-                Span<(int Low, int High)> ranges = stackalloc (int, int)[maxMembers];
+                Span<int> data = stackalloc int[rangeLimit + maxPredicates];
                 ReadOnlySpan<int> predicates = default;
-                var count = 0;
-                if (firstEnd != 0) ranges[count++] = (firstLow, firstEnd);
+                var rangeEnd = rangeStart;
+                if (firstEnd != 0)
+                {
+                    data[rangeEnd++] = firstLow;
+                    data[rangeEnd++] = firstEnd;
+                }
                 var cursor = end;
                 while (cursor < pattern.Length && pattern[cursor] != ']')
                 {
-                    if (count == maxMembers) return null;
+                    if (rangeEnd == rangeLimit) return null;
                     int low = pattern[cursor++];
                     var high = low;
                     if (low >= 128) return null;
@@ -1143,6 +1150,7 @@ internal static class Utf8OwnedTreeParser
                             Utf8ScalarClass.GetUnicodeShorthand(escaped) is { } shorthand)
                         {
                             predicates = shorthand.Data[3..];
+                            if (predicates.Length > maxPredicates) return null;
                             continue;
                         }
 
@@ -1170,33 +1178,37 @@ internal static class Utf8OwnedTreeParser
                         }
                     }
 
-                    var position = count++;
-                    while (position > 0 && low < ranges[position - 1].Low)
+                    var position = rangeEnd;
+                    while (position > rangeStart && low < data[position - 2])
                     {
-                        ranges[position] = ranges[position - 1];
-                        position--;
+                        data[position] = data[position - 2];
+                        data[position + 1] = data[position - 1];
+                        position -= 2;
                     }
-                    ranges[position] = (low, high + 1);
+                    data[position] = low;
+                    data[position + 1] = high + 1;
+                    rangeEnd += 2;
                 }
-                if (count == 0 && predicates.IsEmpty || cursor == pattern.Length) return null;
+                if (rangeEnd == rangeStart && predicates.IsEmpty || cursor == pattern.Length) return null;
 
-                Span<int> data = stackalloc int[3 + maxMembers * 2 + predicates.Length];
                 data[0] = negated ? 1 : 0;
                 data[2] = predicates.Length;
-                var length = 3;
-                foreach (var range in ranges[..count])
+                var length = rangeStart;
+                for (var position = rangeStart; position < rangeEnd; position += 2)
                 {
                     // The general class builder joins overlaps and keeps
                     // adjacent intervals separate.
-                    if (length > 3 && range.Low < data[length - 1])
-                        data[length - 1] = Math.Max(data[length - 1], range.High);
+                    var low = data[position];
+                    var high = data[position + 1];
+                    if (length > rangeStart && low < data[length - 1])
+                        data[length - 1] = Math.Max(data[length - 1], high);
                     else
                     {
-                        data[length++] = range.Low;
-                        data[length++] = range.High;
+                        data[length++] = low;
+                        data[length++] = high;
                     }
                 }
-                data[1] = length - 3;
+                data[1] = length - rangeStart;
                 Utf8ConstructionScope.Checkpoint();
                 predicates.CopyTo(data[length..]);
                 end = cursor;
