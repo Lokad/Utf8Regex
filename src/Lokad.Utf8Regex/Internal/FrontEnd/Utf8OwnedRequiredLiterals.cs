@@ -19,17 +19,19 @@ internal static class Utf8OwnedRequiredLiterals
         private Utf8TreeNode? _candidate;
         private long _score;
         private byte? _ascii;
-        private int _textLiterals;
-        private bool _hasCompound;
+        private Utf8TreeNode? _longestTextLiteral;
+        private int _longestTextLength;
+        private bool _inTextRun;
+        private bool _needsLongestTextWalk;
 
-        internal readonly (Utf8TreeNode? Literal, int Length, bool IsOnlyTextLiteral) Result =>
-            (_candidate, checked((int)_score), !_hasCompound && _textLiterals == 1 &&
-                _candidate is { } literal && HasLiteralText(literal));
+        internal readonly (Utf8TreeNode? Literal, int Length, bool IsLongestTextLiteral) Result =>
+            (_candidate, checked((int)_score), !_needsLongestTextWalk && _candidate is not null &&
+                ReferenceEquals(_candidate, _longestTextLiteral));
 
         internal bool TryObserve(Utf8TreeNode node, Utf8OwnedFindOptimizations.ByteWidth width,
             Utf8ConstructionBudget budget)
         {
-            _hasCompound |= node.ChildCount != 0;
+            _needsLongestTextWalk |= node.ChildCount != 0;
             while (node is { Kind: Utf8TreeNodeKind.Capture or Utf8TreeNodeKind.Group, ChildCount: 1 })
                 node = node.Child(0);
             if (node.Kind == Utf8TreeNodeKind.Alternate)
@@ -49,17 +51,40 @@ internal static class Utf8OwnedRequiredLiterals
             if (node.Kind is Utf8TreeNodeKind.One or Utf8TreeNodeKind.Multi)
             {
                 if (node.MatchCaseInsensitive) return false;
-                if (HasLiteralText(node)) _textLiterals++;
+                if (!_needsLongestTextWalk)
+                {
+                    if (HasLiteralText(node))
+                    {
+                        var length = node.Kind == Utf8TreeNodeKind.One ? 1 : node.LiteralText.Length;
+                        // A longer run can join leaves through Empty nodes.
+                        // Independent runs keep the first spelling on ties.
+                        if (length != 0)
+                        {
+                            _needsLongestTextWalk = _inTextRun;
+                            _inTextRun = true;
+                            if (length > _longestTextLength)
+                            {
+                                _longestTextLiteral = node;
+                                _longestTextLength = length;
+                            }
+                        }
+                    }
+                    else _inTextRun = false;
+                }
                 if (!width.IsFixed || width.Minimum <= 0) return true;
                 var ascii = SingleAsciiByte(node, width.Minimum);
                 if (PreferScore(width.Minimum, ascii, ref _score, ref _ascii)) _candidate = node;
             }
-            else if (node.Kind is Utf8TreeNodeKind.Oneloop or Utf8TreeNodeKind.Onelazy or
-                         Utf8TreeNodeKind.Setloop or Utf8TreeNodeKind.Setlazy && ResetsSelection(node))
+            else if (node.Kind != Utf8TreeNodeKind.Empty)
             {
-                _candidate = null;
-                _score = 0;
-                _ascii = null;
+                _inTextRun = false;
+                if (node.Kind is Utf8TreeNodeKind.Oneloop or Utf8TreeNodeKind.Onelazy or
+                    Utf8TreeNodeKind.Setloop or Utf8TreeNodeKind.Setlazy && ResetsSelection(node))
+                {
+                    _candidate = null;
+                    _score = 0;
+                    _ascii = null;
+                }
             }
             return true;
         }
