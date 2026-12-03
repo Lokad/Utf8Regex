@@ -411,7 +411,7 @@ internal static partial class Utf8SliceRunner
         // exact literal through Accept, with plain capture markers allowed.
         var repeat = code[0];
         if (repeat.Kind is not (Utf8SliceInstructionKind.RepeatGreedy or Utf8SliceInstructionKind.RepeatLazy) ||
-            repeat.RepeatMinimum != 0 || !IsSingleAtomRepeat(code, 0, repeat) ||
+            repeat.RepeatMinimum != 0 || !repeat.HasSingleAtomBody ||
             code[1].Kind is not (Utf8SliceInstructionKind.Literal or Utf8SliceInstructionKind.Dot or
                 Utf8SliceInstructionKind.Set or Utf8SliceInstructionKind.Shorthand or
                 Utf8SliceInstructionKind.CategorySet or Utf8SliceInstructionKind.Hybrid))
@@ -993,7 +993,7 @@ internal static partial class Utf8SliceRunner
                 if (repeatIndex < floor) break;
                 var repeat = code[repeatIndex];
                 if (repeat.Kind is not (Utf8SliceInstructionKind.RepeatGreedy or Utf8SliceInstructionKind.RepeatLazy) ||
-                    !IsSingleAtomRepeat(code, repeatIndex, repeat)) break;
+                    !repeat.HasSingleAtomBody) break;
                 var instruction = code[repeatIndex + 1];
                 Utf8SearchAsciiSet atom;
                 bool asciiOnly;
@@ -1069,7 +1069,7 @@ internal static partial class Utf8SliceRunner
         var exitIndex = continuation - 1;
         var repeatIndex = exitIndex - 3;
         if (repeatIndex < 0 || code[repeatIndex] is not { Kind: Utf8SliceInstructionKind.RepeatGreedy } repeat ||
-            !IsSingleAtomRepeat(code, repeatIndex, repeat) || !IsScalarRepeatAtom(code[repeatIndex + 1])) return 0;
+            !repeat.HasSingleAtomBody || !IsScalarRepeatAtom(code[repeatIndex + 1])) return 0;
 
         // A shorter endpoint that can finish through the terminal dot and
         // absolute end leaves no internal LF. Moving forward still allows the
@@ -1113,8 +1113,7 @@ internal static partial class Utf8SliceRunner
                 RepeatMinimum: 0, RepeatMaximum: 1 } ||
             code[last] is not { Kind: Utf8SliceInstructionKind.RepeatGreedy or Utf8SliceInstructionKind.RepeatLazy,
                 RepeatMinimum: 0, RepeatMaximum: long.MaxValue } ||
-            !IsSingleAtomRepeat(code, first, code[first]) || !IsSingleAtomRepeat(code, optional, code[optional]) ||
-            !IsSingleAtomRepeat(code, last, code[last]) ||
+            !code[first].HasSingleAtomBody || !code[optional].HasSingleAtomBody || !code[last].HasSingleAtomBody ||
             code[optional + 1] is not { Kind: Utf8SliceInstructionKind.Literal, B: 0, A: >= 0 and < 128 and not '\n' } separator)
             return -1;
 
@@ -2972,7 +2971,7 @@ internal static partial class Utf8SliceRunner
         if (position == input.Length || (uint)index >= (uint)instructions.Length) return false;
         var repeat = instructions[index];
         if (repeat is not { Kind: Utf8SliceInstructionKind.RepeatGreedy or Utf8SliceInstructionKind.RepeatLazy, RepeatMinimum: 1 } ||
-            !IsSingleAtomRepeat(instructions, index, repeat) ||
+            !repeat.HasSingleAtomBody ||
             instructions[index + 1] is not { Kind: Utf8SliceInstructionKind.Hybrid, D: 0 } ||
             !CanAcceptEmptyTail(instructions, repeat.A + 1)) return false;
 

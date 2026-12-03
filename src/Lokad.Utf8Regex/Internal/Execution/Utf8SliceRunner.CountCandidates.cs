@@ -585,7 +585,7 @@ internal static partial class Utf8SliceRunner
         // a proof of Unicode word/category membership.
         var lazyDot = !singleLeadingSpace && index < 64 && index < code.Length &&
             code[index] is { Kind: Utf8SliceInstructionKind.RepeatLazy, RepeatMinimum: 0,
-                RepeatMaximum: long.MaxValue } lazy && IsSingleAtomRepeat(code, index, lazy) &&
+                RepeatMaximum: long.MaxValue, HasSingleAtomBody: true } &&
             code[index + 1].Kind == Utf8SliceInstructionKind.Dot;
         if (lazyDot || IsSingleClassRepeat(code, index) && (singleLeadingSpace || code[index].RepeatMinimum > 0))
         {
@@ -642,12 +642,10 @@ internal static partial class Utf8SliceRunner
         ContainsOnlyAsciiWhitespace(program.SetMasks[instruction.A]);
 
     private static bool IsSingleClassRepeat(ReadOnlySpan<Utf8SliceInstruction> code, int index)
-        => code.Length - index >= 4 && code[index].Kind == Utf8SliceInstructionKind.RepeatGreedy &&
-            code[index].A == index + 3 &&
+        => (uint)index < (uint)code.Length &&
+            code[index] is { Kind: Utf8SliceInstructionKind.RepeatGreedy, HasSingleAtomBody: true } &&
             code[index + 1].Kind is (Utf8SliceInstructionKind.Dot or Utf8SliceInstructionKind.Set or
-                Utf8SliceInstructionKind.Shorthand or Utf8SliceInstructionKind.Hybrid or Utf8SliceInstructionKind.CategorySet) &&
-            code[index + 2].Kind == Utf8SliceInstructionKind.RepeatEnd && code[index + 2].A == index &&
-            code[index + 3].Kind == Utf8SliceInstructionKind.RepeatExit && code[index + 3].A == code[index].B;
+                Utf8SliceInstructionKind.Shorthand or Utf8SliceInstructionKind.Hybrid or Utf8SliceInstructionKind.CategorySet);
 
     private static bool LiteralStartsAtInstruction(Utf8SliceProgram program, int index, ReadOnlySpan<byte> needle)
     {
@@ -3197,7 +3195,7 @@ internal static partial class Utf8SliceRunner
         if ((uint)index >= (uint)code.Length || code[index] is not { Kind: Utf8SliceInstructionKind.RepeatGreedy } repeat)
             return 0;
         if (index == proofStart && index != 1 && code.Length <= 32 && repeat.RepeatMinimum is >= 1 and <= 4 &&
-            repeat.RepeatMinimum == repeat.RepeatMaximum && IsSingleAtomRepeat(code, index, repeat) &&
+            repeat.RepeatMinimum == repeat.RepeatMaximum && repeat.HasSingleAtomBody &&
             code[index + 1] is { Kind: Utf8SliceInstructionKind.Set, B: 0, C: 0 })
             return 1;
 

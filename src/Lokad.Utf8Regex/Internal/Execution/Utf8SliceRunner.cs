@@ -1881,7 +1881,7 @@ internal static partial class Utf8SliceRunner
             var code = program.Instructions.AsSpan();
             if (code[1] is { Kind: Utf8SliceInstructionKind.RepeatGreedy or Utf8SliceInstructionKind.RepeatLazy,
                     RepeatMinimum: >= 2 and <= 16 } repeat &&
-                IsSingleAtomRepeat(code, 1, repeat) &&
+                repeat.HasSingleAtomBody &&
                 program.TryGetUnfoldedAsciiSet(code[2], out repeatAscii, out _))
                 repeatMinimum = (int)repeat.RepeatMinimum;
         }
