@@ -99,29 +99,18 @@ public sealed partial class Utf8Regex : IDisposable
                 CompileProgram(pattern, options, construction.Budget, prepareRuntime: !HasFiniteExecutionLimits,
                     matchTimeout == Regex.InfiniteMatchTimeout, out var root, out var hasScalarBoundaryLiterals, proofTier);
             var preparedRegex = _preparedRegex;
-            _asciiLiteralCountAnchorOffset =
-                matchTimeout == Regex.InfiniteMatchTimeout &&
-                IsPlainAsciiLiteral(pattern, preparedRegex, options) &&
-                preparedRegex.LiteralUtf8 is { } asciiLiteral
-                    ? Utf8AsciiExactLiteralCountExecutor.SelectRarestAnchorOffset(asciiLiteral)
-                    : -1;
-            _requiresKelvinSignFallback = RequiresKelvinSignFallback(preparedRegex);
-            _invariantCyrillicLiteralCountStrategy =
-                Utf8InvariantCyrillicLiteralCountStrategy.TryCreate(
-                    pattern,
-                    options,
-                    matchTimeout,
-                    out var invariantCyrillicLiteralCountStrategy)
-                        ? invariantCyrillicLiteralCountStrategy
-                        : null;
-            _packedNibbleLiteralFamilyCountStrategy =
-                Utf8PackedNibbleLiteralFamilyCountStrategy.TryCreate(
-                    preparedRegex,
-                    options,
-                    matchTimeout,
-                    out var packedNibbleLiteralFamilyCountStrategy)
-                        ? packedNibbleLiteralFamilyCountStrategy
-                        : null;
+            _asciiLiteralCountAnchorOffset = -1;
+            if (!preparedRegex.Features.HasUnboundedRepeat)
+            {
+                if (matchTimeout == Regex.InfiniteMatchTimeout &&
+                    IsPlainAsciiLiteral(pattern, preparedRegex, options) && preparedRegex.LiteralUtf8 is { } asciiLiteral)
+                    _asciiLiteralCountAnchorOffset = Utf8AsciiExactLiteralCountExecutor.SelectRarestAnchorOffset(asciiLiteral);
+                _requiresKelvinSignFallback = RequiresKelvinSignFallback(preparedRegex);
+                Utf8InvariantCyrillicLiteralCountStrategy.TryCreate(pattern, options, matchTimeout,
+                    out _invariantCyrillicLiteralCountStrategy);
+                Utf8PackedNibbleLiteralFamilyCountStrategy.TryCreate(preparedRegex, options, matchTimeout,
+                    out _packedNibbleLiteralFamilyCountStrategy);
+            }
             // R02a: fallback-shaped literal/concat/alt/repeat/capture patterns run the owned
             // scalar slice. Instruction-capacity exhaustion fails in owned admission;
             // pattern nesting and resource failure do not select a BCL engine.

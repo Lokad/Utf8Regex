@@ -21,7 +21,8 @@ internal static class Utf8RegexPreparer
                 ? new Utf8OwnedFindOptimizations.ByteFacts(!Utf8FrontEndSearchAnalyzer.UsesInvariantIgnoreCase(searchOptions)) : default;
             var scalarProgram = Utf8SliceParser.TryParse(scalarOptions, tree, ref byteFacts, proofCompilation, budget)
                 ?? throw new InvalidOperationException("Owned preparation must produce a scalar program.");
-            var anchoredLiteral = Utf8AnchoredLiteralClassifier.Classify(tree);
+            var anchoredLiteral = analyzedRegex.Features.HasUnboundedRepeat
+                ? default : Utf8AnchoredLiteralClassifier.Classify(tree);
             var searchPlan = byteFacts.Enabled
                 ? Utf8SearchPlan.Prepare(Utf8FrontEndSearchAnalyzer.AnalyzeTree(
                     tree!, searchOptions, budget, byteFacts.Width, byteFacts.FixedLiteral, byteFacts.RequiredLiteral, scalarProgram),
