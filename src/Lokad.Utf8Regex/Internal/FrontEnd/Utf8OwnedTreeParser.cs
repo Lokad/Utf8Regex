@@ -2666,21 +2666,23 @@ internal static class Utf8OwnedTreeParser
                 var current = frame.Node;
                 // Published sequences can still contain subtrees that need
                 // finalization. Only skip the traversal for terminal leaves.
-                var settledConcat = current is { Kind: Utf8TreeNodeKind.Concatenate, Children: Utf8TreeNode[] terms } &&
+                var settled = current is { Kind: Utf8TreeNodeKind.Concatenate, Children: Utf8TreeNode[] terms } &&
                     terms is [{ Children: null }, { Children: null }] or
                         [{ Children: null }, { Children: null }, { Children: null }] or
                         [{ Children: null }, { Children: null }, { Children: null }, { Children: null }];
-                if (!settledConcat && frame.NextChild == 0 && current is
-                    { Kind: Utf8TreeNodeKind.Concatenate, Children: Utf8ConstructionBuffer<Utf8TreeNode> children } &&
-                    IsSettledConcatenation(children.Span))
+                if (!settled && frame.NextChild == 0 &&
+                    (current is { Kind: Utf8TreeNodeKind.Concatenate, Children: Utf8ConstructionBuffer<Utf8TreeNode> children } &&
+                        IsSettledConcatenation(children.Span) ||
+                    current.Kind == Utf8TreeNodeKind.Alternate && !budget.HasActiveCheckpoint &&
+                        IsSettledLiteralAlternation(current.Children)))
                 {
                     // Enter terminal depth before Observe can freeze the
                     // vector, keeping depth admission ahead of allocation.
                     budget.EnterDepth();
                     budget.LeaveDepth();
-                    settledConcat = true;
+                    settled = true;
                 }
-                if (!settledConcat && !IsDiscardedLoop(current) && frame.NextChild < current.ChildCount)
+                if (!settled && !IsDiscardedLoop(current) && frame.NextChild < current.ChildCount)
                 {
                     var childIndex = frame.NextChild++;
                     var child = current.Child(childIndex);
@@ -2698,7 +2700,7 @@ internal static class Utf8OwnedTreeParser
                     ReplaceMergedChild(current, childIndex, child, MergeNode(storage, child, native));
                     continue;
                 }
-                var merged = settledConcat ? current : MergeNode(storage, current, native);
+                var merged = settled ? current : MergeNode(storage, current, native);
                 var finalizedChildCount = merged.ChildCount;
                 if (ReferenceEquals(merged, current) && finalizedChildCount != 0)
                 {
@@ -2773,6 +2775,21 @@ internal static class Utf8OwnedTreeParser
                     if (afterLiteral && literal) return false;
                     afterLiteral = literal;
                 }
+                return true;
+            }
+
+            static bool IsSettledLiteralAlternation(object? children)
+            {
+                ReadOnlySpan<Utf8TreeNode> arms = children switch
+                {
+                    Utf8TreeNode[] published => published,
+                    Utf8ConstructionBuffer<Utf8TreeNode> builder => builder.Span,
+                    _ => default,
+                };
+                if (arms.Length is < 2 or > 8) return false;
+                foreach (var arm in arms)
+                    if (arm.Children is not null || arm.Kind is not (Utf8TreeNodeKind.One or Utf8TreeNodeKind.Multi))
+                        return false;
                 return true;
             }
         }
