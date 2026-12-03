@@ -23,12 +23,22 @@ internal static class Utf8OwnedRequiredLiterals
         private int _longestTextLength;
         private bool _inTextRun;
         private bool _needsLongestTextWalk;
+        private bool _unknown;
+
+        internal readonly bool IsKnown => !_unknown;
 
         internal readonly (Utf8TreeNode? Literal, int Length, bool IsLongestTextLiteral) Result =>
             (_candidate, checked((int)_score), !_needsLongestTextWalk && _candidate is not null &&
                 ReferenceEquals(_candidate, _longestTextLiteral));
 
-        internal bool TryObserve(Utf8TreeNode node, Utf8OwnedFindOptimizations.ByteWidth width,
+        internal void EnterWrapper() => _needsLongestTextWalk = true;
+
+        internal void Observe(Utf8TreeNode node, Utf8OwnedFindOptimizations.ByteWidth width, Utf8ConstructionBudget budget)
+        {
+            _unknown = _unknown ? !TryResume(node) : !TryObserve(node, width, budget);
+        }
+
+        private bool TryObserve(Utf8TreeNode node, Utf8OwnedFindOptimizations.ByteWidth width,
             Utf8ConstructionBudget budget)
         {
             _needsLongestTextWalk |= node.ChildCount != 0;
@@ -83,7 +93,7 @@ internal static class Utf8OwnedRequiredLiterals
             return true;
         }
 
-        internal bool TryResume(Utf8TreeNode node)
+        private bool TryResume(Utf8TreeNode node)
         {
             // The common collector discards every earlier literal at this
             // atom, even if a previous compound needed its own traversal.

@@ -1574,8 +1574,11 @@ internal static class Utf8SliceLowerer
                     reservation.SetMasks <= budget.AvailableArrayCapacity<byte[]>())
                     lowerer.ReserveSetMasks(reservation.SetMasks);
             }
-            if (!lowerer.EmitOwnedNode(tree.Root, catalog, arena, 0, ref byteFacts, out _, out var empty))
+            var requiredLiteral = default(Utf8OwnedRequiredLiterals.LeafSelection);
+            var observeRequired = byteFacts.Enabled && tree.Root.Kind == Utf8TreeNodeKind.Concatenate;
+            if (!lowerer.EmitOwnedNode(tree.Root, catalog, arena, 0, ref byteFacts, ref requiredLiteral, observeRequired, out _, out var empty))
                 return null;
+            if (observeRequired && requiredLiteral.IsKnown) byteFacts.RequiredLiteral = requiredLiteral.Result;
             return FinishLowering(lowerer, empty, true, false, tree.UsesLiteralClassBracketSyntax,
                 true, proofCompilation);
         }
@@ -2094,6 +2097,7 @@ internal static class Utf8SliceLowerer
         // sequences, choices, captures, small repeats and single-atom assertions.
         internal bool EmitOwnedNode(Utf8TreeNode node, Utf8CaptureCatalog catalog, Utf8ConstructionArena arena,
             int depth, ref Utf8OwnedFindOptimizations.ByteFacts byteFacts,
+            ref Utf8OwnedRequiredLiterals.LeafSelection requiredLiteral, bool observeRequired,
             out Utf8OwnedFindOptimizations.ByteWidth nodeWidth, out bool empty)
         {
             var measureWidth = byteFacts.Enabled;
@@ -2121,9 +2125,6 @@ internal static class Utf8SliceLowerer
             }
 
             var alternate = node.Kind == Utf8TreeNodeKind.Alternate;
-            var observeRequiredLiteral = measureWidth && depth == 0 && node.Kind == Utf8TreeNodeKind.Concatenate;
-            var requiredLiteralKnown = observeRequiredLiteral;
-            var requiredLiteral = default(Utf8OwnedRequiredLiterals.LeafSelection);
             HasAlternation |= alternate;
             empty = !alternate;
             var jump = 0;
@@ -2142,17 +2143,20 @@ internal static class Utf8SliceLowerer
                     Budget.Checkpoint();
                     var child = node.Child(index);
                     var fork = StartBranch(alternate && index + 1 < node.ChildCount);
-                    if (!EmitOwnedNode(child, catalog, arena, depth + 1, ref byteFacts, out var childWidth, out var childEmpty))
+                    // These children have the same required leaves as their
+                    // parent sees. Score them in this traversal's original order.
+                    var observeChildren = observeRequired && child.Kind is (Utf8TreeNodeKind.Capture or
+                        Utf8TreeNodeKind.Group or Utf8TreeNodeKind.Concatenate) && child.ChildCount != 0;
+                    if (observeChildren) requiredLiteral.EnterWrapper();
+                    if (!EmitOwnedNode(child, catalog, arena, depth + 1, ref byteFacts, ref requiredLiteral, observeChildren,
+                        out var childWidth, out var childEmpty))
                         return false;
                     CloseBranch(fork, ref jump);
                     empty = alternate ? empty || childEmpty : empty && childEmpty;
                     if (measureWidth)
                     {
                         width.AddChild(node.Kind, index + 1, childWidth);
-                        if (observeRequiredLiteral)
-                            requiredLiteralKnown = requiredLiteralKnown
-                                ? requiredLiteral.TryObserve(child, childWidth, Budget)
-                                : requiredLiteral.TryResume(child);
+                        if (observeRequired && !observeChildren) requiredLiteral.Observe(child, childWidth, Budget);
                     }
                 }
                 FinishAlternation(jump);
@@ -2164,7 +2168,6 @@ internal static class Utf8SliceLowerer
                 nodeWidth = width.Complete(node);
                 byteFacts.Observe(node, depth, nodeWidth);
             }
-            if (requiredLiteralKnown) byteFacts.RequiredLiteral = requiredLiteral.Result;
             return true;
         }
 
@@ -2339,7 +2342,9 @@ internal static class Utf8SliceLowerer
             {
                 Budget.Checkpoint();
                 var exit = StartOptionalBranch(term.Kind == Utf8TreeNodeKind.Lazyloop);
-                if (!EmitOwnedNode(body, catalog, arena, depth + 1, ref facts, out var bodyWidth, out _)) return false;
+                var requiredLiteral = default(Utf8OwnedRequiredLiterals.LeafSelection);
+                if (!EmitOwnedNode(body, catalog, arena, depth + 1, ref facts, ref requiredLiteral, false, out var bodyWidth, out _))
+                    return false;
                 Budget.Checkpoint();
                 Patch(exit, Instructions.Count);
                 if (measureWidth)
@@ -2447,7 +2452,9 @@ internal static class Utf8SliceLowerer
                 var start = Instructions.Count;
                 var firstCounter = RepeatCount;
                 Budget.Checkpoint();
-                if (!EmitOwnedNode(body, catalog, arena, depth + 1, ref facts, out var bodyWidth, out _)) return false;
+                var requiredLiteral = default(Utf8OwnedRequiredLiterals.LeafSelection);
+                if (!EmitOwnedNode(body, catalog, arena, depth + 1, ref facts, ref requiredLiteral, false, out var bodyWidth, out _))
+                    return false;
                 var end = Instructions.Count;
                 var counterCount = RepeatCount - firstCounter;
                 for (var copy = 1; copy < repeat.M; copy++)
