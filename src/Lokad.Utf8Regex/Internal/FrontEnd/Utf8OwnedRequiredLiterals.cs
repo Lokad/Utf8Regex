@@ -78,15 +78,30 @@ internal static class Utf8OwnedRequiredLiterals
             else if (node.Kind != Utf8TreeNodeKind.Empty)
             {
                 _inTextRun = false;
-                if (node.Kind is Utf8TreeNodeKind.Oneloop or Utf8TreeNodeKind.Onelazy or
-                    Utf8TreeNodeKind.Setloop or Utf8TreeNodeKind.Setlazy && ResetsSelection(node))
-                {
-                    _candidate = null;
-                    _score = 0;
-                    _ascii = null;
-                }
+                if (IsResettingAtom(node)) Reset();
             }
             return true;
+        }
+
+        internal bool TryResume(Utf8TreeNode node)
+        {
+            // The common collector discards every earlier literal at this
+            // atom, even if a previous compound needed its own traversal.
+            if (!IsResettingAtom(node)) return false;
+            Reset();
+            _needsLongestTextWalk = true;
+            return true;
+        }
+
+        private static bool IsResettingAtom(Utf8TreeNode node) =>
+            node.Kind is Utf8TreeNodeKind.Oneloop or Utf8TreeNodeKind.Onelazy or
+                Utf8TreeNodeKind.Setloop or Utf8TreeNodeKind.Setlazy && ResetsSelection(node);
+
+        private void Reset()
+        {
+            _candidate = null;
+            _score = 0;
+            _ascii = null;
         }
 
         private static bool HasLiteralText(Utf8TreeNode node) =>
