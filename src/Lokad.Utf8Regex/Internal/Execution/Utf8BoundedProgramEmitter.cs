@@ -548,7 +548,9 @@ internal static class Utf8BoundedProgramEmitter
             program.RightToLeft || program.IsNonBacktracking || program.ReadsCaptures ||
             code.Length is < 2 or > MaxExpandedVisits) return false;
 
-        if (code[0] is { Kind: Utf8SliceInstructionKind.Anchor, B: 0 } and
+        ref readonly var first = ref code[0];
+        if (first.Kind == Utf8SliceInstructionKind.Boundary) return false;
+        if (first is { Kind: Utf8SliceInstructionKind.Anchor, B: 0 } and
             ({ A: (int)Utf8SliceAnchorKind.Beginning, D: not 0 } or
              { A: (int)Utf8SliceAnchorKind.Contiguous, D: 1 }))
         {
@@ -575,7 +577,9 @@ internal static class Utf8BoundedProgramEmitter
         count = 0;
         while (code[entry] is { Kind: Utf8SliceInstructionKind.Fork, B: 0 })
         {
-            var literal = entry == 0 && program.RequiredBranchLiteral.Min != 0
+            // The root already inspected this exact branch, even if it
+            // found no delimiter shared by every arm.
+            var literal = entry == 0 && program.HasCaptureFreeAsciiBranch
                 ? program.RequiredBranchLiteral
                 : Utf8SliceRunner.PrepareRequiredBranchLiteral(program, entry);
             if (literal.Min == 0) break;

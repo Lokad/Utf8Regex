@@ -781,8 +781,7 @@ internal sealed class Utf8SliceProgram
         }
         var leadingIndex = LeadingByteCandidate.InstructionIndex;
         LeadingScalarIsDecimal = leadingIndex >= 0 && instructions[leadingIndex].IsDecimalDigitSet;
-        if (groupCount == 0 && LeadingByteCandidate is { First: >= 0 and < 128, FromBranch: true, InstructionIndex: 0 } &&
-            instructions[0].Kind == Utf8SliceInstructionKind.Fork)
+        if (HasCaptureFreeAsciiBranch && instructions[0].Kind == Utf8SliceInstructionKind.Fork)
             RequiredBranchLiteral = Utf8SliceRunner.PrepareRequiredBranchLiteral(this);
         if (leadingIndex > 0 && repeatCount != 0)
         {
