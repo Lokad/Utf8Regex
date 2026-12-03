@@ -1,3 +1,4 @@
+using System.Diagnostics.CodeAnalysis;
 using System.Runtime.CompilerServices;
 using System.Text;
 using Lokad.Utf8Regex.Internal.Diagnostics;
@@ -87,20 +88,31 @@ internal sealed class Utf8ConstructionBudget
         if (_observeCheckpoints) DiagnosticCheckpoints++;
     }
 
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal void EnterDepth()
     {
-        var requested = Depth == ulong.MaxValue ? ulong.MaxValue : Depth + 1;
-        if (Depth == ulong.MaxValue || requested > MaximumDepth)
-            throw new Utf8ResourceLimitExceededException(Utf8ResourceLimitKind.ConstructionDepth, MaximumDepth, requested);
-        Depth++;
-        PeakDepth = Math.Max(PeakDepth, Depth);
+        var depth = Depth;
+        if (depth >= MaximumDepth) ThrowDepthAdmission(depth);
+        Depth = ++depth;
+        PeakDepth = Math.Max(PeakDepth, depth);
     }
 
+    [DoesNotReturn, MethodImpl(MethodImplOptions.NoInlining)]
+    private void ThrowDepthAdmission(ulong depth) =>
+        throw new Utf8ResourceLimitExceededException(Utf8ResourceLimitKind.ConstructionDepth, MaximumDepth,
+            depth == ulong.MaxValue ? ulong.MaxValue : depth + 1);
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal void LeaveDepth()
     {
-        if (Depth == 0) throw new InvalidOperationException("Construction depth release exceeds admitted frames.");
-        Depth--;
+        var depth = Depth;
+        if (depth == 0) ThrowDepthRelease();
+        Depth = depth - 1;
     }
+
+    [DoesNotReturn, MethodImpl(MethodImplOptions.NoInlining)]
+    private static void ThrowDepthRelease() =>
+        throw new InvalidOperationException("Construction depth release exceeds admitted frames.");
 
     internal static ulong ArrayBytes<T>(int count)
     {
