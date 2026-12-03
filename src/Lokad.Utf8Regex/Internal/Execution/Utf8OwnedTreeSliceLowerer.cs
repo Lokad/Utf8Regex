@@ -231,6 +231,11 @@ internal static class Utf8OwnedTreeSliceLowerer
             instructions += StreamedCounterRepeatInstructions + StreamedLiteralInstructions(terms[0]) +
                 StreamedLiteralInstructions(terms[2]);
             if (instructions <= MaxStreamedInstructionReservation) reservation = (instructions, 0);
+            else if (!budget.HasMemoryAllowance && budget.MaximumBytes == Utf8ConstructionScope.DefaultBufferBytes &&
+                budget.Maximum == Utf8ConstructionScope.DefaultInstructionCapacity &&
+                budget.MaximumDepth == Utf8ConstructionScope.DefaultDepth &&
+                TryGetAsciiLiteralLength(terms[0], out var first) && TryGetAsciiLiteralLength(terms[2], out var last))
+                reservation = (1 + StreamedCounterRepeatInstructions + first + last, 0);
             return true;
         }
         if (body.Kind is not (Utf8TreeNodeKind.Concatenate or Utf8TreeNodeKind.Alternate or Utf8TreeNodeKind.Group)) return false;
@@ -242,6 +247,27 @@ internal static class Utf8OwnedTreeSliceLowerer
 
     private static int StreamedLiteralInstructions(Utf8TreeNode node) => node.Kind == Utf8TreeNodeKind.One ? 1
         : Math.Min(MaxStreamedInstructionReservation, node.LiteralUtf8?.Length ?? node.LiteralText.Length);
+
+    private static bool TryGetAsciiLiteralLength(Utf8TreeNode node, out int length)
+    {
+        // The large hint must be exact so it transfers the admitted array
+        // without growth or a final trim. Wider scalars use incremental growth.
+        length = 0;
+        if (node.MatchCaseInsensitive || node.IsCompactFoldedUtf8Run) return false;
+        if (node.Kind == Utf8TreeNodeKind.One)
+        {
+            length = 1;
+            return node.Ch < 128;
+        }
+        if (node.LiteralUtf8 is { } bytes)
+        {
+            length = bytes.Length;
+            return length <= MaxAsciiLiteralProbe && Ascii.IsValid(bytes);
+        }
+        var text = node.LiteralText.Span;
+        length = text.Length;
+        return length <= MaxAsciiLiteralProbe && (node.IsSourceAsciiLiteral || Ascii.IsValid(text));
+    }
 
     private static bool CanStream(Utf8TreeNode node, Utf8ConstructionBudget budget, int depth, ref int remaining,
         ref int instructions, out int setMasks)
