@@ -219,19 +219,29 @@ internal static partial class Utf8SliceRunner
         }
         if (index >= code.Length || index >= 64) return (-1, 0, -1, 0, -1, false, false);
         var firstScalarIndex = index;
-        var first = GetAsciiStartEnvelope(program, code[index], budget, out var last, out var onlyEndpoints);
+        var entry = code[index];
+        if (entry.Kind is Utf8SliceInstructionKind.Fork or Utf8SliceInstructionKind.RepeatGreedy or
+            Utf8SliceInstructionKind.RepeatLazy)
+        {
+            if (entry.Kind != Utf8SliceInstructionKind.Fork && !IsOptionalStartRepeat(entry, index, code.Length))
+            {
+                // Keep the entry checkpoint of the rejected branch proof.
+                budget.Checkpoint();
+                return (-1, 0, -1, 0, firstScalarIndex, true, false);
+            }
+            var remaining = 64;
+            var start = GetBranchedStartBytes(program, index, budget, ref remaining, out var end, out var pair);
+            return (start, end, -1, 0, firstScalarIndex, true, pair && end - start > 1);
+        }
+        var first = GetAsciiStartEnvelope(program, entry, budget, out var last, out var onlyEndpoints);
         if (first < 0)
         {
-            if (GetUnfoldedUnicodeLeadRange(program, code[index], budget, out last) is >= 0 and var wide)
+            if (GetUnfoldedUnicodeLeadRange(program, entry, budget, out last) is >= 0 and var wide)
                 return (wide, last, -1, 0, firstScalarIndex, false, false);
-            if (code[index].Kind is not (Utf8SliceInstructionKind.Fork or Utf8SliceInstructionKind.RepeatGreedy or
-                Utf8SliceInstructionKind.RepeatLazy)) return (-1, 0, -1, 0, firstScalarIndex, false, false);
-            var remaining = 64;
-            first = GetBranchedStartBytes(program, index, budget, ref remaining, out last, out onlyEndpoints);
-            return (first, last, -1, 0, firstScalarIndex, true, onlyEndpoints && last - first > 1);
+            return (-1, 0, -1, 0, firstScalarIndex, false, false);
         }
         var sparsePair = onlyEndpoints && last - first > 1;
-        if (code[index].IsLiteralChoice) return (first, last, -1, 0, firstScalarIndex, true, sparsePair);
+        if (entry.IsLiteralChoice) return (first, last, -1, 0, firstScalarIndex, true, sparsePair);
         // Only straight-line mandatory entries can precede the next scalar.
         // Repeat-end/exit, optional entries and forks stay opaque: the next
         // instruction in storage need not be the next consumed scalar.
@@ -301,9 +311,9 @@ internal static partial class Utf8SliceRunner
                 first = GetBranchedStartBytes(program, index + 1, budget, ref remaining, out last, out onlyEndpoints);
                 next = entry.A;
             }
-            else if (entry.Kind is Utf8SliceInstructionKind.RepeatGreedy or Utf8SliceInstructionKind.RepeatLazy &&
-                entry.RepeatMinimum == 0 && entry.RepeatMaximum == 1 && entry.A == index + 3 && entry.A < code.Length)
+            else if (entry.Kind is Utf8SliceInstructionKind.RepeatGreedy or Utf8SliceInstructionKind.RepeatLazy)
             {
+                if (!IsOptionalStartRepeat(entry, index, code.Length)) return -1;
                 // The one-atom optional can consume its byte or skip directly
                 // through the zero-width repeat exit into the continuation.
                 first = GetStartRange(program, code[index + 1], budget, out last, out onlyEndpoints);
@@ -327,6 +337,9 @@ internal static partial class Utf8SliceRunner
         }
         return -1;
     }
+
+    private static bool IsOptionalStartRepeat(in Utf8SliceInstruction entry, int index, int instructionCount)
+        => entry.RepeatMinimum == 0 && entry.RepeatMaximum == 1 && entry.A == index + 3 && entry.A < instructionCount;
 
     private static int GetStartRange(Utf8SliceProgram program, Utf8SliceInstruction atom,
         Utf8ConstructionBudget budget, out byte last, out bool onlyEndpoints)
