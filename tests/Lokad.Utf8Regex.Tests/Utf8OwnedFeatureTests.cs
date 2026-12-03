@@ -137,8 +137,8 @@ public sealed class Utf8OwnedFeatureTests
         // Capture declarations overlap the comparator's grammar; no subject or
         // code-unit matching is involved in this metadata check.
         var oracle = new Regex(pattern, (RegexOptions)options & ~RegexOptions.Compiled);
-        Assert.Equal(oracle.GetGroupNumbers().Length, tree.CaptureCount);
-        Assert.Equal(oracle.GetGroupNames().Any(static name => !int.TryParse(name, out _)), tree.CaptureNameToNumberMapping is { Count: > 0 });
+        Assert.Equal(oracle.GetGroupNumbers().Length, tree.CaptureCatalog!.GroupNumbers.Length);
+        Assert.Equal(oracle.GetGroupNames().Any(static name => !int.TryParse(name, out _)), tree.CaptureCatalog!.NameToNumber is { Count: > 0 });
     }
 
     [Theory]

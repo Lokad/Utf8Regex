@@ -31,8 +31,7 @@ internal static class Utf8ScalarCaptureWitness
         }
         var root = Utf8TreeNode.Create(Utf8TreeNodeKind.Capture, tree.Root.Options, 0, -1);
         root.WithChild(node);
-        var wrapped = Utf8OwnedRegexTree.Create(root, tree.CaptureCount, tree.CaptureNames,
-            tree.CaptureNameToNumberMapping, tree.CaptureNumberSparseMapping, options, tree.Culture,
+        var wrapped = Utf8OwnedRegexTree.Create(root, options, tree.Culture,
             tree.CaptureCatalog, tree.UsesLiteralClassBracketSyntax, tree.UsesIgnoreCase, tree.Features, tree.LiteralEligibility);
         var program = Utf8OwnedTreeSliceLowerer.TryLower(wrapped, options);
         Assert.NotNull(program);

@@ -84,7 +84,7 @@ public sealed class Utf8TreeObjectAdmissionTests
     public void TreeAdmissionSharesTheParentAndBorrowsItsCanonicalCatalog(bool full, Utf8ResourceLimitKind kind)
     {
         var seed = Utf8OwnedTreeParser.TryParse("(?<9>😀)(?<x>b)", RegexOptions.CultureInvariant)!;
-        var loan = CompleteLoan(typeof(Utf8OwnedRegexTree), 12);
+        var loan = CompleteLoan(typeof(Utf8OwnedRegexTree), 8);
         var maximum = kind == Utf8ResourceLimitKind.ConstructionBytes ? loan : 2;
         foreach (var cutoff in new[] { 0ul, 1ul, maximum - 1, maximum, maximum + 1 }.Distinct())
         {
@@ -95,10 +95,10 @@ public sealed class Utf8TreeObjectAdmissionTests
             var checkpoint = owner.Budget.ReservedBytes;
             Utf8OwnedRegexTree? result = null;
             var failure = Record.Exception(() => result = full
-                ? Utf8OwnedRegexTree.Create(seed.Root, seed.CaptureCount, seed.CaptureNames, seed.CaptureNameToNumberMapping,
-                    seed.CaptureNumberSparseMapping, seed.Options, seed.Culture, seed.CaptureCatalog, true, true, seed.Features, seed.LiteralEligibility)
-                : Utf8OwnedRegexTree.Create(seed.Root, seed.CaptureCount, seed.CaptureNames, seed.CaptureNameToNumberMapping,
-                    seed.CaptureNumberSparseMapping, seed.Options, seed.Culture, null, false, false, seed.Features, seed.LiteralEligibility));
+                ? Utf8OwnedRegexTree.Create(seed.Root, seed.Options, seed.Culture, seed.CaptureCatalog,
+                    true, true, seed.Features, seed.LiteralEligibility)
+                : Utf8OwnedRegexTree.Create(seed.Root, seed.Options, seed.Culture, null,
+                    false, false, seed.Features, seed.LiteralEligibility));
             Assert.Equal(0ul, owner.Budget.Depth);
             if (cutoff < maximum)
             {
@@ -112,9 +112,6 @@ public sealed class Utf8TreeObjectAdmissionTests
                 Assert.NotNull(result);
                 Assert.Equal(128 + loan, owner.Budget.ReservedBytes);
                 Assert.Same(seed.Root, result.Root);
-                Assert.Same(seed.CaptureNames, result.CaptureNames);
-                Assert.Same(seed.CaptureNameToNumberMapping, result.CaptureNameToNumberMapping);
-                Assert.Same(seed.CaptureNumberSparseMapping, result.CaptureNumberSparseMapping);
                 Assert.Same(CultureInfo.InvariantCulture, result.Culture);
                 Assert.Equal(full, result.UsesLiteralClassBracketSyntax);
                 Assert.Equal(full, result.UsesIgnoreCase);

@@ -45,9 +45,9 @@ public sealed class Utf8OwnedTreeContinuationTests
         // Metadata does not depend on engine compilation. This oracle check
         // constructs the interpreted engine, without executing a deep subject.
         var oracle = new Regex(pattern, options & ~RegexOptions.Compiled);
-        Assert.Equal(oracle.GetGroupNames(), tree.CaptureNames);
+        Assert.Equal(oracle.GetGroupNames(), tree.CaptureCatalog!.GroupNames);
         Assert.Equal(oracle.GetGroupNumbers(), tree.CaptureCatalog!.GroupNumbers);
-        Assert.Equal(oracle.GetGroupNumbers().Length, tree.CaptureCount);
+        Assert.Equal(oracle.GetGroupNumbers().Length, tree.CaptureCatalog!.GroupNumbers.Length);
         AssertDeepTree(tree, depth);
     }
 
@@ -89,7 +89,7 @@ public sealed class Utf8OwnedTreeContinuationTests
         var tree = Utf8OwnedTreeParser.TryParse(pattern, options);
         Assert.NotNull(tree);
         var oracle = new Regex(pattern, options & ~RegexOptions.Compiled);
-        Assert.Equal(oracle.GetGroupNames(), tree.CaptureNames);
+        Assert.Equal(oracle.GetGroupNames(), tree.CaptureCatalog!.GroupNames);
         Assert.Equal(oracle.GetGroupNumbers(), tree.CaptureCatalog!.GroupNumbers);
         AssertDeepTree(tree, 3);
         var captures = new Stack<Utf8TreeNode>();

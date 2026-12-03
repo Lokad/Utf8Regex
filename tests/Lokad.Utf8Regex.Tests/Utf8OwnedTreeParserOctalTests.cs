@@ -114,12 +114,12 @@ public sealed class Utf8OwnedTreeParserOctalTests
         var actual = Utf8OwnedTreeParser.TryParse(pattern, (RegexOptions)options);
         Assert.NotNull(actual);
         var oracle = new Regex(pattern, (RegexOptions)options);
-        Assert.Equal(oracle.GetGroupNumbers().Length, actual.CaptureCount);
-        Assert.Equal(oracle.GetGroupNames(), actual.CaptureNames ?? []);
+        Assert.Equal(oracle.GetGroupNumbers().Length, actual.CaptureCatalog!.GroupNumbers.Length);
+        Assert.Equal(oracle.GetGroupNames(), actual.CaptureCatalog!.GroupNames);
         Assert.Equal((RegexOptions)expectedOptions, actual.Options);
         Assert.Equal(CultureInfo.InvariantCulture.Name, actual.Culture?.Name);
-        AssertGroupNameMapping(oracle, actual.CaptureNameToNumberMapping);
-        AssertGroupNumberMapping(oracle, actual.CaptureNumberSparseMapping);
+        AssertGroupNameMapping(oracle, actual.CaptureCatalog!.NameToNumber);
+        AssertGroupNumberMapping(oracle, actual.CaptureCatalog!.SparseMapping);
     }
 
     [Theory]

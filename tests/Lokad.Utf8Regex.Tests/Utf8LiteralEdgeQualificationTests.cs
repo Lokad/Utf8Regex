@@ -179,7 +179,7 @@ public sealed class Utf8LiteralEdgeQualificationTests
             literal = Utf8TreeNode.Create(Utf8TreeNodeKind.Group, options).WithChild(literal);
         var root = Utf8TreeNode.Create(Utf8TreeNodeKind.Concatenate, options);
         root.Children = new[] { Utf8TreeNode.Create(Utf8TreeNodeKind.Beginning, options), literal };
-        var deep = Utf8OwnedRegexTree.Create(root, tree.CaptureCount, tree.CaptureNames, tree.CaptureNameToNumberMapping, tree.CaptureNumberSparseMapping,
+        var deep = Utf8OwnedRegexTree.Create(root,
             tree.Options, tree.Culture, tree.CaptureCatalog, tree.UsesLiteralClassBracketSyntax, tree.UsesIgnoreCase, tree.Features, tree.LiteralEligibility);
         using var owner = new Utf8ConstructionScope(0, ulong.MaxValue, 8);
         var parent = owner.Budget.AllocateObject(17, static value => new ParentValue(value)); var checkpoint = owner.Budget.ReservedBytes;

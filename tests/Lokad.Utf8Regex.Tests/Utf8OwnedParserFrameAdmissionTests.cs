@@ -166,7 +166,7 @@ public sealed class Utf8OwnedParserFrameAdmissionTests
         {
             var tree = Utf8OwnedTreeParser.TryParse("(?<x>😀)\\k<x>", RegexOptions.CultureInvariant);
             Assert.NotNull(tree);
-            Assert.Equal(new[] { "0", "x" }, tree.CaptureNames);
+            Assert.Equal(new[] { "0", "x" }, tree.CaptureCatalog!.GroupNames);
         }
         Assert.Equal(128ul, owner.Budget.ReservedBytes);
         Assert.Equal(0ul, owner.Budget.Depth);

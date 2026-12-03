@@ -61,8 +61,8 @@ public sealed class Utf8OwnedTreeParserConditionalTests
         var actual = Utf8OwnedTreeParser.TryParse(pattern, (RegexOptions)options);
         Assert.NotNull(actual);
         var oracle = new Regex(pattern, (RegexOptions)options);
-        Assert.Equal(oracle.GetGroupNumbers().Length, actual.CaptureCount);
-        Assert.Equal(oracle.GetGroupNames(), actual.CaptureNames ?? []);
+        Assert.Equal(oracle.GetGroupNumbers().Length, actual.CaptureCatalog!.GroupNumbers.Length);
+        Assert.Equal(oracle.GetGroupNames(), actual.CaptureCatalog!.GroupNames);
         Assert.Equal((RegexOptions)expectedOptions, actual.Options);
         Assert.Equal(CultureInfo.InvariantCulture.Name, actual.Culture?.Name);
     }
@@ -75,7 +75,7 @@ public sealed class Utf8OwnedTreeParserConditionalTests
         // the owned NonBacktracking grammar admission.
         var actual = Utf8OwnedTreeParser.TryParse("(a)(?(1)b|c)", RegexOptions.NonBacktracking);
         Assert.NotNull(actual);
-        Assert.Equal(2, actual.CaptureCount);
+        Assert.Equal(2, actual.CaptureCatalog!.GroupNumbers.Length);
         Assert.Throws<NotSupportedException>(() => new Regex("(a)(?(1)b|c)", RegexOptions.NonBacktracking));
         Assert.Throws<NotSupportedException>(() => new Utf8Regex("(a)(?(1)b|c)", options: RegexOptions.NonBacktracking));
     }

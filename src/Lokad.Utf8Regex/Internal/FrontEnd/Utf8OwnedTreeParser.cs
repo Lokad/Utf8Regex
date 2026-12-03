@@ -151,8 +151,7 @@ internal static class Utf8OwnedTreeParser
                 root = top;
             }
 
-            if (!FinishNumbering(ref state, ref root, out var captureCount, out var captureNames,
-                    out var captureNameToNumber, out var captureSparseMapping))
+            if (!FinishNumbering(ref state, ref root, out var captureCatalog))
             {
                 diagnostic = state.Failure.Error != Utf8PatternError.None ? state.Failure
                     : new(Utf8PatternError.UndefinedCapture, state.Position);
@@ -174,8 +173,7 @@ internal static class Utf8OwnedTreeParser
             tree.N = -1;
             tree.Children = root;
             var culture = state.ConstructionCulture;
-            var result = Utf8OwnedRegexTree.Create(tree, captureCount, captureNames, captureNameToNumber,
-                captureSparseMapping, treeOptions, culture, state.CaptureCatalog,
+            var result = Utf8OwnedRegexTree.Create(tree, treeOptions, culture, captureCatalog,
                 state.UsesLiteralClassBracketSyntax, state.UsesIgnoreCase, features, literalEligibility);
             storage.Complete();
             construction?.Complete();
@@ -2041,25 +2039,13 @@ internal static class Utf8OwnedTreeParser
             return opener == '<' && (state.Position + 1 >= state.Pattern.Length || (state.Pattern[state.Position + 1] != '=' && state.Pattern[state.Position + 1] != '!'));
         }
 
-        static bool FinishNumbering(
-            ref ParserState state,
-            ref Utf8TreeNode root,
-            out int captureCount,
-            out string[] captureNames,
-            out IReadOnlyDictionary<string, int>? captureNameToNumber,
-            out IReadOnlyDictionary<int, int>? captureSparseMapping)
+        static bool FinishNumbering(ref ParserState state, ref Utf8TreeNode root, out Utf8CaptureCatalog catalog)
         {
-            captureCount = 0;
-            captureNames = [];
-            captureNameToNumber = null;
-            captureSparseMapping = null;
-
             var budget = Utf8ConstructionScope.CurrentBudget;
             var storage = state.Storage;
             var groupDefinitions = state.GroupDefinitions;
             var definitionCount = groupDefinitions?.Count ?? 0;
-            var definitions = budget.AllocateArray<Utf8CaptureDefinition>(definitionCount, false);
-            Utf8CaptureCatalog catalog;
+            var definitions = definitionCount == 0 ? [] : budget.AllocateArray<Utf8CaptureDefinition>(definitionCount, false);
             int[] definitionNumbers;
             try
             {
@@ -2076,8 +2062,7 @@ internal static class Utf8OwnedTreeParser
                 catalog = Utf8CaptureCatalog.Create(state.Groups, definitions, state.RequiredSlots is { Count: > 0 },
                     out definitionNumbers);
             }
-            finally { budget.ReleaseArray(definitions, false); }
-            state.CaptureCatalog = catalog;
+            finally { if (definitionCount != 0) budget.ReleaseArray(definitions, false); }
             if (groupDefinitions is not null)
             {
                 try
@@ -2100,11 +2085,6 @@ internal static class Utf8OwnedTreeParser
                     if (catalog.OrdinalFromNumber(required) < 0)
                         return state.Fail(Utf8PatternError.UndefinedCapture);
                 }
-            captureCount = catalog.GroupNumbers.Length;
-            captureNames = catalog.GroupNames;
-            captureNameToNumber = catalog.NameToNumber;
-            captureSparseMapping = catalog.SparseMapping;
-
             if (state.BackrefFixups is { } fixups)
                 foreach (var fixup in fixups.Span)
                 {
@@ -3810,7 +3790,6 @@ internal static class Utf8OwnedTreeParser
         public Utf8ConstructionBuffer<OwnedBackrefFixup>? BackrefFixups;
         public bool HasNumericFixups;
         public Utf8ConstructionBuffer<int>? RequiredSlots;
-        public Utf8CaptureCatalog? CaptureCatalog;
         public bool UsesLiteralClassBracketSyntax;
         public bool UsesIgnoreCase;
         public Utf8PatternDiagnostic Failure;
@@ -3845,7 +3824,6 @@ internal static class Utf8OwnedTreeParser
             BackrefFixups = null;
             HasNumericFixups = false;
             RequiredSlots = null;
-            CaptureCatalog = null;
             UsesLiteralClassBracketSyntax = false;
             UsesIgnoreCase = false;
             Failure = default;

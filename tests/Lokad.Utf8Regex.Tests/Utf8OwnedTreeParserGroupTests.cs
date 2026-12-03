@@ -235,12 +235,12 @@ public sealed class Utf8OwnedTreeParserGroupTests
         var actual = Utf8OwnedTreeParser.TryParse(pattern, (RegexOptions)options);
         Assert.NotNull(actual);
         var oracle = new Regex(pattern, (RegexOptions)options);
-        Assert.Equal(oracle.GetGroupNumbers().Length, actual.CaptureCount);
-        Assert.Equal(oracle.GetGroupNames(), actual.CaptureNames ?? []);
+        Assert.Equal(oracle.GetGroupNumbers().Length, actual.CaptureCatalog!.GroupNumbers.Length);
+        Assert.Equal(oracle.GetGroupNames(), actual.CaptureCatalog!.GroupNames);
         Assert.Equal((RegexOptions)options, actual.Options);
         Assert.Equal((options & (int)RegexOptions.CultureInvariant) != 0 ? CultureInfo.InvariantCulture.Name : CultureInfo.CurrentCulture.Name, actual.Culture?.Name);
-        AssertGroupNameMapping(oracle, actual.CaptureNameToNumberMapping);
-        AssertGroupNumberMapping(oracle, actual.CaptureNumberSparseMapping);
+        AssertGroupNameMapping(oracle, actual.CaptureCatalog!.NameToNumber);
+        AssertGroupNumberMapping(oracle, actual.CaptureCatalog!.SparseMapping);
     }
 
     [Fact]
@@ -250,12 +250,12 @@ public sealed class Utf8OwnedTreeParserGroupTests
         // so no BCL construction oracle exists for this row: pin the owned values.
         var actual = Utf8OwnedTreeParser.TryParse("(a)(b)", RegexOptions.NonBacktracking | RegexOptions.RightToLeft);
         Assert.NotNull(actual);
-        Assert.Equal(3, actual.CaptureCount);
-        Assert.Equal(new[] { "0", "1", "2" }, actual.CaptureNames ?? []);
+        Assert.Equal(3, actual.CaptureCatalog!.GroupNumbers.Length);
+        Assert.Equal(new[] { "0", "1", "2" }, actual.CaptureCatalog!.GroupNames);
         Assert.Equal(RegexOptions.NonBacktracking | RegexOptions.RightToLeft, actual.Options);
         Assert.Equal(CultureInfo.CurrentCulture.Name, actual.Culture?.Name);
-        Assert.Null(actual.CaptureNameToNumberMapping);
-        Assert.Null(actual.CaptureNumberSparseMapping);
+        Assert.Null(actual.CaptureCatalog!.NameToNumber);
+        Assert.Null(actual.CaptureCatalog!.SparseMapping);
     }
 
     [Theory]
@@ -369,7 +369,7 @@ public sealed class Utf8OwnedTreeParserGroupTests
         var product = new Utf8Regex(pattern, options: (RegexOptions)options);
         Assert.Equal(oracle.GetGroupNames(), Utf8GroupNames.Read(product));
         Assert.Equal(oracle.GetGroupNumbers(), Enumerable.Range(0, product.CaptureGroupCount + 1).Select(product.GroupNumberFromCaptureSlot).ToArray());
-        Assert.Equal(oracle.GetGroupNames(), actual.CaptureNames ?? []);
+        Assert.Equal(oracle.GetGroupNames(), actual.CaptureCatalog!.GroupNames);
         foreach (var inputText in inputs)
         {
             var input = Encoding.UTF8.GetBytes(inputText);

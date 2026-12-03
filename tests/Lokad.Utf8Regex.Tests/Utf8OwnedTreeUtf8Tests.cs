@@ -41,7 +41,7 @@ public sealed class Utf8OwnedTreeUtf8Tests
         Assert.NotNull(program);
         var text = new Utf8Regex(pattern, options: options);
         Assert.Equal(Enumerable.Range(0, text.CaptureGroupCount + 1).Select(text.GroupNumberFromCaptureSlot).ToArray(), tree.CaptureCatalog!.GroupNumbers);
-        Assert.Equal(Utf8GroupNames.Read(text), tree.CaptureNames);
+        Assert.Equal(Utf8GroupNames.Read(text), tree.CaptureCatalog!.GroupNames);
         // Parsing borrows only for this call, including names and literal runs.
         Array.Fill(bytes, (byte)0xff);
         string[] subjects = ["", "a", "abc", "aaaa", "ababc", "é😀😀b", "é😀é😀", "éê😀🙏",

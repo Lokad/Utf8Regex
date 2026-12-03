@@ -228,8 +228,8 @@ public sealed class Utf8OwnedTreeParserTests
         var actual = Utf8OwnedTreeParser.TryParse(pattern, RegexOptions.CultureInvariant);
         Assert.NotNull(actual);
         var oracle = new Regex(pattern, RegexOptions.CultureInvariant);
-        Assert.Equal(oracle.GetGroupNumbers().Length, actual.CaptureCount);
-        Assert.Equal(oracle.GetGroupNames(), actual.CaptureNames ?? []);
+        Assert.Equal(oracle.GetGroupNumbers().Length, actual.CaptureCatalog!.GroupNumbers.Length);
+        Assert.Equal(oracle.GetGroupNames(), actual.CaptureCatalog!.GroupNames);
         Assert.Equal(RegexOptions.CultureInvariant, actual.Options);
         Assert.Equal(CultureInfo.InvariantCulture.Name, actual.Culture?.Name);
     }
@@ -241,8 +241,8 @@ public sealed class Utf8OwnedTreeParserTests
         var actual = Utf8OwnedTreeParser.TryParse(pattern, RegexOptions.CultureInvariant);
         Assert.NotNull(actual);
         var oracle = new Regex(pattern, RegexOptions.CultureInvariant);
-        Assert.Equal(oracle.GetGroupNumbers().Length, actual.CaptureCount);
-        Assert.Equal(oracle.GetGroupNames(), actual.CaptureNames ?? []);
+        Assert.Equal(oracle.GetGroupNumbers().Length, actual.CaptureCatalog!.GroupNumbers.Length);
+        Assert.Equal(oracle.GetGroupNames(), actual.CaptureCatalog!.GroupNames);
         Assert.Equal((RegexOptions)expectedOptions, actual.Options);
         Assert.Equal(CultureInfo.InvariantCulture.Name, actual.Culture?.Name);
     }
@@ -334,8 +334,8 @@ public sealed class Utf8OwnedTreeParserTests
         var actual = Utf8OwnedTreeParser.TryParse(pattern, options);
         Assert.NotNull(actual);
         var oracle = new Regex(pattern, options);
-        Assert.Equal(oracle.GetGroupNumbers().Length, actual.CaptureCount);
-        Assert.Equal(oracle.GetGroupNames(), actual.CaptureNames ?? []);
+        Assert.Equal(oracle.GetGroupNumbers().Length, actual.CaptureCatalog!.GroupNumbers.Length);
+        Assert.Equal(oracle.GetGroupNames(), actual.CaptureCatalog!.GroupNames);
         Assert.Equal((RegexOptions)expectedOptions, actual.Options);
         Assert.Equal((options & RegexOptions.CultureInvariant) != 0 ? CultureInfo.InvariantCulture.Name : CultureInfo.CurrentCulture.Name, actual.Culture?.Name);
     }

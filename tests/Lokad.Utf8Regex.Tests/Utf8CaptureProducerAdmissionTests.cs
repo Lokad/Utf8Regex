@@ -119,7 +119,7 @@ public sealed class Utf8CaptureProducerAdmissionTests
         Assert.NotNull(tree.CaptureCatalog);
         Assert.Single(tree.CaptureCatalog.GroupNames);
         Assert.Single(tree.CaptureCatalog.GroupNumbers);
-        Assert.Equal(1, tree.CaptureCount);
+        Assert.Equal(1, tree.CaptureCatalog!.GroupNumbers.Length);
         Assert.True(owner.Budget.ReservedBytes >= 256ul +
             Utf8ConstructionBudget.ArrayBytes<string>(1) + Utf8ConstructionBudget.ArrayBytes<int>(1));
     }
