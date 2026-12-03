@@ -585,7 +585,7 @@ internal static class Utf8OwnedTreeParser
                     }
                     else if (character == '[')
                     {
-                        if (!ParseClass(ref state, out var classNode) || classNode is null)
+                        if (!ParseClass(ref state, ref context.PreviousShortClass, out var classNode) || classNode is null)
                         {
                             context.Fail();
                             return false;
@@ -1126,7 +1126,8 @@ internal static class Utf8OwnedTreeParser
             return anchor;
         }
 
-        static bool ParseClass(ref ParserState state, out Utf8TreeNode? node)
+        static bool ParseClass(ref ParserState state, ref (int Start, int Length, Utf8ScalarClass Class) previous,
+            out Utf8TreeNode? node)
         {
             // Short ASCII ranges and one fixed Unicode shorthand can publish
             // their class data without mutable segment or category buffers.
@@ -1151,7 +1152,21 @@ internal static class Utf8OwnedTreeParser
                     Utf8ConstructionScope.Checkpoint();
                     definition = Utf8ScalarClass.Create([negated ? 1 : 0, 2, 0, firstLow, firstEnd]);
                 }
-                else definition = TryReadShortAsciiClass(state, firstLow, firstEnd, negated, ref end);
+                else if (previous.Length != 0 && (state.Options & RegexOptions.ECMAScript) == 0 &&
+                    HasSameSpelling(state.Pattern, previous.Start, state.Position, previous.Length))
+                {
+                    definition = previous.Class;
+                    end = state.Position + previous.Length - 1;
+                }
+                else
+                {
+                    definition = TryReadShortAsciiClass(state, firstLow, firstEnd, negated, ref end);
+                    // This parser owns the spelling and the immutable payload.
+                    // The general class grammar and checkpointed parsing retain
+                    // their original allocation and interruption order.
+                    if (definition is { Data: [_, > 0, > 0, ..] } mixed && !state.Storage.Budget.HasActiveCheckpoint)
+                        previous = (state.Position, end + 1 - state.Position, mixed);
+                }
                 if (definition is { } parsed)
                 {
                     node = Utf8TreeNode.Create(Utf8TreeNodeKind.Set, state.Options, parsed);
@@ -1194,6 +1209,11 @@ internal static class Utf8OwnedTreeParser
             node = Utf8TreeNode.Create(Utf8TreeNodeKind.Set, state.Options & ~RegexOptions.IgnoreCase, Utf8ScalarClass.Create(data));
             node.MatchCaseInsensitive = (state.Options & RegexOptions.IgnoreCase) != 0;
             return true;
+
+            static bool HasSameSpelling(Utf8ConstructionPattern pattern, int prior, int current, int length) =>
+                length <= pattern.Length - current && (pattern.IsUtf8
+                    ? pattern.Utf8.Slice(prior, length).SequenceEqual(pattern.Utf8.Slice(current, length))
+                    : pattern.Text.AsSpan(prior, length).SequenceEqual(pattern.Text.AsSpan(current, length)));
 
             static bool IsPlainAsciiInterval(int low, int high) => low <= high && high < 128 &&
                 IsPlainClassEndpoint(low) && IsPlainClassEndpoint(high);
@@ -3881,6 +3901,7 @@ internal static class Utf8OwnedTreeParser
     {
         internal ParserState State;
         internal OwnedLiteralRun Run;
+        internal (int Start, int Length, Utf8ScalarClass Class) PreviousShortClass;
         internal Utf8TreeNode? Node;
         internal bool Failed;
         internal bool CompactFoldedAlternation;
