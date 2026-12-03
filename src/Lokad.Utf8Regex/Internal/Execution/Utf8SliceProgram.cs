@@ -627,6 +627,7 @@ internal sealed class Utf8SliceProgram
         bool usesLiteralClassBracketSyntax,
         Utf8CaptureCatalog? captureCatalog,
         bool usesCaptureOpeningJournal,
+        bool hasSingleCapturePerGroup,
         bool readsCaptures,
         bool hasBalancing,
         bool ignoreCase,
@@ -692,7 +693,7 @@ internal sealed class Utf8SliceProgram
         // Instructions and flags are complete before publishing the program.
         // Keep this bounded, allocation-free proof off repeated match attempts.
         TerminalRoot = Utf8SliceRunner.ClassifyTerminalRoot(this);
-        HasSingleCapturePerGroup = CanReadCapturesFromSlots();
+        HasSingleCapturePerGroup = hasSingleCapturePerGroup;
         if (!rightToLeft && !isNonBacktracking)
         {
             var first = instructions[0];
@@ -879,6 +880,10 @@ internal sealed class Utf8SliceProgram
         var terminalDotTail = default((int Start, int TrailingBoundary, byte[]? Bytes));
         ulong consumers = 0, accepts = 0;
         var forwardBacktracking = !rightToLeft && !isNonBacktracking;
+        var singleCaptureSlots = isRoot && forwardBacktracking && groupCount is >= 1 and <= 64 &&
+            instructions.Length <= 64 && !hasBalancing && !sawLookaround && assertions.Length == 0;
+        ulong closedCaptureSlots = 0;
+        var lastCaptureMarker = -1;
         budget.Checkpoint();
         for (var pc = 0; pc < instructions.Length; pc++)
         {
@@ -887,6 +892,7 @@ internal sealed class Utf8SliceProgram
             {
                 case Utf8SliceInstructionKind.RepeatGreedy:
                 case Utf8SliceInstructionKind.RepeatLazy:
+                    singleCaptureSlots &= instruction.A > pc;
                     // Record the final repeat layout once for runtime verification.
                     instructions[pc] = instruction with { HasSingleAtomBody = Utf8SliceRunner.IsSingleAtomRepeat(instructions, pc, instruction) };
                     if (rightToLeft)
@@ -901,10 +907,21 @@ internal sealed class Utf8SliceProgram
                     }
                     break;
                 case Utf8SliceInstructionKind.Jump when forwardBacktracking:
+                    singleCaptureSlots &= instruction.A > pc || instruction.A > lastCaptureMarker;
                     Utf8SliceRunner.MarkExcludedLoopStart(instructions, setMasks, pc, budget);
                     break;
                 case Utf8SliceInstructionKind.Fork when forwardBacktracking:
+                    singleCaptureSlots &= instruction.B == 0 && instruction.A > pc;
                     Utf8SliceRunner.PrepareAsciiFork(instructions, setMasks, pc, budget);
+                    break;
+                case Utf8SliceInstructionKind.RepeatGreedyAfterMinimum:
+                case Utf8SliceInstructionKind.RepeatLazyAfterMinimum:
+                    singleCaptureSlots &= instruction.A > pc;
+                    break;
+                case Utf8SliceInstructionKind.RepeatEnd:
+                    // Repeating a body bypasses capture unwinding. Its edge
+                    // must stay after the last capture marker.
+                    singleCaptureSlots &= instruction.A > lastCaptureMarker;
                     break;
                 case Utf8SliceInstructionKind.Set when forwardBacktracking && instruction.D > 0 && pc + 1 < instructions.Length:
                     budget.Checkpoint();
@@ -913,6 +930,7 @@ internal sealed class Utf8SliceProgram
                             instruction.D | Utf8SliceInstruction.AsciiIntervalPairFlag, instruction.IsLiteralChoice);
                     break;
                 case Utf8SliceInstructionKind.Backref:
+                    singleCaptureSlots = false;
                     readsCaptures = true;
                     // A locally completed capture already occupies its final slot.
                     // Earlier references and references inside its body need the journal.
@@ -921,12 +939,18 @@ internal sealed class Utf8SliceProgram
                 case Utf8SliceInstructionKind.TestGroup:
                 case Utf8SliceInstructionKind.BalanceStart:
                 case Utf8SliceInstructionKind.BalancePop:
+                    singleCaptureSlots = false;
                     readsCaptures = true;
                     break;
                 case Utf8SliceInstructionKind.CaptureStart:
+                    lastCaptureMarker = pc;
                     captureIsOpen = true;
                     break;
                 case Utf8SliceInstructionKind.CaptureEnd:
+                    lastCaptureMarker = pc;
+                    var slot = 1UL << instruction.A;
+                    singleCaptureSlots &= (closedCaptureSlots & slot) == 0;
+                    closedCaptureSlots |= slot;
                     captureIsOpen = false;
                     hasClosedCapture = true;
                     break;
@@ -943,6 +967,16 @@ internal sealed class Utf8SliceProgram
                     break;
                 case Utf8SliceInstructionKind.Literal:
                     hasUnicodePatternAtoms |= instruction.A >= 128;
+                    break;
+                case Utf8SliceInstructionKind.Set:
+                case Utf8SliceInstructionKind.RepeatExit:
+                case Utf8SliceInstructionKind.Accept:
+                case Utf8SliceInstructionKind.Fail:
+                case Utf8SliceInstructionKind.Dot:
+                case Utf8SliceInstructionKind.Anchor:
+                    break;
+                default:
+                    singleCaptureSlots = false;
                     break;
             }
             if (nonBacktrackingEpsilonAncestors.Length == 0) continue;
@@ -1027,6 +1061,7 @@ internal sealed class Utf8SliceProgram
             usesLiteralClassBracketSyntax,
             captureCatalog,
             usesCaptureOpeningJournal,
+            singleCaptureSlots && !usesCaptureOpeningJournal,
             readsCaptures,
             hasBalancing,
             ignoreCase,
@@ -1170,48 +1205,6 @@ internal sealed class Utf8SliceProgram
     internal int TerminalRepeatAnchor => TerminalRepeatsWithoutRewind.Anchor;
     private (Utf8SliceAnchorKind End, Utf8SearchAsciiSet Ascii) RequiredFinalAscii { get; }
     internal byte? RequiredUnanchoredFinalByte { get; }
-
-    private bool CanReadCapturesFromSlots()
-    {
-        if (GroupCount is < 1 or > 64 || Instructions.Length > 64 || IsNonBacktracking || RightToLeft ||
-            UsesCaptureOpeningJournal || HasBalancing || SawLookaround || Assertions.Length != 0)
-            return false;
-
-        // Forward forks retry with their captured slots restored. A repeat can
-        // revisit its body without unwinding, so its back edge must cross no
-        // capture marker. Count emitted closes to also reject duplicated bodies.
-        ulong closes = 0;
-        var lastCapture = -1;
-        for (var index = 0; index < Instructions.Length; index++)
-        {
-            var instruction = Instructions[index];
-            switch (instruction.Kind)
-            {
-                case Utf8SliceInstructionKind.CaptureStart:
-                    lastCapture = index;
-                    break;
-                case Utf8SliceInstructionKind.CaptureEnd:
-                    var bit = 1UL << instruction.A;
-                    if ((closes & bit) != 0) return false;
-                    closes |= bit;
-                    lastCapture = index;
-                    break;
-                case Utf8SliceInstructionKind.Fork when instruction.B == 0 && instruction.A > index:
-                case Utf8SliceInstructionKind.Jump or Utf8SliceInstructionKind.RepeatGreedy or
-                    Utf8SliceInstructionKind.RepeatLazy or Utf8SliceInstructionKind.RepeatGreedyAfterMinimum or
-                    Utf8SliceInstructionKind.RepeatLazyAfterMinimum when instruction.A > index:
-                case Utf8SliceInstructionKind.Jump or Utf8SliceInstructionKind.RepeatEnd when instruction.A > lastCapture:
-                case Utf8SliceInstructionKind.RepeatExit or Utf8SliceInstructionKind.Accept or Utf8SliceInstructionKind.Fail or
-                    Utf8SliceInstructionKind.Literal or Utf8SliceInstructionKind.Dot or Utf8SliceInstructionKind.Set or
-                    Utf8SliceInstructionKind.Hybrid or Utf8SliceInstructionKind.Shorthand or Utf8SliceInstructionKind.CategorySet or
-                    Utf8SliceInstructionKind.Anchor or Utf8SliceInstructionKind.Boundary:
-                    break;
-                default:
-                    return false;
-            }
-        }
-        return true;
-    }
 
     internal bool SkipsTerminalRewind(int repeatIndex)
     {
