@@ -21,15 +21,20 @@ internal static partial class Utf8SearchExecutor
         // Borrow the immutable family tables. An absent exact set has empty
         // search data and cannot contribute a first-byte filter.
         ref readonly var exactSearch = ref plan.AlternateLiteralSearch;
-        // A small exact family can discover complete needles in bounded
-        // windows. Only short distinct heads can carry that proof through
-        // boundary rejection without hiding another branch at the same start.
         if (!folded && !reverse && !plan.HasTrailingLiteralRequirement &&
-            plan.AlternateLiteralsUtf8 is { Length: >= 3 and <= 8 } literals &&
-            (!plan.HasBoundaryRequirements || literals.Length <= 4))
-            return TryFindSmallExactFamilyCandidate(literals, input, start, end,
-                ref invocation, out match, out found, in exactSearch.SearchData,
-                plan.LeadingBoundary, plan.TrailingBoundary);
+            plan.AlternateLiteralsUtf8 is { Length: >= 2 and <= 8 } literals)
+        {
+            if (exactSearch.SearchData.Buckets is [{ PrefixDiscriminator: { HasValue: true, Offset: > 16 } } bucket])
+                return TryFindDiscriminatedFamily(bucket, exactSearch.SearchData.ShortestLength, input, start, end,
+                    plan.LeadingBoundary, plan.TrailingBoundary, ref invocation, out match, out found);
+
+            // Only short distinct heads can carry a complete-needle proof
+            // through boundary rejection without hiding a same-start branch.
+            if (literals.Length >= 3 && (!plan.HasBoundaryRequirements || literals.Length <= 4))
+                return TryFindSmallExactFamilyCandidate(literals, input, start, end,
+                    ref invocation, out match, out found, in exactSearch.SearchData,
+                    plan.LeadingBoundary, plan.TrailingBoundary);
+        }
         PreparedByteSearch? firstByteSearch = null;
         if (folded && plan.AlternateIgnoreCaseLiteralSearch is
             { ShortestLength: > 0 and < int.MaxValue } foldedSearch)
@@ -39,6 +44,73 @@ internal static partial class Utf8SearchExecutor
         return TryFindLiteralFamilyCore(plan.AlternateLiteralsUtf8 ?? [], folded, true,
             firstByteSearch, plan.LeadingBoundary, plan.TrailingBoundary, plan.TrailingLiteralUtf8,
             input, start, end, reverse, ref invocation, out match, out found);
+    }
+
+    private static Utf8ExecutionLimitKind TryFindDiscriminatedFamily(AsciiExactLiteralBucket bucket, int shortest,
+        ReadOnlySpan<byte> input, int start, int end, Utf8BoundaryRequirement leadingBoundary,
+        Utf8BoundaryRequirement trailingBoundary, ref Utf8SliceInvocation invocation,
+        out PreparedSearchMatch match, out bool found)
+    {
+        match = default;
+        found = false;
+        ArgumentOutOfRangeException.ThrowIfNegative(start);
+        ArgumentOutOfRangeException.ThrowIfGreaterThan(end, input.Length);
+        ArgumentOutOfRangeException.ThrowIfGreaterThan(start, end);
+        var literals = bucket.Literals;
+        var discriminator = bucket.PrefixDiscriminator;
+        var offset = discriminator.Offset;
+        var head = bucket.FirstByte;
+        Span<byte> keys = stackalloc byte[8];
+        for (var index = 0; index < literals.Length; index++) keys[index] = literals[index][offset];
+
+        // A wide shared prefix can occur at many false starts. Search the
+        // unique byte column first, then verify only the selected branch.
+        var last = end - shortest;
+        Utf8ExecutionLimitKind breach;
+        for (var low = start; low <= last;)
+        {
+            breach = invocation.CheckInput();
+            if (breach != Utf8ExecutionLimitKind.None) return breach;
+            var length = Math.Min(LiteralComparisonWindowBytes, last - low + 1);
+            var firstHead = input.Slice(low, length).IndexOf(head);
+            if (firstHead < 0)
+            {
+                low += length;
+                continue;
+            }
+            var column = input.Slice(low + firstHead + offset, length - firstHead);
+            var relative = column.IndexOfAny(keys[..literals.Length]);
+            if (relative < 0)
+            {
+                low += length;
+                continue;
+            }
+
+            var candidate = low + firstHead + relative;
+            low = candidate + 1;
+            if (input[candidate] != head) continue;
+            var ordinal = discriminator.FindOrdinal(column[relative]);
+            var literal = literals[ordinal];
+            if (literal.Length > end - candidate) continue;
+            breach = TryCompareLiteral(input.Slice(candidate, literal.Length), literal, false, ref invocation, out var equal);
+            if (breach != Utf8ExecutionLimitKind.None) return breach;
+            if (!equal) continue;
+            breach = TryConfirmLiteral(leadingBoundary, trailingBoundary, null,
+                input, candidate, literal.Length, ref invocation, out var accepted);
+            if (breach != Utf8ExecutionLimitKind.None) return breach;
+            if (!accepted) continue;
+            breach = invocation.CheckInput();
+            invocation.Budget.ThrowIfCancellationRequested();
+            if (breach != Utf8ExecutionLimitKind.None) return breach;
+            Utf8SearchDiagnosticsSession.Current?.CountSearchCandidate();
+            match = new PreparedSearchMatch(candidate, literal.Length, ordinal);
+            found = true;
+            return Utf8ExecutionLimitKind.None;
+        }
+
+        breach = invocation.CheckInput();
+        invocation.Budget.ThrowIfCancellationRequested();
+        return breach;
     }
 
     // Prepared Python hints can lend their first-byte union without applying

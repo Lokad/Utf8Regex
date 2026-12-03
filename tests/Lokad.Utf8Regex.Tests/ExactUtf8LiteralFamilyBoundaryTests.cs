@@ -323,6 +323,36 @@ public sealed class ExactUtf8LiteralFamilyBoundaryTests
     }
 
     [Theory]
+    [InlineData(2047)]
+    [InlineData(2048)]
+    [InlineData(2049)]
+    public void WideDiscriminatorKeepsWindowsBoundsAndScalarConfirmation(int start)
+    {
+        var prefix = new string('a', 130);
+        var first = prefix + "X";
+        var second = prefix + "Yz";
+        var pattern = $@"\b(?:{first}|{second}|{prefix}Z)\b";
+        var rejected = $"é{first}! {second}é ";
+        var padding = start - Encoding.UTF8.GetByteCount(rejected) - 1;
+        var input = Encoding.UTF8.GetBytes(rejected + new string('Y', padding) + " " + second);
+        using var regex = new Utf8Regex(pattern, policy: new() { MatchTimeout = TimeSpan.FromSeconds(10) });
+
+        Assert.Equal(new Utf8CaptureRange(start, input.Length), regex.Match(input));
+        Assert.Equal(1, regex.Count(input));
+        Assert.False(regex.IsMatch(input.AsSpan(0, input.Length - 1)));
+
+        using var cancellation = new CancellationTokenSource();
+        var polls = 0;
+        var session = Utf8SearchDiagnosticsSession.Start(_ => { if (++polls == 3) cancellation.Cancel(); });
+        try
+        {
+            var error = Assert.Throws<OperationCanceledException>(() => regex.Match(input, cancellationToken: cancellation.Token));
+            Assert.Equal(cancellation.Token, error.CancellationToken);
+        }
+        finally { session.Complete(); }
+    }
+
+    [Theory]
     [InlineData(false)]
     [InlineData(true)]
     public void ControlledWordFamilySearchChecksOriginalCancellation(bool writeSlots)

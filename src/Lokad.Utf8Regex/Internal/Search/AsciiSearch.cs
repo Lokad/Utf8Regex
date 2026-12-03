@@ -563,11 +563,12 @@ internal readonly struct AsciiExactLiteralPrefixDiscriminator
     }
 
     public int Offset { get; }
+    public int FindOrdinal(byte value) => _ordinalsByByte![value] - 1;
 
     public byte[]? FindLiteral(byte value, ReadOnlySpan<byte[]> literals)
     {
-        var ordinal = _ordinalsByByte![value];
-        return ordinal == 0 ? null : literals[ordinal - 1];
+        var ordinal = FindOrdinal(value);
+        return ordinal < 0 ? null : literals[ordinal];
     }
 
     public bool HasValue => _ordinalsByByte is not null;
