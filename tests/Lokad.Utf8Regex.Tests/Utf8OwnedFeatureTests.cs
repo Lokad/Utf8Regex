@@ -14,6 +14,8 @@ public sealed class Utf8OwnedFeatureTests
         yield return ["a|b", 512, "Capture,Alternate,One,One"];
         yield return ["(a|b)", 512, "Capture,Capture,Alternate,One,One"];
         yield return ["(a|b|c)", 512, "Capture,Capture,Alternate,One,One,One"];
+        yield return [@"\11|b", 512, "Capture,Alternate,One,One"];
+        yield return ["a|b{0}|c", 512, "Capture,Alternate,One,Empty,One"];
         yield return ["a(b|c)d", 512, "Capture,Concatenate,One,Capture,Alternate,One,One,One"];
         yield return ["(ab|cd)(ef|gh)", 512, "Capture,Concatenate,Capture,Alternate,Multi,Multi,Capture,Alternate,Multi,Multi"];
         yield return ["(a)", 512, "Capture,Capture,One"];

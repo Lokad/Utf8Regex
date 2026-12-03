@@ -228,16 +228,38 @@ internal static class Utf8OwnedTreeParser
                         branches.Add(branch);
                         branch = CreateComposite(Utf8TreeNodeKind.Alternate, frame.EntryOptions, branches, ref state);
                     }
+                    else if (frame.FirstNode is { } first)
+                    {
+                        var second = frame.SecondNode;
+                        var arms = state.Storage.Allocate<Utf8TreeNode>(second is null ? 2 : 3);
+                        arms[0] = first;
+                        if (second is not null) arms[1] = second;
+                        arms[^1] = branch;
+                        branch = CreateComposite(Utf8TreeNodeKind.Alternate, frame.EntryOptions, arms, ref state);
+                    }
                     if (frame.ClosesGroup) CompleteGroup(ref context, ref frame, branch);
                     else context.Complete(branch);
                     return false;
                 }
-                // A separator proves that this frame needs a branch vector.
-                (frame.Nodes ??= state.Storage.Buffer<Utf8TreeNode>()).Add(branch);
+                // Keep the first two arms in the frame. The final arity is
+                // known before an alternation of two or three arms is stored.
+                if (frame.Nodes is { } existing) existing.Add(branch);
+                else if (frame.FirstNode is null) frame.FirstNode = branch;
+                else if (frame.SecondNode is null) frame.SecondNode = branch;
+                else
+                {
+                    var wider = state.Storage.Buffer<Utf8TreeNode>();
+                    wider.EnsureCapacity(4);
+                    wider.Add(frame.FirstNode);
+                    wider.Add(frame.SecondNode);
+                    wider.Add(branch);
+                    frame.Nodes = wider;
+                }
                 state.Position++;
             }
             Utf8ConstructionScope.Checkpoint();
-            if (frame.Depth == 0) state.Depth0Branch = frame.Nodes?.Count ?? 0;
+            if (frame.Depth == 0)
+                state.Depth0Branch = frame.Nodes?.Count ?? (frame.SecondNode is not null ? 2 : frame.FirstNode is not null ? 1 : 0);
             frame.Stage = 1;
             child = new(OwnedParseProduction.Concatenation, frame.Depth);
             return true;
@@ -664,13 +686,30 @@ internal static class Utf8OwnedTreeParser
             }
 
             FlushRun(state, ref frame, run, context.CompactFoldedAlternation, final: true);
-            if (frame.SecondNode is not null)
+            if (frame.SecondNode is { } second)
+            {
+                var first = frame.FirstNode!;
+                // A surviving single-set repeat prevents a literal merge.
+                // Both children are complete and neither can be pruned.
+                if (IsSurvivingSetRepeat(first) && IsMergeableLiteral(second) ||
+                    IsSurvivingSetRepeat(second) && IsMergeableLiteral(first))
+                {
+                    var pair = state.Storage.Allocate<Utf8TreeNode>(2);
+                    pair[0] = first;
+                    pair[1] = second;
+                    context.Complete(CreateComposite(Utf8TreeNodeKind.Concatenate, frame.EntryOptions, pair, ref state));
+                    return false;
+                }
                 frame.Nodes = StartConcatenationChildren(state.Storage, ref frame, 2);
+            }
             var node = frame.Nodes is { } children
                 ? CreateComposite(Utf8TreeNodeKind.Concatenate, frame.EntryOptions, children, ref state)
                 : frame.FirstNode ?? Utf8TreeNode.Create(Utf8TreeNodeKind.Concatenate, frame.EntryOptions);
             context.Complete(node);
             return false;
+
+            static bool IsSurvivingSetRepeat(Utf8TreeNode node) =>
+                node is { Kind: Utf8TreeNodeKind.Setloop or Utf8TreeNodeKind.Setlazy, N: > 0 };
         }
 
         static void AddConcatenationChild(Utf8ConstructionSession storage, ref OwnedParseFrame frame, Utf8TreeNode child,
@@ -2622,8 +2661,7 @@ internal static class Utf8OwnedTreeParser
             static void ReplaceMergedChild(Utf8TreeNode parent, int index, Utf8TreeNode child, Utf8TreeNode merged)
             {
                 if (ReferenceEquals(child, merged)) return;
-                if (parent.Children is Utf8ConstructionBuffer<Utf8TreeNode> children) children[index] = merged;
-                else parent.Children = merged;
+                SetChild(parent, index, merged);
             }
         }
 
@@ -3006,14 +3044,14 @@ internal static class Utf8OwnedTreeParser
                 return;
             }
 
-            if (parent.Children is Utf8ConstructionBuffer<Utf8TreeNode> siblings)
+            if (parent.Children is Utf8ConstructionBuffer<Utf8TreeNode> or Utf8TreeNode[])
             {
-                for (var i = 0; i < siblings.Count; i++)
+                for (var i = 0; i < parent.ChildCount; i++)
                 {
                     Utf8ConstructionScope.Checkpoint();
-                    if (ReferenceEquals(siblings[i], oldNode))
+                    if (ReferenceEquals(parent.Child(i), oldNode))
                     {
-                        siblings[i] = fresh;
+                        SetChild(parent, i, fresh);
                         return;
                     }
                 }
@@ -3024,8 +3062,15 @@ internal static class Utf8OwnedTreeParser
             parent.Children = fresh;
         }
 
+        static void SetChild(Utf8TreeNode parent, int index, Utf8TreeNode child)
+        {
+            if (parent.Children is Utf8ConstructionBuffer<Utf8TreeNode> buffer) buffer[index] = child;
+            else if (parent.Children is Utf8TreeNode[] children) children[index] = child;
+            else parent.Children = child;
+        }
+
         static Utf8TreeNode CreateComposite(Utf8TreeNodeKind kind, RegexOptions options,
-            Utf8ConstructionBuffer<Utf8TreeNode> children, ref ParserState state)
+            object children, ref ParserState state)
         {
             var node = Utf8TreeNode.Create(kind, options);
             node.Children = children;
