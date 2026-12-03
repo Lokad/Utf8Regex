@@ -1792,8 +1792,8 @@ internal static class Utf8SliceLowerer
         {
             Instructions.Dispose();
             BackreferenceLowerings?.Dispose();
-            (_setMasks as Utf8ConstructionBuffer<byte[]>)?.Dispose();
-            (_categorySetMembers as Utf8ConstructionBuffer<Utf8SliceNode.CategorySetMember[]>)?.Dispose();
+            DisposeClassTables<byte>(_setMasks);
+            DisposeClassTables<Utf8SliceNode.CategorySetMember>(_categorySetMembers);
             Assertions?.Dispose();
             CaptureOpenings?.Dispose();
             NonBacktrackingScopes?.Dispose();
@@ -1837,7 +1837,7 @@ internal static class Utf8SliceLowerer
             new(Utf8SliceInstructionKind.Literal, scalar.Value,
                 foldCase && Utf8SliceCaseEquivalences.HasAlternateScalar(scalar, CaseBehavior) ? 1 : 0, 0, 0);
 
-        internal byte[][] TakeSetMasks() => TakeClassTables<byte>(_setMasks);
+        internal byte[][] TakeSetMasks() => TakeClassTables<byte>(ref _setMasks);
 
         internal void ReserveSetMasks(int count)
         {
@@ -1847,13 +1847,24 @@ internal static class Utf8SliceLowerer
         }
 
         internal Utf8SliceNode.CategorySetMember[][] TakeCategorySetMembers() =>
-            TakeClassTables<Utf8SliceNode.CategorySetMember>(_categorySetMembers);
+            TakeClassTables<Utf8SliceNode.CategorySetMember>(ref _categorySetMembers);
 
-        private T[][] TakeClassTables<T>(object? tables)
+        private T[][] TakeClassTables<T>(ref object? tables)
         {
             if (tables is null) return [];
             if (tables is Utf8ConstructionBuffer<T[]> buffer) return buffer.Take();
+            if (tables is T[][] pair)
+            {
+                tables = null;
+                return pair;
+            }
             return PublishSingleClassTable((T[])tables);
+        }
+
+        private void DisposeClassTables<T>(object? tables)
+        {
+            if (tables is T[][] pair) Budget.ReleaseArray(pair, false);
+            else (tables as Utf8ConstructionBuffer<T[]>)?.Dispose();
         }
 
         private T[][] PublishSingleClassTable<T>(T[] table)
@@ -1873,12 +1884,20 @@ internal static class Utf8SliceLowerer
             if (tables is T[] first)
             {
                 if (ReferenceEquals(first, table)) return 0;
-                var pair = new Utf8ConstructionBuffer<T[]>(Budget);
-                pair.EnsureCapacity(2, exact: true);
-                pair.Add(first);
-                pair.Add(table);
-                tables = pair;
+                var finished = Budget.AllocateArray<T[]>(2, false);
+                finished[0] = first;
+                finished[1] = table;
+                tables = finished;
                 return 1;
+            }
+            if (tables is T[][] pair)
+            {
+                if (ReferenceEquals(pair[1], table)) return 1;
+                if (ReferenceEquals(pair[0], table)) return 0;
+                var growing = new Utf8ConstructionBuffer<T[]>(Budget, pair);
+                tables = growing;
+                growing.Add(table);
+                return 2;
             }
             var buffer = (Utf8ConstructionBuffer<T[]>)tables;
             var index = buffer.Count;
@@ -2035,6 +2054,7 @@ internal static class Utf8SliceLowerer
         private byte[]? GetLastSetMask() => _setMasks switch
         {
             byte[] first => first,
+            byte[][] pair => pair[1],
             Utf8ConstructionBuffer<byte[]> { Count: > 0 } tables => tables[tables.Count - 1],
             _ => null,
         };

@@ -14,6 +14,13 @@ internal sealed class Utf8ConstructionBuffer<T>(Utf8ConstructionBudget budget, b
     internal static Utf8ConstructionBuffer<T> Create(Utf8ConstructionBudget owner, bool instructions) =>
         owner.AllocateObject((owner, instructions), static state => new Utf8ConstructionBuffer<T>(state.owner, state.instructions));
     internal Utf8ConstructionBuffer(Utf8ConstructionBudget budget) : this(budget, false) { }
+    // Take ownership of an already admitted, fully initialized array.
+    internal Utf8ConstructionBuffer(Utf8ConstructionBudget budget, T[] fullItems) : this(budget, false)
+    {
+        _items = fullItems;
+        Count = fullItems.Length;
+    }
+
     internal Utf8ConstructionBudget Budget => budget;
     internal int Count { get; private set; }
     internal int Capacity => _items.Length;
