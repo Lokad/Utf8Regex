@@ -519,23 +519,19 @@ internal sealed class Utf8SliceAssertion
     }
 
     internal static ulong ObjectBytes => Utf8ConstructionBudget.ObjectBytes<(Utf8SliceProgram, int, int, bool, uint?, int)>();
-    internal static Utf8SliceAssertion Create(Utf8SliceProgram body, int minLengthBytes, int maxLengthBytes, bool isLookbehind)
-        => Create(body, minLengthBytes, maxLengthBytes, isLookbehind, null);
-
-    internal static Utf8SliceAssertion Create(Utf8SliceProgram body, int minLengthBytes, int maxLengthBytes, bool isLookbehind, uint? forwardScalarCount)
+    internal static Utf8SliceAssertion Create(Utf8SliceProgram body, int minLengthBytes, int maxLengthBytes, bool isLookbehind,
+        Utf8ConstructionBudget budget, uint? forwardScalarCount = null)
     {
-        using var owner = Utf8ConstructionScope.Enter();
         var code = body.Instructions;
         var inlineLiteralPrefixLength = code.Length != 0 && code[^1].Kind == Utf8SliceInstructionKind.Accept
-            ? FindInlineLiteralPrefixLength(code, 0, code.Length - 1, owner.Budget) : -1;
+            ? FindInlineLiteralPrefixLength(code, 0, code.Length - 1, budget) : -1;
         if (inlineLiteralPrefixLength < 0 && code is
             [{ IsInlineAssertionClass: true }, { Kind: Utf8SliceInstructionKind.Accept }])
             inlineLiteralPrefixLength = Utf8SliceInstruction.InlineClassAssertion;
-        var result = owner.Budget.AllocateObject(
+        return budget.AllocateObject(
             (body, minLengthBytes, maxLengthBytes, isLookbehind, forwardScalarCount, inlineLiteralPrefixLength),
             static state => new Utf8SliceAssertion(state.body, state.minLengthBytes, state.maxLengthBytes,
                 state.isLookbehind, state.forwardScalarCount, state.inlineLiteralPrefixLength));
-        owner.Complete(); return result;
     }
 
     internal static int FindInlineLiteralPrefixLength(ReadOnlySpan<Utf8SliceInstruction> code,
@@ -2533,6 +2529,14 @@ internal static class Utf8SliceLowerer
                 CaseBehavior, NonBacktracking, Budget) { CaptureCatalog = CaptureCatalog };
             try
             {
+                // These leaves emit one instruction without allocating a
+                // payload. Reserve the exact body and Accept together when
+                // both fit and the leaf can enter its original depth.
+                if (request.Node is Utf8SliceNode.SetNode or Utf8SliceNode.LiteralNode &&
+                    !Budget.HasMemoryAllowance && Budget.Depth < Budget.MaximumDepth &&
+                    Budget.Maximum - Budget.Reserved >= 2 &&
+                    Budget.AvailableArrayCapacity<Utf8SliceInstruction>() >= 2)
+                    body.Instructions.EnsureCapacity(2, exact: true);
                 if (!body.EmitBoundedNode(request.Node)) return false;
                 LastSubprogram = FinishLowering(body, request.Node.Facts.CanMatchEmpty, isRoot: false,
                     usesInterpretedLazyLoopSemantics: false, usesLiteralClassBracketSyntax: false,
@@ -2965,7 +2969,7 @@ internal static class Utf8SliceLowerer
                     var width = behind.Body.Facts;
                     var lookbehinds = Assertions ??= new(Budget);
                     var assertionIndex = lookbehinds.Count;
-                    lookbehinds.Add(Utf8SliceAssertion.Create(body, width.Minimum, width.Maximum, true, behind.ForwardScalarCount));
+                    lookbehinds.Add(Utf8SliceAssertion.Create(body, width.Minimum, width.Maximum, true, Budget, behind.ForwardScalarCount));
                     Emit(new(Utf8SliceInstructionKind.Lookbehind, assertionIndex, behind.Positive ? 1 : 0, 0, 0));
                     break;
                 case Utf8SliceNode.CaptureNode capture:
@@ -3144,7 +3148,7 @@ internal static class Utf8SliceLowerer
                 var width = body.Facts;
                 var assertions = Assertions ??= new(Budget);
                 var index = assertions.Count;
-                assertions.Add(Utf8SliceAssertion.Create(program, width.Minimum, width.Maximum, false));
+                assertions.Add(Utf8SliceAssertion.Create(program, width.Minimum, width.Maximum, false, Budget));
                 Emit(new(Utf8SliceInstructionKind.Lookahead, index, positive ? 1 : 0, 0, 0));
                 return false;
             }
