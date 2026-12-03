@@ -20,6 +20,7 @@ public sealed class Utf8ScalarClassPreparationTests
     [InlineData(@"[a-z]")] [InlineData(@"[^a]")] [InlineData(@"[\s-[\t]]")] [InlineData(@"[\s-[\s]]")]
     [InlineData(@"[^\S-[\t]]")] [InlineData(@"[\s-[\t-[\r]]]")] [InlineData(@"[^a-[^b]]")] [InlineData(@"[\p{L}-[A-Z]]")]
     [InlineData(@"\s")] [InlineData(@"\S")] [InlineData(@"[\S\t]")] [InlineData(@"[\s\S]")]
+    [InlineData(@"[\s/?#]")] [InlineData(@"[^\s/?#]")] [InlineData(@"[^\S \t]")]
     [InlineData(@"\p{Lu}")] [InlineData(@"\P{Ll}")] [InlineData(@"[\p{L}\p{N}]")] [InlineData(@"[^\p{L}\p{N}]")]
     [InlineData(@"\p{IsBasicLatin}")] [InlineData(@"\P{IsBasicLatin}")] [InlineData(@"[\P{IsGreek}0-9]")] [InlineData(@"\p{Cs}")]
     [InlineData(@"[\p{L}-[A-Z-[M]]]")] [InlineData(@"[\P{L}-[^a-[b]]]")] [InlineData(@"[\s-[\S]]")]

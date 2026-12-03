@@ -1926,10 +1926,10 @@ internal static class Utf8SliceLowerer
             return index;
         }
 
-        private void EmitSet(Utf8SliceNode.SetNode node)
+        private void EmitSet(Utf8SliceNode.SetNode node, byte[]? projectedMask = null)
         {
             CheckSetMask(node);
-            Emit(CreateSetInstruction(node, AddClassTable(ref _setMasks, node.Mask16)));
+            Emit(CreateSetInstruction(node, AddClassTable(ref _setMasks, projectedMask ?? node.Mask16)));
         }
 
         private static void CheckSetMask(Utf8SliceNode.SetNode node)
@@ -2591,7 +2591,7 @@ internal static class Utf8SliceLowerer
                 try
                 {
                     Budget.Checkpoint();
-                    if (node is Utf8SliceNode.SetNode set) EmitSet(set);
+                    if (node is Utf8SliceNode.SetNode set) EmitSet(set, projectedMask);
                     else EmitCategorySet((Utf8SliceNode.CategorySetNode)node, projectedMask);
                     return !Failed;
                 }
