@@ -15,7 +15,8 @@ public sealed partial class Utf8Regex
     private static (Utf8PreparedRegex Prepared, Utf8CompiledEngineKind Kind,
         Utf8LiteralCompiledEngineRuntime? Runtime, Utf8CaptureCatalog Captures) CompileProgram(
         Utf8ConstructionPattern pattern, RegexOptions options, Utf8ConstructionBudget budget, bool prepareRuntime,
-        out Utf8TreeNode? root, Utf8BoundedProgramEmitter.Compilation proofCompilation)
+        bool infiniteTimeout, out Utf8TreeNode? root, out bool hasScalarBoundaryLiterals,
+        Utf8BoundedProgramEmitter.Compilation proofCompilation)
     {
         budget.EnterDepth();
         try
@@ -23,9 +24,16 @@ public sealed partial class Utf8Regex
             var effectiveOptions = Utf8RegexSyntax.NormalizeNonSemanticOptions(options);
             var prepared = Utf8FrontEnd.Compile(pattern, effectiveOptions, options, out root, proofCompilation, budget);
             var kind = Utf8CompiledEngineSelector.Select(prepared);
+            var program = prepared.ScalarProgram;
+            hasScalarBoundaryLiterals = prepared.HasLiteralPlan && HasScalarBoundaryLiteralSearch(prepared, program, options);
+            // The installed counter and its exact verifier cover discovery and
+            // Count. Controlled operations still have the owned scalar program.
+            var packedBoundaryOnly = infiniteTimeout && hasScalarBoundaryLiterals &&
+                prepared.SearchPlan.BoundaryFamilyCounter is not null &&
+                program is { GroupCount: 0, IsNonBacktracking: false };
             // The scalar program owns any compiled anchored verifier. Fixed
             // numeric policies can use it without a separate literal runtime.
-            var runtime = prepareRuntime && kind != Utf8CompiledEngineKind.FallbackRegex
+            var runtime = prepareRuntime && kind != Utf8CompiledEngineKind.FallbackRegex && !packedBoundaryOnly
                 ? Utf8LiteralCompiledEngineRuntime.Create(kind, prepared, (options & RegexOptions.RightToLeft) != 0) : null;
             var captures = prepared.SemanticRegex.CaptureCatalog ??
                 throw new InvalidOperationException("Owned preparation must produce capture metadata.");

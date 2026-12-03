@@ -154,6 +154,71 @@ public sealed class Utf8ExactLiteralSetAdmissionTests
         Assert.Equal(new Utf8CaptureRange(8, 13), single.Match("éthere think"u8));
     }
 
+    [Theory]
+    [InlineData(0)]
+    [InlineData(128)]
+    public void PackedBoundaryFamilyNeedsNoSeparateRuntimeForPublicOperations(int prefixLength)
+    {
+        const string pattern = @"\b(?:the|and|that|have|for)\b";
+        const RegexOptions options = RegexOptions.CultureInvariant | RegexOptions.Compiled;
+        using var regex = new Utf8Regex(pattern, options);
+        using var finite = new Utf8Regex(pattern, options, new()
+        {
+            ResourcePolicy = new() { MaxWorkingBytes = 1 << 20, MaxResultBytes = 1 << 20 }
+        });
+        using var timed = new Utf8Regex(pattern, options, new() { MatchTimeout = TimeSpan.FromSeconds(10) });
+        using var cancellation = new CancellationTokenSource();
+
+        if (Sse2.IsSupported && Ssse3.IsSupported)
+        {
+            Assert.NotNull(regex.Inspection.SearchPlan.BoundaryFamilyCounter);
+            Assert.Null(regex.Inspection.CompiledRuntime);
+        }
+        else
+        {
+            Assert.Null(regex.Inspection.SearchPlan.BoundaryFamilyCounter);
+            Assert.NotNull(regex.Inspection.CompiledRuntime);
+        }
+
+        Assert.NotNull(timed.Inspection.CompiledRuntime);
+        var prefix = new string('.', prefixLength);
+        var input = Encoding.UTF8.GetBytes(prefix + "éthe and😀for thatx");
+        var miss = Encoding.UTF8.GetBytes(prefix + "éthe thatx");
+        var first = new Utf8CaptureRange(prefixLength + 6, prefixLength + 9);
+        var second = new Utf8CaptureRange(prefixLength + 13, prefixLength + 16);
+        var replacement = prefix + "éthe |😀| thatx";
+        string[] pieces = [prefix + "éthe ", "😀", " thatx"];
+
+        foreach (var engine in new[] { regex, finite, timed })
+        foreach (var token in new[] { CancellationToken.None, cancellation.Token })
+        {
+            Assert.True(engine.IsMatch(input, token));
+            Assert.False(engine.IsMatch(miss, token));
+            Assert.Equal(0, engine.Count(miss, token));
+            Assert.Equal(2, engine.Count(input, token));
+            Assert.Equal(first, engine.Match(input, cancellationToken: token));
+            Assert.Equal(default, engine.Match(miss, cancellationToken: token));
+            var slots = new Utf8CaptureRange[1];
+            Assert.Equal(second, engine.Match(input, first.EndOffsetInBytes, slots, token));
+            Assert.Equal(second, slots[0]);
+            var ranges = engine.EnumerateMatches(input, cancellationToken: token);
+            Assert.True(ranges.MoveNext());
+            Assert.Equal(first.StartOffsetInBytes, ranges.Current.StartOffsetInBytes);
+            Assert.True(ranges.MoveNext());
+            Assert.Equal(second.StartOffsetInBytes, ranges.Current.StartOffsetInBytes);
+            Assert.False(ranges.MoveNext());
+            using var cursor = engine.CreateMatchCursor(input, first.EndOffsetInBytes, token);
+            Assert.True(cursor.MoveNext(out var match));
+            Assert.Equal(second.StartOffsetInBytes, match.Value.StartOffsetInBytes);
+            Assert.False(cursor.MoveNext(out _));
+            Assert.Equal(replacement, Encoding.UTF8.GetString(engine.Replace(input, "|"u8, token)));
+            var actual = new List<string>();
+            foreach (var piece in engine.EnumerateSplits(input, cancellationToken: token))
+                actual.Add(Encoding.UTF8.GetString(piece.GetValueBytes()));
+            Assert.Equal(pieces, actual);
+        }
+    }
+
     private static byte[][] CutoffFamily(int kind) => Family(kind == 0 ? 5 : kind == 1 ? 7 : 9);
     private static ulong Prepare(int kind, byte[][] values)
     {

@@ -96,7 +96,8 @@ public sealed partial class Utf8Regex : IDisposable
                 ? sharedBranchTier ? Utf8BoundedProgramEmitter.Compilation.TieredBranches : Utf8BoundedProgramEmitter.Compilation.Tiered
                 : Utf8BoundedProgramEmitter.Compilation.None;
             (_preparedRegex, _compiledEngineKind, _literalRuntime, _captureCatalog) =
-                CompileProgram(pattern, options, construction.Budget, prepareRuntime: !HasFiniteExecutionLimits, out var root, proofTier);
+                CompileProgram(pattern, options, construction.Budget, prepareRuntime: !HasFiniteExecutionLimits,
+                    matchTimeout == Regex.InfiniteMatchTimeout, out var root, out var hasScalarBoundaryLiterals, proofTier);
             var preparedRegex = _preparedRegex;
             _asciiLiteralCountAnchorOffset =
                 matchTimeout == Regex.InfiniteMatchTimeout &&
@@ -129,16 +130,15 @@ public sealed partial class Utf8Regex : IDisposable
             var ownedSliceProgram = preparedRegex.ScalarProgram;
             _ownedSliceProgram = ownedSliceProgram;
             var usesLiteralEngine = preparedRegex.HasLiteralPlan;
-            var hasScalarBoundaryLiterals = usesLiteralEngine && HasScalarBoundaryLiteralSearch(ownedSliceProgram);
             _canUseLiteralForValueSlots = usesLiteralEngine && ownedSliceProgram.GroupCount == 0 &&
                 (preparedRegex.SearchPlan.HasBoundaryRequirements
                     ? !ownedSliceProgram.IsNonBacktracking && hasScalarBoundaryLiterals
                     : CanUseNativeLiteralSearch(ownedSliceProgram, maximumAlternatives: 8));
             if (hasScalarBoundaryLiterals && matchTimeout == Regex.InfiniteMatchTimeout &&
-                _literalRuntime is { } literalRuntime)
+                !HasFiniteExecutionLimits && _compiledEngineKind != Utf8CompiledEngineKind.FallbackRegex)
             {
                 _canUseUnmeteredScalarBoundaryLiterals = true;
-                _scalarBoundaryLiteralFamilyCounter = literalRuntime._emittedLiteralFamilyCounter;
+                _scalarBoundaryLiteralFamilyCounter = _literalRuntime?._emittedLiteralFamilyCounter;
             }
             var captureRoot = usesLiteralEngine || _anchoredLiteral.HasValue ? root : null;
             _hasCaptures = ownedSliceProgram.GroupCount != 0 &&

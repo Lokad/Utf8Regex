@@ -70,36 +70,41 @@ public sealed partial class Utf8Regex
         return true;
     }
 
-    private bool HasScalarBoundaryLiteralSearch(Utf8SliceProgram program)
+    private static bool HasScalarBoundaryLiteralSearch(
+        Utf8PreparedRegex prepared, Utf8SliceProgram program, RegexOptions options)
     {
-        ref readonly var searchPlan = ref _preparedRegex.SearchPlan;
-        return (Options & RegexOptions.ECMAScript) == 0 &&
+        ref readonly var searchPlan = ref prepared.SearchPlan;
+        return (options & RegexOptions.ECMAScript) == 0 &&
             searchPlan is { HasBoundaryRequirements: true, HasTrailingLiteralRequirement: false } &&
             searchPlan.SearchOperation.Confirmation.Kind == Utf8ConfirmationKind.BoundaryRequirements &&
-            CanUseNativeLiteralSearch(program, maximumAlternatives: 8, allowBoundaries: true);
+            CanUseNativeLiteralSearch(prepared, program, maximumAlternatives: 8, allowBoundaries: true);
     }
 
     private bool CanUseControlledScalarBoundaryLiteralSearch(Utf8SliceProgram program) =>
-        !program.IsNonBacktracking && HasScalarBoundaryLiteralSearch(program);
+        !program.IsNonBacktracking && HasScalarBoundaryLiteralSearch(_preparedRegex, program, Options);
 
     // Shared semantic eligibility, independent of the optional Core owner's
     // policy. An adapter can supply finite limits through its borrowed invocation.
-    private bool CanUseNativeLiteralSearch(Utf8SliceProgram program, int maximumAlternatives = 3, bool allowBoundaries = false)
+    private bool CanUseNativeLiteralSearch(Utf8SliceProgram program, int maximumAlternatives = 3, bool allowBoundaries = false) =>
+        CanUseNativeLiteralSearch(_preparedRegex, program, maximumAlternatives, allowBoundaries);
+
+    private static bool CanUseNativeLiteralSearch(Utf8PreparedRegex prepared, Utf8SliceProgram program,
+        int maximumAlternatives, bool allowBoundaries)
     {
-        var kind = _preparedRegex.ExecutionKind;
+        var kind = prepared.ExecutionKind;
         return (kind is NativeExecutionKind.ExactAsciiLiteral or NativeExecutionKind.ExactUtf8Literal &&
-                _preparedRegex.LiteralUtf8 is { Length: > 0 } ||
+                prepared.LiteralUtf8 is { Length: > 0 } ||
             kind == NativeExecutionKind.ExactUtf8Literals &&
-                _preparedRegex.SearchPlan.AlternateLiteralsUtf8 is { Length: >= 2 } literals &&
+                prepared.SearchPlan.AlternateLiteralsUtf8 is { Length: >= 2 } literals &&
                 literals.Length <= maximumAlternatives) &&
             !program.RightToLeft && !program.IgnoreCase &&
             !program.HasBalancing && !program.HasSharedCaptureDeclarations &&
             !program.HasExplicitCaptureNumbers && !program.HasContiguousAnchor &&
             // A prepared trailing literal proves the complete positive lookahead.
             // The shared metered confirmer checks it before publishing a result.
-            (!program.SawLookaround || _preparedRegex.SearchPlan.HasTrailingLiteralRequirement) && !program.HasConditionalTest &&
-            !_requiresKelvinSignFallback && !program.CanMatchEmpty &&
-            (allowBoundaries || !_preparedRegex.SearchPlan.HasBoundaryRequirements);
+            (!program.SawLookaround || prepared.SearchPlan.HasTrailingLiteralRequirement) && !program.HasConditionalTest &&
+            !program.CanMatchEmpty &&
+            (allowBoundaries || !prepared.SearchPlan.HasBoundaryRequirements);
     }
 
     // Decide eligibility before constructing the invocation. Each selected
