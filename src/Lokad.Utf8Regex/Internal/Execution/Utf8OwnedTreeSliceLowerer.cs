@@ -294,12 +294,12 @@ internal static class Utf8OwnedTreeSliceLowerer
                 !CanStream(child, budget, depth - 1, ref remaining, ref instructions, out _))
                 return false;
             previousNegatedRepeat = negatedRepeat;
-            // Count small projected definitions in a flat sequence. Repeated
-            // definitions can already share one table through the emitter.
+            // Count small projected definitions in a flat sequence, including
+            // supported ASCII ranges combined with a Unicode shorthand.
             if (countMasks && child is { Kind: Utf8TreeNodeKind.Set or Utf8TreeNodeKind.Setloop or Utf8TreeNodeKind.Setlazy,
-                    MatchCaseInsensitive: false, ScalarClass: { } ascii } &&
-                ascii.Data is [0, > 0 and <= 16, 0, .., <= 128])
+                    MatchCaseInsensitive: false, ScalarClass: { } ascii } && IsProjectedMask(ascii.Data))
             {
+                // Repeated definitions can share the emitter's last table.
                 if (!ascii.Data.SequenceEqual(previousAscii.Data)) setMasks++;
                 previousAscii = ascii;
             }
@@ -308,6 +308,16 @@ internal static class Utf8OwnedTreeSliceLowerer
 
         static bool IsAsciiChoice(Utf8TreeNode child) =>
             child is { Kind: Utf8TreeNodeKind.One, MatchCaseInsensitive: false, Ch: < (char)128 };
+
+        static bool IsProjectedMask(ReadOnlySpan<int> data)
+        {
+            if (data is [0, > 0 and <= 16, 0, .., <= 128]) return true;
+            if (data is not [0, > 0 and <= 16, 1 or 10, ..] ||
+                data.Length != 3 + data[1] + data[2] || (data[1] & 1) != 0 || data[2 + data[1]] > 128)
+                return false;
+            return Utf8ScalarAsciiProjector.TryGetShorthand(data[(3 + data[1])..], out var shorthand, out _) &&
+                shorthand is Utf8ScalarAsciiProjector.Shorthand.Word or Utf8ScalarAsciiProjector.Shorthand.Decimal;
+        }
     }
 
     internal static Utf8SliceNode? TryConvertRoot(Utf8TreeNode root, Utf8CaptureCatalog catalog,
