@@ -76,17 +76,20 @@ internal static class Utf8ScalarAsciiProjector
         return asciiOnly && (low | high) != 0;
     }
 
+    // Validate the class's ordered half-open ranges as we build the mask.
     internal static bool TryProjectRanges(ReadOnlySpan<int> ranges, int maximumEnd, out AsciiCharClass charClass)
     {
         charClass = default;
         if ((ranges.Length & 1) != 0) return false;
         ulong low = 0, high = 0;
+        var previousStart = 0;
         for (var index = 0; index < ranges.Length; index += 2)
         {
             Utf8ConstructionScope.Checkpoint();
             var start = ranges[index];
             var end = ranges[index + 1];
-            if (start < 0 || start >= end || end > maximumEnd) return false;
+            if (start < previousStart || start >= end || end > maximumEnd) return false;
+            previousStart = start;
             // Each charged range touches at most two words. A wider definition
             // contributes only its ASCII intersection to an ASCII query.
             if (start < 64) low |= RangeBits(start, Math.Min(end, 64));

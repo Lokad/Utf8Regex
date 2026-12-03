@@ -123,8 +123,6 @@ internal static class Utf8OwnedTreeSliceLowerer
 
         var ranges = data.Slice(3, rangeLength);
         if (!Utf8ScalarAsciiProjector.TryProjectRanges(ranges, 128, out var ascii)) return null;
-        for (var index = 2; index < ranges.Length; index += 2)
-            if (ranges[index] < ranges[index - 2]) return null;
 
         // The fixed node already carries the completed ASCII predicate for
         // positive classes. Negated classes keep the explicit ranges alone.
@@ -719,9 +717,7 @@ internal static class Utf8OwnedTreeSliceLowerer
                 for (var index = 0; index < ranges.Length; index += 2)
                 {
                     Utf8ConstructionScope.Checkpoint();
-                    var start = ranges[index];
-                    if (index != 0 && start < ranges[index - 2]) return null;
-                    var low = Math.Max(start, 128);
+                    var low = Math.Max(ranges[index], 128);
                     var high = ranges[index + 1];
                     if (low >= high) continue;
                     if (pendingLow >= 0 && low <= pendingHigh) pendingHigh = Math.Max(pendingHigh, high);
