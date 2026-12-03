@@ -450,7 +450,7 @@ internal static class Utf8OwnedTreeParser
                             continue;
                         }
 
-                        OwnedLiteralRun.ForAppend(ref run, state).Append((char)escaped);
+                        AppendLiteral(state, ref frame, ref run, (char)escaped, state.Position);
                         continue;
                     }
 
@@ -514,7 +514,7 @@ internal static class Utf8OwnedTreeParser
                             continue;
                         }
 
-                        OwnedLiteralRun.ForAppend(ref run, state).Append(character);
+                        AppendLiteral(state, ref frame, ref run, character, nextPosition);
                         state.Position = nextPosition;
                         continue;
                     }
@@ -790,6 +790,21 @@ internal static class Utf8OwnedTreeParser
             final = next is -1 or '|' or ')';
             return final || next is '.' or '[' or '^' or '$' ||
                 next == '\\' && end + 1 < pattern.Length && Utf8ScalarClass.GetUnicodeShorthand(pattern[end + 1]) is not null;
+        }
+
+        static void AppendLiteral(in ParserState state, ref OwnedParseFrame frame,
+            ref OwnedLiteralRun run, char literal, int end)
+        {
+            // An isolated ASCII character in a text pattern would flush as
+            // One. Publish that node without opening a text scratch buffer.
+            if (!state.Pattern.IsUtf8 && run.Length == 0 && char.IsAscii(literal) &&
+                EndsAsciiRun(state.Pattern, end, out var final))
+            {
+                state.Storage.Budget.Checkpoint();
+                AddConcatenationChild(state.Storage, ref frame, One(state, literal), final);
+                return;
+            }
+            OwnedLiteralRun.ForAppend(ref run, state).Append(literal);
         }
 
         static bool HasWidePlainAsciiAlternation(Utf8ConstructionPattern source, Utf8ConstructionBudget budget)
