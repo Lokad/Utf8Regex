@@ -45,17 +45,26 @@ internal readonly struct PreparedByteSetState(
         Span<byte> lower = stackalloc byte[16];
         Span<byte> upper = stackalloc byte[16];
         lower.Clear(); upper.Clear();
-        var minimum = 256; var maximum = -1; var count = 0;
-        for (var value = 0; value < 256; value++)
+        byte minimum = 0, maximum = byte.MaxValue;
+        var count = 0;
+        for (var block = 0; block < 4; block++)
         {
-            var mask = (value >> 6) switch { 0 => a, 1 => b, 2 => c, _ => d };
-            if ((mask & (1ul << (value & 63))) == 0) continue;
-            minimum = Math.Min(minimum, value); maximum = value; count++;
-            if (value < 128) lower[value & 15] |= (byte)(1 << (value >> 4));
-            else upper[value & 15] |= (byte)(1 << ((value >> 4) - 8));
+            var mask = block switch { 0 => a, 1 => b, 2 => c, _ => d };
+            if (mask == 0) continue;
+            var start = block * 64;
+            if (count == 0) minimum = (byte)(start + BitOperations.TrailingZeroCount(mask));
+            maximum = (byte)(start + BitOperations.Log2(mask));
+            count += BitOperations.PopCount(mask);
+            var half = block < 2 ? lower : upper;
+            var rowStart = (block & 1) * 4;
+            for (var bits = mask; bits != 0; bits &= bits - 1)
+            {
+                var member = BitOperations.TrailingZeroCount(bits);
+                half[member & 15] |= (byte)(1 << (rowStart + (member >> 4)));
+            }
         }
         return new(a, b, c, d, MemoryMarshal.Read<Vector128<byte>>(lower),
-            MemoryMarshal.Read<Vector128<byte>>(upper), (byte)minimum, (byte)maximum,
+            MemoryMarshal.Read<Vector128<byte>>(upper), minimum, maximum,
             count > 0 && maximum - minimum + 1 == count, (c | d) == 0);
     }
 
