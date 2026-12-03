@@ -93,7 +93,7 @@ internal static class Utf8NativeExecutionAnalyzer
         if ((executionOptions & RegexOptions.NonBacktracking) != 0 &&
             (executionOptions & RegexOptions.IgnoreCase) == 0 &&
             semanticRegex.RuntimeTree is { } literalTree &&
-            TryGetLiteralBranchUtf8(literalTree.Root, out var wrappedLiteral))
+            TryGetLiteralBranchUtf8(literalTree.Root, owner, out var wrappedLiteral))
         {
             return TryCreateLiteralAnalyzedRegex(semanticRegex, features, wrappedLiteral, executionOptions, out analyzedRegex);
         }
@@ -488,13 +488,20 @@ internal static class Utf8NativeExecutionAnalyzer
     private static bool TryGetNativeLookaheadAlternationUtf8(Utf8TreeNode node, RegexOptions executionOptions, out byte[][] literals)
     {
         using var construction = Utf8ConstructionScope.Enter();
-        if (TryUnwrapLiteralAlternation(node, out literals)) { construction.Complete(); return true; }
+        var owner = construction.Budget;
+        var slots = owner.Reserved;
+        var bytes = owner.ReservedBytes;
+        var depth = owner.Depth;
+        if (TryUnwrapLiteralAlternation(node, owner, out literals)) { construction.Complete(); return true; }
+        // The folded fallback can still succeed, so abandon the first
+        // attempt's loans before trying it under the same owner.
+        owner.Rollback(slots, bytes, depth);
         if ((executionOptions & RegexOptions.IgnoreCase) == 0 || (executionOptions & RegexOptions.CultureInvariant) == 0 ||
             !TryExtractInvariantIgnoreCaseAsciiLiteralFamilyStrings(node, out var texts)) return false;
-        literals = construction.Budget.AllocateArray<byte[]>(texts.Length, false);
+        literals = owner.AllocateArray<byte[]>(texts.Length, false);
         for (var index = 0; index < texts.Length; index++)
-        { construction.Budget.Checkpoint(); literals[index] = construction.Budget.EncodeUtf8(texts[index]); }
-        construction.Budget.ReleaseArray(texts, false);
+        { owner.Checkpoint(); literals[index] = owner.EncodeUtf8(texts[index]); }
+        owner.ReleaseArray(texts, false);
         construction.Complete(); return true;
     }
 
@@ -584,7 +591,7 @@ internal static class Utf8NativeExecutionAnalyzer
         owner.Checkpoint();
         owner.EnterDepth();
         owner.Checkpoint();
-        if (!TryUnwrapLiteralAlternation(atom, out var literals) || literals.Length <= 1) return false;
+        if (!TryUnwrapLiteralAlternation(atom, owner, out var literals) || literals.Length <= 1) return false;
         owner.LeaveDepth();
         for (var index = 0; index < literals.Length; index++)
         {
@@ -641,39 +648,38 @@ internal static class Utf8NativeExecutionAnalyzer
         finally { owner.LeaveDepth(); }
     }
 
-    private static bool TryUnwrapLiteralAlternation(Utf8TreeNode node, out byte[][] literals)
+    private static bool TryUnwrapLiteralAlternation(Utf8TreeNode node, Utf8ConstructionBudget owner, out byte[][] literals)
     {
         literals = [];
-        using var construction = Utf8ConstructionScope.Enter();
-        var owner = construction.Budget;
         var depth = owner.Depth;
         owner.EnterDepth();
-        while (node.Kind is Utf8TreeNodeKind.Capture or Utf8TreeNodeKind.Group && node.ChildCount == 1)
+        try
         {
-            owner.Checkpoint();
-            node = node.Child(0);
-            owner.EnterDepth();
-        }
-        owner.Checkpoint();
-        // Two unfolded scalar members are a complete UTF-8 literal pair.
-        // Keep ASCII classes on their existing lowering and borrow the pair
-        // search for mixed/wide classes without adding a matching primitive.
-        if (!(node.Kind == Utf8TreeNodeKind.Set && !node.MatchCaseInsensitive &&
-            TryGetScalarClassLiteralPair(node.ScalarClass, owner, out literals)))
-        {
-            if (node.Kind != Utf8TreeNodeKind.Alternate) return false;
-            var result = owner.AllocateArray<byte[]>(node.ChildCount, false);
-            for (var index = 0; index < result.Length; index++)
+            while (node.Kind is Utf8TreeNodeKind.Capture or Utf8TreeNodeKind.Group && node.ChildCount == 1)
             {
                 owner.Checkpoint();
-                if (!TryGetLiteralBranchUtf8(node.Child(index), out result[index])) return false;
+                node = node.Child(0);
+                owner.EnterDepth();
             }
-            literals = result;
+            owner.Checkpoint();
+            // Two unfolded scalar members are a complete UTF-8 literal pair.
+            // ASCII classes keep their existing lowering.
+            if (!(node.Kind == Utf8TreeNodeKind.Set && !node.MatchCaseInsensitive &&
+                TryGetScalarClassLiteralPair(node.ScalarClass, owner, out literals)))
+            {
+                if (node.Kind != Utf8TreeNodeKind.Alternate) return false;
+                var result = owner.AllocateArray<byte[]>(node.ChildCount, false);
+                for (var index = 0; index < result.Length; index++)
+                {
+                    owner.Checkpoint();
+                    if (!TryGetLiteralBranchUtf8(node.Child(index), owner, out result[index])) return false;
+                }
+                literals = result;
+            }
+            return true;
         }
-        // Keep the result loans while releasing depth from the single-path walk.
-        owner.Rollback(owner.Reserved, owner.ReservedBytes, depth);
-        construction.Complete();
-        return true;
+        // The enclosing proof owns the result and releases loans on failure.
+        finally { owner.Rollback(owner.Reserved, owner.ReservedBytes, depth); }
     }
 
     private static bool TryGetScalarClassLiteralPair(Utf8ScalarClass? scalarClass, Utf8ConstructionBudget owner, out byte[][] literals)
@@ -708,12 +714,11 @@ internal static class Utf8NativeExecutionAnalyzer
         return true;
     }
 
-    private static bool TryGetLiteralBranchUtf8(Utf8TreeNode node, out byte[] literal)
+    private static bool TryGetLiteralBranchUtf8(Utf8TreeNode node, Utf8ConstructionBudget owner, out byte[] literal)
     {
         literal = [];
         // The unwrap only borrows tree nodes. Encoding owns its failure
         // cleanup, and the alternation owns rollback of completed branches.
-        var owner = Utf8ConstructionScope.CurrentBudget;
         var depth = owner.Depth;
         owner.EnterDepth();
         try

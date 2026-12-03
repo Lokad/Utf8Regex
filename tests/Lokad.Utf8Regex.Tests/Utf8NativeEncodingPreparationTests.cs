@@ -42,7 +42,7 @@ public sealed class Utf8NativeEncodingPreparationTests
         var root = route switch
         {
             10 => Node(Utf8TreeNodeKind.Concatenate, Wrap(alternate, depth), Node(Utf8TreeNodeKind.PositiveLookaround, One('x'))),
-            4 or 8 => Wrap(alternate, depth),
+            8 => Wrap(alternate, depth),
             5 => Wrap(One('é'), depth),
             6 => Node(Utf8TreeNodeKind.Concatenate, Node(Utf8TreeNodeKind.Boundary), Wrap(alternate, depth), Node(Utf8TreeNodeKind.Boundary)),
             7 => Node(Utf8TreeNodeKind.Concatenate, Node(Utf8TreeNodeKind.Boundary), One('é'), Node(Utf8TreeNodeKind.Boundary)),
@@ -78,14 +78,14 @@ public sealed class Utf8NativeEncodingPreparationTests
 
         var name = route switch
         {
-            4 => "TryUnwrapLiteralAlternation", 5 => "TryGetLiteralBranchUtf8",
+            5 => "TryGetLiteralBranchUtf8",
             6 or 8 => "TryExtractUtf8LiteralAlternationTree", 7 => "TryExtractBoundaryWrappedLiteralTree",
             9 => "TryExtractLiteralWithPositiveLiteralLookaheadTree",
             _ => "TryExtractLiteralAlternationWithPositiveLiteralLookaheadTree",
         };
         object?[] args = route switch
         {
-            4 or 5 => [root, null],
+            5 => [root, Utf8ConstructionScope.CurrentBudget, null],
             6 or 7 or 8 => [input.Semantic, null, null, null],
             9 => [input.Semantic, null, null],
             _ => [input.Semantic, options, null, null, null, null],
@@ -93,8 +93,7 @@ public sealed class Utf8NativeEncodingPreparationTests
         Assert.True(Assert.IsType<bool>(Call(name, args)));
         switch (route)
         {
-            case 4: Assert.Equal(new[] { "a", "😀" }, Assert.IsType<byte[][]>(args[1]).Select(Encoding.UTF8.GetString)); break;
-            case 5: Assert.Equal("é"u8.ToArray(), args[1]); break;
+            case 5: Assert.Equal("é"u8.ToArray(), args[2]); break;
             case 7: Assert.Equal("é", args[1]); break;
             case 6 or 8:
                 Assert.Equal(new[] { "a", "😀" }, Assert.IsType<byte[][]>(args[1]).Select(Encoding.UTF8.GetString));
@@ -107,7 +106,7 @@ public sealed class Utf8NativeEncodingPreparationTests
     }
     public static IEnumerable<object[]> RootDenials()
     {
-        foreach (var route in new[] { 0, 1, 4, 5, 6, 7, 8, 9, 10, 11 })
+        foreach (var route in new[] { 0, 1, 5, 6, 7, 8, 9, 10, 11 })
         for (var denial = route == 0 ? 1 : 0; denial < 2; denial++) yield return [route, denial];
     }
     [Theory]
@@ -124,7 +123,7 @@ public sealed class Utf8NativeEncodingPreparationTests
         Assert.Equal(0ul, owner.Budget.Depth); Assert.Equal(checkpoint, owner.Budget.ReservedBytes); Assert.Equal(17, parent.Value);
     }
     [Theory]
-    [InlineData(0)] [InlineData(1)] [InlineData(4)] [InlineData(5)]
+    [InlineData(0)] [InlineData(1)] [InlineData(5)]
     [InlineData(6)] [InlineData(7)] [InlineData(8)] [InlineData(9)] [InlineData(10)] [InlineData(11)]
     public void EveryWorkCutoffRecoversParentAndAcceptedOutputsRetainLoans(int route)
     {
@@ -135,7 +134,7 @@ public sealed class Utf8NativeEncodingPreparationTests
         Assert.InRange(work, 1ul, 10000ul);
     }
     [Theory]
-    [InlineData(4)] [InlineData(5)] [InlineData(6)] [InlineData(8)] [InlineData(10)]
+    [InlineData(5)] [InlineData(6)] [InlineData(8)] [InlineData(10)]
     public void WrapperDepthDenialUnwindsAndAllowsLaterWork(int route)
     {
         var root = Input(route, 32);
@@ -213,14 +212,16 @@ public sealed class Utf8NativeEncodingPreparationTests
         object?[] args = route switch
         {
             0 => [Semantic(Node(Utf8TreeNodeKind.Concatenate, One('a'), empty, Node(Utf8TreeNodeKind.PositiveLookaround, One('x'))), "a(?=x)", options), null, null],
-            1 => [Node(Utf8TreeNodeKind.Alternate, One('a'), empty), null],
+            1 => [Semantic(Node(Utf8TreeNodeKind.Concatenate,
+                Node(Utf8TreeNodeKind.Alternate, One('a'), empty), Node(Utf8TreeNodeKind.PositiveLookaround, One('x'))),
+                "(?:a|)(?=x)", options), options, null, null, null, null],
             2 => [Semantic(Node(Utf8TreeNodeKind.Concatenate, Node(Utf8TreeNodeKind.Boundary), alternate, Node(Utf8TreeNodeKind.Boundary)),
                 @"\b(?:a|)\b", options), null, null, null],
             3 => [Semantic(Node(Utf8TreeNodeKind.Concatenate, Node(Utf8TreeNodeKind.Boundary), One('a'), Node(Utf8TreeNodeKind.Boundary)),
                 @"\b a \b", options | RegexOptions.IgnorePatternWhitespace), null, null, null],
             _ => [],
         };
-        var name = route switch { 0 => "TryExtractLiteralWithPositiveLiteralLookaheadTree", 1 => "TryUnwrapLiteralAlternation",
+        var name = route switch { 0 => "TryExtractLiteralWithPositiveLiteralLookaheadTree", 1 => "TryExtractLiteralAlternationWithPositiveLiteralLookaheadTree",
             2 => "TryExtractUtf8LiteralAlternationTree", 3 => "TryExtractBoundaryWrappedLiteralTree",
             _ => string.Empty };
         const RegexOptions folded = RegexOptions.CultureInvariant | RegexOptions.IgnoreCase;
@@ -235,7 +236,7 @@ public sealed class Utf8NativeEncodingPreparationTests
             Assert.False(Utf8NativeExecutionAnalyzer.TryExtractSingleCapturedLiteralPattern("(a*)", false, out _));
         else
             Assert.False(Assert.IsType<bool>(Call(name, args)));
-        if (route == 2) Assert.True(owner.Budget.PeakBytes > checkpoint);
+        if (route is 1 or 2) Assert.True(owner.Budget.PeakBytes > checkpoint);
         Assert.Equal(128ul, owner.Budget.ReservedBytes); Assert.Equal(0ul, owner.Budget.Depth); Assert.Equal(checkpoint, owner.Budget.ReservedBytes);
         Assert.Equal(17, parent.Value);
     }
