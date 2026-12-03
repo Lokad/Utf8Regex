@@ -81,10 +81,20 @@ internal static class Utf8OwnedTreeSliceLowerer
 
     // Streamed emission uses the immutable shorthand metadata and the
     // projected mask separately. Only the staged tree needs a new node.
-    internal static Utf8SliceNode? GetUnicodeShorthand(ReadOnlySpan<int> data, bool foldCase,
+    internal static Utf8SliceNode? GetUnicodeShorthand(Utf8ScalarClass scalarClass, bool foldCase,
         Utf8ConstructionArena arena, byte[]? previousMask, out byte[]? projectedMask)
     {
         projectedMask = null;
+        var known = scalarClass.CanonicalPositiveShorthand;
+        if (known != Utf8ScalarAsciiProjector.Shorthand.None)
+        {
+            Utf8ConstructionScope.Checkpoint();
+            return known == Utf8ScalarAsciiProjector.Shorthand.Whitespace
+                ? UnicodeWhitespaceSets.Get(categoryNegated: false, negated: false)
+                : UnicodeCategorySets.Get(known == Utf8ScalarAsciiProjector.Shorthand.Word, false, false, foldCase);
+        }
+
+        var data = scalarClass.Data;
         if (data is not [_, >= 0 and <= 16, 1 or 10, ..] ||
             (data[1] & 1) != 0 || data.Length != 3 + data[1] + data[2] ||
             !Utf8ScalarAsciiProjector.TryGetShorthand(data[(3 + data[1])..], out var shorthand, out var categoryNegated))
@@ -650,7 +660,7 @@ internal static class Utf8OwnedTreeSliceLowerer
             var data = scalarClass.Data;
             if (data.SequenceEqual([0, 2, 0, 0, 0x110000])) return new Utf8SliceNode.DotNode(true);
             if (data.SequenceEqual([1, 2, 0, '\n', '\n' + 1])) return new Utf8SliceNode.DotNode(false);
-            if (GetUnicodeShorthand(data, foldCase, arena, previousMask: null, out var projectedMask) is { } shorthand)
+            if (GetUnicodeShorthand(scalarClass, foldCase, arena, previousMask: null, out var projectedMask) is { } shorthand)
                 return projectedMask is null ? shorthand : (Utf8SliceNode.CategorySetNode)shorthand with { Mask16 = projectedMask };
             // A complete ASCII definition needs only the published mask.
             // The final endpoint cheaply screens the usual wider definitions.

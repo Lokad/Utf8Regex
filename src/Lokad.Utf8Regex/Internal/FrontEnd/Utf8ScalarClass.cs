@@ -43,6 +43,14 @@ internal readonly struct Utf8ScalarClass
         _ => null,
     };
 
+    // The parser already identified these shared definitions. Lowering can
+    // use their opcode form without decoding the predicate vector again.
+    internal Utf8ScalarAsciiProjector.Shorthand CanonicalPositiveShorthand =>
+        _data == s_word._data ? Utf8ScalarAsciiProjector.Shorthand.Word :
+        _data == s_space._data ? Utf8ScalarAsciiProjector.Shorthand.Whitespace :
+        _data == s_digit._data ? Utf8ScalarAsciiProjector.Shorthand.Decimal :
+        Utf8ScalarAsciiProjector.Shorthand.None;
+
     internal static Utf8ScalarClass? GetFoldedLiteral(char value, Utf8ScalarCaseBehavior behavior)
     {
         var index = (value | 0x20) - 'a';

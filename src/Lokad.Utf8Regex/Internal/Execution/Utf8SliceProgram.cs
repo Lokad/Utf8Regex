@@ -2272,7 +2272,7 @@ internal static class Utf8SliceLowerer
                 {
                     Budget.Checkpoint();
                     var previousMask = data[1] == 0 ? null : GetLastSetMask();
-                    if (Utf8OwnedTreeSliceLowerer.GetUnicodeShorthand(data,
+                    if (Utf8OwnedTreeSliceLowerer.GetUnicodeShorthand(scalar,
                             term.MatchCaseInsensitive, arena, previousMask, out var projectedMask) is { } shorthand)
                     {
                         if (measureWidth) width = new Utf8OwnedFindOptimizations.WidthAccumulator(term.Kind).Complete(term);
