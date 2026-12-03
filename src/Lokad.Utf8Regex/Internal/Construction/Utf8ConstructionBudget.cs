@@ -279,23 +279,27 @@ internal sealed class Utf8ConstructionBudget
         return (int)Math.Min((ulong)Array.MaxLength, payload / (ulong)Unsafe.SizeOf<T>());
     }
 
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal void CheckSlots(ulong slots)
     {
         var reserved = Reserved;
         var requested = unchecked(reserved + slots);
         if (requested < reserved || requested > Maximum)
-            throw new Utf8ResourceLimitExceededException(Utf8ResourceLimitKind.ConstructionInstructionCapacity, Maximum,
-                requested < reserved ? ulong.MaxValue : requested);
+            ThrowCapacityExceeded(Utf8ResourceLimitKind.ConstructionInstructionCapacity, Maximum, reserved, requested);
     }
 
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal void CheckBytes(ulong bytes)
     {
         var reserved = ReservedBytes;
         var requested = unchecked(reserved + bytes);
         if (requested < reserved || requested > MaximumBytes)
-            throw new Utf8ResourceLimitExceededException(Utf8ResourceLimitKind.ConstructionBytes, MaximumBytes,
-                requested < reserved ? ulong.MaxValue : requested);
+            ThrowCapacityExceeded(Utf8ResourceLimitKind.ConstructionBytes, MaximumBytes, reserved, requested);
     }
+
+    [DoesNotReturn, MethodImpl(MethodImplOptions.NoInlining)]
+    private static void ThrowCapacityExceeded(Utf8ResourceLimitKind kind, ulong limit, ulong reserved, ulong requested) =>
+        throw new Utf8ResourceLimitExceededException(kind, limit, requested < reserved ? ulong.MaxValue : requested);
 
     internal void Reserve(ulong slots)
     {
