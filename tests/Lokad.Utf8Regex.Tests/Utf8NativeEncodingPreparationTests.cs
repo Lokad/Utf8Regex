@@ -5,6 +5,7 @@ using System.Text;
 using System.Text.RegularExpressions;
 using Lokad.Utf8Regex.Internal.Execution;
 using Lokad.Utf8Regex.Internal.FrontEnd;
+using Lokad.Utf8Regex.Internal.Planning;
 
 namespace Lokad.Utf8Regex.Tests;
 
@@ -84,9 +85,9 @@ public sealed class Utf8NativeEncodingPreparationTests
         object?[] args = route switch
         {
             5 => [root, Utf8ConstructionScope.CurrentBudget, null],
-            6 => [root.Child(1), null],
+            6 => [root.Child(1), null, null],
             7 => [input.Semantic, root.Child(1), null],
-            8 => [root, null],
+            8 => [root, null, null],
             9 => [input.Semantic, null, null],
             _ => [input.Semantic, null, null, null],
         };
@@ -97,6 +98,7 @@ public sealed class Utf8NativeEncodingPreparationTests
             case 7: Assert.Equal("é", args[2]); break;
             case 6 or 8:
                 Assert.Equal(new[] { "a", "😀" }, Assert.IsType<byte[][]>(args[1]).Select(Encoding.UTF8.GetString));
+                Assert.Equal(Utf8SearchKind.ExactUtf8Literals, args[2]);
                 break;
             case 9: Assert.Equal("é😀"u8.ToArray(), args[1]); Assert.Equal("x", Encoding.UTF8.GetString(Assert.IsType<byte[]>(args[2]))); break;
             case 10: Assert.Equal(new[] { "a", "😀" }, Assert.IsType<byte[][]>(args[1]).Select(Encoding.UTF8.GetString)); break;
@@ -195,7 +197,7 @@ public sealed class Utf8NativeEncodingPreparationTests
         using var owner = new Utf8ConstructionScope(0, 0, 0);
 
         Assert.Equal(false, Call("TryExtractBoundaryWrappedLiteralTree", semantic, group, null));
-        Assert.Equal(false, Call("TryExtractUtf8LiteralAlternationTree", single, null));
+        Assert.Equal(false, Call("TryExtractUtf8LiteralAlternationTree", single, null, null));
         Assert.Equal(false, Call("TryExtractLiteralWithPositiveLiteralLookaheadTree", semantic, null, null));
         Assert.Equal(false, Call("TryExtractLiteralAlternationWithPositiveLiteralLookaheadTree", semantic, null, null, null));
         Assert.Equal(0ul, owner.Budget.PeakDepth);
@@ -216,7 +218,7 @@ public sealed class Utf8NativeEncodingPreparationTests
             1 => [Semantic(Node(Utf8TreeNodeKind.Concatenate,
                 Node(Utf8TreeNodeKind.Alternate, One('a'), empty), Node(Utf8TreeNodeKind.PositiveLookaround, One('x'))),
                 "(?:a|)(?=x)", options), null, null, null],
-            2 => [alternate, null],
+            2 => [alternate, null, null],
             3 => [Semantic(Node(Utf8TreeNodeKind.Concatenate, Node(Utf8TreeNodeKind.Boundary), single, Node(Utf8TreeNodeKind.Boundary)),
                 @"\b a \b", options | RegexOptions.IgnorePatternWhitespace), single, null],
             _ => [],

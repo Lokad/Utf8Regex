@@ -181,26 +181,19 @@ internal static class Utf8NativeExecutionAnalyzer
 
         if ((executionOptions & RegexOptions.RightToLeft) == 0 &&
             TryExtractUtf8LiteralAlternationTree(body is { Kind: Utf8TreeNodeKind.Concatenate } ? boundaryAtom : body,
-                out var alternateLiterals))
+                out var alternateLiterals, out var searchKind))
         {
             var ignoreCase = (executionOptions & RegexOptions.IgnoreCase) != 0;
-            var hasNonAscii = false;
-            foreach (var literal in alternateLiterals)
+            if (ignoreCase)
             {
-                owner.Checkpoint();
-                hasNonAscii |= ContainsNonAscii(literal);
-            }
-            if (ignoreCase && hasNonAscii)
-            {
-                analyzedRegex = default;
-                return false;
+                if (searchKind == Utf8SearchKind.ExactUtf8Literals)
+                {
+                    analyzedRegex = default;
+                    return false;
+                }
+                searchKind = Utf8SearchKind.AsciiFoldedByteLiterals;
             }
 
-            var searchKind = ignoreCase
-                ? Utf8SearchKind.AsciiFoldedByteLiterals
-                : !hasNonAscii
-                    ? Utf8SearchKind.ExactAsciiLiterals
-                    : Utf8SearchKind.ExactUtf8Literals;
             var executionKind = ignoreCase
                 ? NativeExecutionKind.AsciiLiteralIgnoreCaseLiterals
                 : NativeExecutionKind.ExactUtf8Literals;
@@ -280,6 +273,19 @@ internal static class Utf8NativeExecutionAnalyzer
             offset += length;
         }
         return false;
+    }
+
+    private static bool TryClassifyLiteralFamily(byte[][] literals, Utf8ConstructionBudget owner, out Utf8SearchKind searchKind)
+    {
+        searchKind = Utf8SearchKind.ExactAsciiLiterals;
+        foreach (var bytes in literals)
+        {
+            owner.Checkpoint();
+            if (bytes.Length == 0) return false;
+            owner.Checkpoint();
+            if (ContainsNonAscii(bytes)) searchKind = Utf8SearchKind.ExactUtf8Literals;
+        }
+        return true;
     }
 
     private static bool TryCreateLiteralAnalyzedRegex(
@@ -453,18 +459,9 @@ internal static class Utf8NativeExecutionAnalyzer
         owner.LeaveDepth();
         if (!TryUnwrapLiteralAlternation(body.Child(0), owner, out var literalTexts) ||
             literalTexts.Length <= 1 || !IsNativeLiteralExecutionPattern(semanticRegex)) return false;
-        var hasNonAscii = false;
-        for (var index = 0; index < literalTexts.Length; index++)
-        {
-            owner.Checkpoint();
-            var bytes = literalTexts[index];
-            if (bytes.Length == 0) return false;
-            owner.Checkpoint();
-            hasNonAscii |= ContainsNonAscii(bytes);
-        }
+        if (!TryClassifyLiteralFamily(literalTexts, owner, out searchKind)) return false;
         trailingLiteralUtf8 = trailingLiteral;
         if (trailingLiteralUtf8.Length == 0) return false;
-        searchKind = hasNonAscii ? Utf8SearchKind.ExactUtf8Literals : Utf8SearchKind.ExactAsciiLiterals;
         alternateLiteralsUtf8 = literalTexts;
         owner.LeaveDepth();
         construction.Complete(); return true;
@@ -568,9 +565,10 @@ internal static class Utf8NativeExecutionAnalyzer
     }
 
     private static bool TryExtractUtf8LiteralAlternationTree(
-        Utf8TreeNode? atom, out byte[][] alternateLiteralsUtf8)
+        Utf8TreeNode? atom, out byte[][] alternateLiteralsUtf8, out Utf8SearchKind searchKind)
     {
         alternateLiteralsUtf8 = [];
+        searchKind = default;
         if (atom is null || atom.Kind is not (Utf8TreeNodeKind.Alternate or Utf8TreeNodeKind.Set or Utf8TreeNodeKind.Capture or Utf8TreeNodeKind.Group))
             return false;
 
@@ -582,11 +580,7 @@ internal static class Utf8NativeExecutionAnalyzer
         owner.Checkpoint();
         if (!TryUnwrapLiteralAlternation(atom, owner, out var literals) || literals.Length <= 1) return false;
         owner.LeaveDepth();
-        for (var index = 0; index < literals.Length; index++)
-        {
-            owner.Checkpoint();
-            if (literals[index].Length == 0) return false;
-        }
+        if (!TryClassifyLiteralFamily(literals, owner, out searchKind)) return false;
         alternateLiteralsUtf8 = literals;
         owner.LeaveDepth();
         construction.Complete();
