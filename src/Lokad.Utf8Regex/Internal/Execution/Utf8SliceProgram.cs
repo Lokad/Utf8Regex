@@ -2330,6 +2330,23 @@ internal static class Utf8SliceLowerer
             if (term is { Kind: Utf8TreeNodeKind.Set or Utf8TreeNodeKind.Setloop or Utf8TreeNodeKind.Setlazy,
                     ScalarClass: { } scalar })
             {
+                var canonical = scalar.CanonicalPositiveShorthand;
+                if (canonical != Utf8ScalarAsciiProjector.Shorthand.None)
+                {
+                    // The shared positive shorthand already has the class
+                    // bounds used by the byte-width analysis.
+                    Budget.Checkpoint();
+                    var shorthand = Utf8OwnedTreeSliceLowerer.GetCanonicalUnicodeShorthand(canonical, term.MatchCaseInsensitive);
+                    if (term.Kind == Utf8TreeNodeKind.Set)
+                    {
+                        if (measureWidth) width = new(1, 4);
+                        return EmitBoundedNode(shorthand);
+                    }
+                    if (measureWidth) width = Utf8OwnedFindOptimizations.Repeat(new(1, 4), term.M, term.N);
+                    canMatchEmpty = term.M == 0;
+                    return EmitOwnedCounterRepeat(term, shorthand);
+                }
+
                 var data = scalar.Data;
                 if (!term.MatchCaseInsensitive && data is [0 or 1, > 0, 0, .., <= 128] &&
                     data is not [1, 2, 0, '\n', '\n' + 1] && // Preserve the dot opcode.
@@ -2354,7 +2371,7 @@ internal static class Utf8SliceLowerer
                 {
                     Budget.Checkpoint();
                     var previousMask = data[1] == 0 ? null : GetLastSetMask();
-                    if (Utf8OwnedTreeSliceLowerer.GetUnicodeShorthand(scalar,
+                    if (Utf8OwnedTreeSliceLowerer.GetUnicodeShorthand(data,
                             term.MatchCaseInsensitive, arena, previousMask, out var projectedMask) is { } shorthand)
                     {
                         if (measureWidth) width = Utf8OwnedFindOptimizations.MeasureAtomWidth(term);
