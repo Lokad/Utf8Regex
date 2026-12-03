@@ -2365,6 +2365,14 @@ internal static class Utf8SliceLowerer
                 }
             }
 
+            if (term.Kind is Utf8TreeNodeKind.PositiveLookaround or Utf8TreeNodeKind.NegativeLookaround &&
+                TryEmitSharedSpaceAssertion(term))
+            {
+                if (measureWidth) width = new(0, 0);
+                canMatchEmpty = true;
+                return true;
+            }
+
             var measureSubtree = measureWidth && term.ChildCount != 0;
             // Streamed shape admission has already rejected compound kinds
             // here. Their width accumulators belong to the child walk.
@@ -2426,7 +2434,7 @@ internal static class Utf8SliceLowerer
             // child loan in that admission order until the parent is published.
             if (node is Utf8SliceNode.LookbehindNode { ForwardScalarCount: null, Body: Utf8SliceNode.SetNode set } behind &&
                 Budget.Maximum == Utf8ConstructionScope.DefaultInstructionCapacity)
-                return EmitInlineClassLookbehind(behind, set);
+                return EmitInlineClassLookbehind(set, behind.Positive);
             if (node is Utf8SliceNode.LookaheadNode { Body: Utf8SliceNode.SetNode predicate } ahead &&
                 !Budget.HasActiveCheckpoint)
             {
@@ -2434,6 +2442,27 @@ internal static class Utf8SliceLowerer
                 return true;
             }
             return EmitBoundedNode(node);
+        }
+
+        private bool TryEmitSharedSpaceAssertion(Utf8TreeNode term)
+        {
+            // The canonical whitespace predicate already has its immutable
+            // lowered mask. Both inline emitters admit the assertion and atom
+            // depths. Keep the original conversion at observable checkpoints.
+            if (Budget.HasActiveCheckpoint || Budget.Maximum != Utf8ConstructionScope.DefaultInstructionCapacity ||
+                Budget.MaximumDepth - Budget.Depth < 2 || term.Children is not Utf8TreeNode
+                {
+                    Kind: Utf8TreeNodeKind.Set,
+                    ScalarClass: { CanonicalPositiveShorthand: Utf8ScalarAsciiProjector.Shorthand.Whitespace },
+                })
+                return false;
+
+            var positive = term.Kind == Utf8TreeNodeKind.PositiveLookaround;
+            var set = Utf8OwnedTreeSliceLowerer.UnicodeSpaceSet;
+            if ((term.Options & RegexOptions.RightToLeft) != 0)
+                return EmitInlineClassLookbehind(set, positive);
+            EmitInlineClassLookahead(set, positive);
+            return true;
         }
 
         private void EmitInlineClassLookahead(Utf8SliceNode.SetNode predicate, bool positive)
@@ -2457,7 +2486,7 @@ internal static class Utf8SliceLowerer
             finally { Budget.LeaveDepth(); }
         }
 
-        private bool EmitInlineClassLookbehind(Utf8SliceNode.LookbehindNode behind, Utf8SliceNode.SetNode set)
+        private bool EmitInlineClassLookbehind(Utf8SliceNode.SetNode set, bool positive)
         {
             // The same live depths cover the assertion and its one class.
             Budget.EnterDepth();
@@ -2478,7 +2507,7 @@ internal static class Utf8SliceLowerer
                 var index = assertions.Count;
                 assertions.Add(Utf8SliceAssertion.CreateInlineClassLookbehind(atom, width.Minimum, width.Maximum, Budget));
                 SawLookaround = true;
-                Emit(new(Utf8SliceInstructionKind.Lookbehind, index, behind.Positive ? 1 : 0, 0, 0));
+                Emit(new(Utf8SliceInstructionKind.Lookbehind, index, positive ? 1 : 0, 0, 0));
                 return true;
             }
             finally { Budget.LeaveDepth(); }

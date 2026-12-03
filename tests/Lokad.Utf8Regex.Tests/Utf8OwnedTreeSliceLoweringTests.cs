@@ -103,6 +103,8 @@ public sealed class Utf8OwnedTreeSliceLoweringTests
     [InlineData(@"A(?<part>Ω[0-9]{1,2}){2}B")]
     [InlineData(@"A(?:foo|b😀){3}B")]
     [InlineData(@"(?<=\s)[A-Z][a-z]+(?=\s)")]
+    [InlineData(@"(?<!\s)[A-Z]+(?!\s)")]
+    [InlineData(@"(?i:(?<=\s)[a-z]+(?=\s))")]
     [InlineData(@"[A-Z]+(?![ab])(?=\s)")]
     [InlineData(@"A(?=(?i:[ab]))[A-Za-z](?![^ab])")]
     [InlineData(@"(?<!\p{Lu})a(?!b)")]

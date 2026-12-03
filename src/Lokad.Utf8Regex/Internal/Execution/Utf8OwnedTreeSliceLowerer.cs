@@ -91,6 +91,8 @@ internal static class Utf8OwnedTreeSliceLowerer
         ? (Utf8AsciiBytePredicates.WhitespaceMask, 0UL)
         : (~Utf8AsciiBytePredicates.WhitespaceMask, ulong.MaxValue);
 
+    internal static Utf8SliceNode.SetNode UnicodeSpaceSet => UnicodeWhitespaceSets.Get(categoryNegated: false, negated: false);
+
     // Streamed emission uses the immutable shorthand metadata and the
     // projected mask separately. Only the staged tree needs a new node.
     internal static Utf8SliceNode? GetUnicodeShorthand(Utf8ScalarClass scalarClass, bool foldCase,
@@ -102,7 +104,7 @@ internal static class Utf8OwnedTreeSliceLowerer
         {
             Utf8ConstructionScope.Checkpoint();
             return known == Utf8ScalarAsciiProjector.Shorthand.Whitespace
-                ? UnicodeWhitespaceSets.Get(categoryNegated: false, negated: false)
+                ? UnicodeSpaceSet
                 : UnicodeCategorySets.Get(known == Utf8ScalarAsciiProjector.Shorthand.Word, false, false, foldCase);
         }
 
