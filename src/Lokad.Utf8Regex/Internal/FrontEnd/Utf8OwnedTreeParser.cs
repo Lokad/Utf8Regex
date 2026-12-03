@@ -3395,7 +3395,7 @@ internal static class Utf8OwnedTreeParser
                 state.Position++;
             }
 
-            atom = Quantify(state, atom, minimum, maximum, lazy);
+            atom = Quantify(atom, state.Options, minimum, maximum, lazy);
             if (minimum != 1 || maximum != 1)
                 atom.IsUnboundedRepeat = maximumInfinite;
             return true;
@@ -3413,89 +3413,53 @@ internal static class Utf8OwnedTreeParser
             maximum = 0;
             maximumInfinite = false;
             decayToLiteral = false;
-            var braceStart = state.Position;
-            state.Position++;
-            if (state.AtEnd || state.Pattern[state.Position] < '0' || state.Pattern[state.Position] > '9')
-            {
-                state.Position = braceStart + 1;
-                decayToLiteral = true;
-                return false;
-            }
-
+            var literalEnd = ++state.Position;
             var overflow = false;
-            var minimumValue = 0L;
-            while (!state.AtEnd && state.Pattern[state.Position] >= '0' && state.Pattern[state.Position] <= '9')
+            if (TryReadRepeatBound(ref state, out var minimumValue, ref overflow))
             {
-                Utf8ConstructionScope.Checkpoint();
-                var next = minimumValue * 10 + (state.Pattern[state.Position] - '0');
-                if (next > Infinite)
+                var maximumValue = minimumValue;
+                var hasBounds = true;
+                if (!state.AtEnd && state.Pattern[state.Position] == ',')
                 {
-                    overflow = true;
-                }
-                else
-                {
-                    minimumValue = next;
+                    state.Position++;
+                    maximumInfinite = !state.AtEnd && state.Pattern[state.Position] == '}';
+                    hasBounds = maximumInfinite || TryReadRepeatBound(ref state, out maximumValue, ref overflow);
                 }
 
-                state.Position++;
-            }
-
-            var maximumValue = minimumValue;
-            var hasMaximum = false;
-            if (!state.AtEnd && state.Pattern[state.Position] == ',')
-            {
-                state.Position++;
-                if (!state.AtEnd && state.Pattern[state.Position] == '}')
+                if (hasBounds && !state.AtEnd && state.Pattern[state.Position] == '}')
                 {
-                    maximumInfinite = true;
-                }
-                else if (!state.AtEnd && state.Pattern[state.Position] >= '0' && state.Pattern[state.Position] <= '9')
-                {
-                    maximumValue = 0;
-                    hasMaximum = true;
-                    while (!state.AtEnd && state.Pattern[state.Position] >= '0' && state.Pattern[state.Position] <= '9')
-                    {
-                        Utf8ConstructionScope.Checkpoint();
-                        var nextMaximum = maximumValue * 10 + (state.Pattern[state.Position] - '0');
-                        if (nextMaximum > Infinite)
-                        {
-                            overflow = true;
-                        }
-                        else
-                        {
-                            maximumValue = nextMaximum;
-                        }
-
-                        state.Position++;
-                    }
-                }
-                else
-                {
-                    state.Position = braceStart + 1;
-                    decayToLiteral = true;
-                    return false;
+                    if (overflow || maximumValue < minimumValue)
+                        return state.Fail(Utf8PatternError.InvalidQuantifier);
+                    minimum = minimumValue;
+                    maximum = maximumInfinite ? Infinite : maximumValue;
+                    state.Position++;
+                    return true;
                 }
             }
 
-            if (state.AtEnd || state.Pattern[state.Position] != '}')
-            {
-                state.Position = braceStart + 1;
-                decayToLiteral = true;
-                return false;
-            }
-
-            if (overflow || (hasMaximum && maximumValue < minimumValue))
-            {
-                return state.Fail(Utf8PatternError.InvalidQuantifier);
-            }
-
-            minimum = (int)minimumValue;
-            maximum = maximumInfinite ? Infinite : (int)maximumValue;
-            state.Position++;
-            return true;
+            state.Position = literalEnd;
+            decayToLiteral = true;
+            return false;
         }
 
-        static Utf8TreeNode Quantify(ParserState state, Utf8TreeNode atom, int minimum, int maximum, bool lazy)
+        static bool TryReadRepeatBound(ref ParserState state, out int value, ref bool overflow)
+        {
+            value = 0;
+            var start = state.Position;
+            while (!state.AtEnd)
+            {
+                var digit = state.Pattern[state.Position] - '0';
+                if ((uint)digit > 9) break;
+                Utf8ConstructionScope.Checkpoint();
+                var next = value * 10L + digit;
+                if (next > Infinite) overflow = true;
+                else value = (int)next;
+                state.Position++;
+            }
+            return state.Position != start;
+        }
+
+        static Utf8TreeNode Quantify(Utf8TreeNode atom, RegexOptions siteOptions, int minimum, int maximum, bool lazy)
         {
             if (minimum == 1 && maximum == 1)
             {
@@ -3513,7 +3477,7 @@ internal static class Utf8OwnedTreeParser
                 // One and Set are still unpublished, with normalized site
                 // options and their original scalar or class payload.
                 System.Diagnostics.Debug.Assert(atom.Children is null &&
-                    atom.Options == (state.Options & ~RegexOptions.IgnoreCase));
+                    atom.Options == (siteOptions & ~RegexOptions.IgnoreCase));
                 atom.Kind = atom.Kind == Utf8TreeNodeKind.One
                     ? (lazy ? Utf8TreeNodeKind.Onelazy : Utf8TreeNodeKind.Oneloop)
                     : (lazy ? Utf8TreeNodeKind.Setlazy : Utf8TreeNodeKind.Setloop);
