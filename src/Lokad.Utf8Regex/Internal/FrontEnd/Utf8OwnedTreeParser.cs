@@ -2507,12 +2507,20 @@ internal static class Utf8OwnedTreeParser
                 budget.Checkpoint();
                 ref var frame = ref FinalizationFrames.Peek(ref frames);
                 var current = frame.Node;
-                // Published concatenation arrays contain complete terminals.
-                // Numeric repairs that insert siblings still use a builder.
-                var publishedConcat = current is { Kind: Utf8TreeNodeKind.Concatenate, Children: Utf8TreeNode[] };
-                var discardedLoop = current.Kind is Utf8TreeNodeKind.Loop or Utf8TreeNodeKind.Lazyloop or Utf8TreeNodeKind.Oneloop or Utf8TreeNodeKind.Onelazy or Utf8TreeNodeKind.Setloop or Utf8TreeNodeKind.Setlazy &&
-                    current.M == 0 && current.N == 0;
-                if (!publishedConcat && !discardedLoop && frame.NextChild < current.ChildCount)
+                // Published concatenations already contain complete terminals.
+                // A short builder can also hold only settled terms.
+                var settledConcat = current is { Kind: Utf8TreeNodeKind.Concatenate, Children: Utf8TreeNode[] };
+                if (!settledConcat && frame.NextChild == 0 && current is
+                    { Kind: Utf8TreeNodeKind.Concatenate, Children: Utf8ConstructionBuffer<Utf8TreeNode> children } &&
+                    IsSettledConcatenation(children.Span))
+                {
+                    // Enter terminal depth before Observe can freeze the
+                    // vector, keeping depth admission ahead of allocation.
+                    budget.EnterDepth();
+                    budget.LeaveDepth();
+                    settledConcat = true;
+                }
+                if (!settledConcat && !IsDiscardedLoop(current) && frame.NextChild < current.ChildCount)
                 {
                     var childIndex = frame.NextChild++;
                     var child = current.Child(childIndex);
@@ -2530,7 +2538,7 @@ internal static class Utf8OwnedTreeParser
                     ReplaceMergedChild(current, childIndex, child, MergeNode(storage, child, native));
                     continue;
                 }
-                var merged = publishedConcat ? current : MergeNode(storage, current, native);
+                var merged = settledConcat ? current : MergeNode(storage, current, native);
                 var finalizedChildCount = merged.ChildCount;
                 if (ReferenceEquals(merged, current) && finalizedChildCount != 0)
                 {
@@ -2585,13 +2593,30 @@ internal static class Utf8OwnedTreeParser
                 if (ReferenceEquals(child, merged)) return;
                 SetChild(parent, index, merged);
             }
+
+            static bool IsSettledConcatenation(ReadOnlySpan<Utf8TreeNode> children)
+            {
+                if (children.Length is < 4 or > 8) return false;
+                var afterLiteral = false;
+                foreach (var child in children)
+                {
+                    if (child.Children is not null || child.Kind == Utf8TreeNodeKind.Empty || IsDiscardedLoop(child))
+                        return false;
+                    var literal = IsMergeableLiteral(child);
+                    if (afterLiteral && literal) return false;
+                    afterLiteral = literal;
+                }
+                return true;
+            }
         }
+
+        static bool IsDiscardedLoop(Utf8TreeNode node) => node.M == 0 && node.N == 0 && node.Kind is
+            Utf8TreeNodeKind.Loop or Utf8TreeNodeKind.Lazyloop or Utf8TreeNodeKind.Oneloop or
+            Utf8TreeNodeKind.Onelazy or Utf8TreeNodeKind.Setloop or Utf8TreeNodeKind.Setlazy;
 
         static Utf8TreeNode MergeNode(Utf8ConstructionSession storage, Utf8TreeNode node, bool native)
         {
-            if (node.Kind is Utf8TreeNodeKind.Loop or Utf8TreeNodeKind.Lazyloop or Utf8TreeNodeKind.Oneloop or Utf8TreeNodeKind.Onelazy or Utf8TreeNodeKind.Setloop or Utf8TreeNodeKind.Setlazy &&
-                node.M == 0 &&
-                node.N == 0)
+            if (IsDiscardedLoop(node))
             {
                 return Utf8TreeNode.Create(Utf8TreeNodeKind.Empty, node.Options);
             }
