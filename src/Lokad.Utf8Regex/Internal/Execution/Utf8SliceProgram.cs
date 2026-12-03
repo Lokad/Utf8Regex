@@ -1999,8 +1999,16 @@ internal static class Utf8SliceLowerer
         {
             var sharedMask = scalar.TryGetFixedAsciiSet()?.Mask16;
             AsciiCharClass ascii = default;
-            if (sharedMask is null && !Utf8ScalarAsciiProjector.TryProjectPositiveAsciiDefinition(scalar, out ascii))
-                return null;
+            if (sharedMask is null)
+            {
+                // The caller has proved a range-only first segment. A
+                // subtraction would leave additional data after its ranges.
+                var data = scalar.Data;
+                Budget.Checkpoint();
+                if (3L + data[1] != data.Length ||
+                    !Utf8ScalarAsciiProjector.TryProjectRanges(data[3..], 128, out ascii))
+                    return null;
+            }
 
             // The most recent table is already owned and immutable. This
             // also keeps the existing consecutive-ordinal reuse in effect.
@@ -2026,13 +2034,13 @@ internal static class Utf8SliceLowerer
             _ => null,
         };
 
-        private void EmitBoundedAsciiSet(byte[] mask)
+        private void EmitBoundedAsciiSet(byte[] mask, bool negated)
         {
             Budget.EnterDepth();
             try
             {
                 Budget.Checkpoint();
-                EmitPureSet(mask, negated: false, folded: false);
+                EmitPureSet(mask, negated, folded: false);
             }
             finally { Budget.LeaveDepth(); }
         }
@@ -2237,20 +2245,22 @@ internal static class Utf8SliceLowerer
                     ScalarClass: { } scalar })
             {
                 var data = scalar.Data;
-                if (!term.MatchCaseInsensitive && data is [0, > 0, 0, .., <= 128] &&
+                if (!term.MatchCaseInsensitive && data is [0 or 1, > 0, 0, .., <= 128] &&
+                    data is not [1, 2, 0, '\n', '\n' + 1] && // Preserve the dot opcode.
                     PrepareOwnedAsciiMask(scalar, arena) is { } mask)
                 {
-                    // A complete projected class consumes exactly one byte.
-                    // Its repeat uses the same bounds as generic measurement.
+                    // A negated range-only mask also admits wider scalars.
+                    var negated = data[0] != 0;
+                    var atomWidth = new Utf8OwnedFindOptimizations.ByteWidth(1, negated ? 4 : 1);
                     if (term.Kind == Utf8TreeNodeKind.Set)
                     {
-                        if (measureWidth) width = new(1, 1);
-                        EmitBoundedAsciiSet(mask);
+                        if (measureWidth) width = atomWidth;
+                        EmitBoundedAsciiSet(mask, negated);
                         return true;
                     }
-                    if (measureWidth) width = Utf8OwnedFindOptimizations.Repeat(new(1, 1), term.M, term.N);
+                    if (measureWidth) width = Utf8OwnedFindOptimizations.Repeat(atomWidth, term.M, term.N);
                     canMatchEmpty = term.M == 0;
-                    return EmitOwnedCounterRepeat(term, null, mask);
+                    return EmitOwnedCounterRepeat(term, null, mask, negated);
                 }
 
                 // A short set with a single shorthand can emit its scalar mask directly.
@@ -2342,7 +2352,7 @@ internal static class Utf8SliceLowerer
             finally { Budget.LeaveDepth(); }
         }
 
-        private bool EmitOwnedCounterRepeat(Utf8TreeNode term, Utf8SliceNode? atom, byte[]? mask = null)
+        private bool EmitOwnedCounterRepeat(Utf8TreeNode term, Utf8SliceNode? atom, byte[]? mask = null, bool negatedMask = false)
         {
             // These atom bodies have no captures and cannot match empty.
             // Keep the repeat and its body at their original live depths.
@@ -2353,7 +2363,7 @@ internal static class Utf8SliceLowerer
                 var maximum = term.IsUnboundedRepeat ? long.MaxValue : term.N;
                 ValidateRepeatBounds(term.M, maximum);
                 var mark = BeginCounterRepeat(out var counter);
-                if (atom is null) EmitBoundedAsciiSet(mask!);
+                if (atom is null) EmitBoundedAsciiSet(mask!, negatedMask);
                 else if (!EmitBoundedNode(atom, mask)) return false;
                 Budget.Checkpoint();
                 var kind = term.Kind is Utf8TreeNodeKind.Onelazy or Utf8TreeNodeKind.Setlazy
