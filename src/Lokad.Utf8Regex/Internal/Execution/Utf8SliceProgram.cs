@@ -2427,7 +2427,34 @@ internal static class Utf8SliceLowerer
             if (node is Utf8SliceNode.LookbehindNode { ForwardScalarCount: null, Body: Utf8SliceNode.SetNode set } behind &&
                 Budget.Maximum == Utf8ConstructionScope.DefaultInstructionCapacity)
                 return EmitInlineClassLookbehind(behind, set);
+            if (node is Utf8SliceNode.LookaheadNode { Body: Utf8SliceNode.SetNode predicate } ahead &&
+                !Budget.HasActiveCheckpoint)
+            {
+                EmitInlineClassLookahead(predicate, ahead.Positive);
+                return true;
+            }
             return EmitBoundedNode(node);
+        }
+
+        private void EmitInlineClassLookahead(Utf8SliceNode.SetNode predicate, bool positive)
+        {
+            SawLookaround = true;
+            Budget.EnterDepth();
+            try
+            {
+                // The class emits exactly one instruction. Resolve the same
+                // fork and continuation without staging a frame to patch them.
+                var fail = Instructions.Count + (positive ? 4 : 3);
+                Emit(new(Utf8SliceInstructionKind.Fork, positive ? fail : fail + 1, 1,
+                    Utf8SliceInstruction.InlineClassAssertion, positive ? 1 : 0));
+                Budget.EnterDepth();
+                try { EmitSet(predicate); }
+                finally { Budget.LeaveDepth(); }
+                Emit(new(Utf8SliceInstructionKind.Commit, 0, 0, 0, 0));
+                if (positive) Emit(new(Utf8SliceInstructionKind.Jump, fail + 1, 0, 0, 0));
+                Emit(new(Utf8SliceInstructionKind.Fail, 0, 0, 0, 0));
+            }
+            finally { Budget.LeaveDepth(); }
         }
 
         private bool EmitInlineClassLookbehind(Utf8SliceNode.LookbehindNode behind, Utf8SliceNode.SetNode set)
