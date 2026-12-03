@@ -1910,9 +1910,9 @@ internal static class Utf8SliceLowerer
             }
         }
 
-        private void EmitCategorySet(Utf8SliceNode.CategorySetNode categorySet)
+        private void EmitCategorySet(Utf8SliceNode.CategorySetNode categorySet, byte[]? projectedMask = null)
         {
-            var categoryMask = categorySet.Mask16;
+            var categoryMask = projectedMask ?? categorySet.Mask16;
             var foldCategorySet = categorySet.FoldCase;
             var isDecimalDigitSet = false;
             var pureCategory = categorySet.Categories is [{ PlainCategoryMask: var mask }] ? mask : 0;
@@ -2005,12 +2005,7 @@ internal static class Utf8SliceLowerer
             // The most recent table is already owned and immutable. This
             // also keeps the existing consecutive-ordinal reuse in effect.
             Budget.Checkpoint();
-            var previous = _setMasks switch
-            {
-                byte[] first => first,
-                Utf8ConstructionBuffer<byte[]> { Count: > 0 } tables => tables[tables.Count - 1],
-                _ => null,
-            };
+            var previous = GetLastSetMask();
             if (previous is not null && (sharedMask is not null
                 ? previous.AsSpan().SequenceEqual(sharedMask)
                 : BinaryPrimitives.ReadUInt64LittleEndian(previous) == ascii.LowMask &&
@@ -2023,6 +2018,13 @@ internal static class Utf8SliceLowerer
             BinaryPrimitives.WriteUInt64LittleEndian(mask.AsSpan(8), ascii.HighMask);
             return mask;
         }
+
+        private byte[]? GetLastSetMask() => _setMasks switch
+        {
+            byte[] first => first,
+            Utf8ConstructionBuffer<byte[]> { Count: > 0 } tables => tables[tables.Count - 1],
+            _ => null,
+        };
 
         private void EmitBoundedAsciiSet(byte[] mask)
         {
@@ -2254,13 +2256,14 @@ internal static class Utf8SliceLowerer
                 if (data is [_, >= 0 and <= 16, 1 or 10, ..])
                 {
                     Budget.Checkpoint();
+                    var previousMask = data[1] == 0 ? null : GetLastSetMask();
                     if (Utf8OwnedTreeSliceLowerer.GetUnicodeShorthand(data,
-                            term.MatchCaseInsensitive, arena) is { } shorthand)
+                            term.MatchCaseInsensitive, arena, previousMask, out var projectedMask) is { } shorthand)
                     {
                         if (measureWidth) width = new Utf8OwnedFindOptimizations.WidthAccumulator(term.Kind).Complete(term);
-                        if (term.Kind == Utf8TreeNodeKind.Set) return EmitBoundedNode(shorthand);
+                        if (term.Kind == Utf8TreeNodeKind.Set) return EmitBoundedNode(shorthand, projectedMask);
                         canMatchEmpty = term.M == 0;
-                        return EmitOwnedCounterRepeat(term, shorthand);
+                        return EmitOwnedCounterRepeat(term, shorthand, projectedMask);
                     }
                 }
             }
@@ -2338,7 +2341,7 @@ internal static class Utf8SliceLowerer
             finally { Budget.LeaveDepth(); }
         }
 
-        private bool EmitOwnedCounterRepeat(Utf8TreeNode term, Utf8SliceNode? atom, byte[]? asciiMask = null)
+        private bool EmitOwnedCounterRepeat(Utf8TreeNode term, Utf8SliceNode? atom, byte[]? mask = null)
         {
             // These atom bodies have no captures and cannot match empty.
             // Keep the repeat and its body at their original live depths.
@@ -2349,8 +2352,8 @@ internal static class Utf8SliceLowerer
                 var maximum = term.IsUnboundedRepeat ? long.MaxValue : term.N;
                 ValidateRepeatBounds(term.M, maximum);
                 var mark = BeginCounterRepeat(out var counter);
-                if (asciiMask is not null) EmitBoundedAsciiSet(asciiMask);
-                else if (!EmitBoundedNode(atom!)) return false;
+                if (atom is null) EmitBoundedAsciiSet(mask!);
+                else if (!EmitBoundedNode(atom, mask)) return false;
                 Budget.Checkpoint();
                 var kind = term.Kind is Utf8TreeNodeKind.Onelazy or Utf8TreeNodeKind.Setlazy
                     ? Utf8SliceInstructionKind.RepeatLazy : Utf8SliceInstructionKind.RepeatGreedy;
@@ -2467,7 +2470,7 @@ internal static class Utf8SliceLowerer
             finally { Budget.LeaveDepth(); }
         }
 
-        private bool EmitBoundedNode(Utf8SliceNode node)
+        private bool EmitBoundedNode(Utf8SliceNode node, byte[]? projectedMask = null)
         {
             if (node is Utf8SliceNode.SetNode or Utf8SliceNode.CategorySetNode)
             {
@@ -2476,7 +2479,7 @@ internal static class Utf8SliceLowerer
                 {
                     Budget.Checkpoint();
                     if (node is Utf8SliceNode.SetNode set) EmitSet(set);
-                    else EmitCategorySet((Utf8SliceNode.CategorySetNode)node);
+                    else EmitCategorySet((Utf8SliceNode.CategorySetNode)node, projectedMask);
                     return !Failed;
                 }
                 finally { Budget.LeaveDepth(); }

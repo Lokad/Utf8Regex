@@ -72,20 +72,22 @@ public sealed class Utf8ScalarIrAdmissionTests
         Assert.True(scope.Budget.ReservedBytes >= CountOwnedGraphArrays(program) + 128ul);
     }
 
-    [Fact]
-    public void StreamedAsciiSetsReuseTheLastIdenticalMask()
+    [Theory]
+    [InlineData("[a-z]+ing|[a-z]+ed|[a-z]+ly")]
+    [InlineData(@"[\w.-]+ing|[\w.-]+ed|[\w.-]+ly")]
+    public void StreamedAsciiSetsReuseTheLastIdenticalMask(string pattern)
     {
-        const string pattern = "[a-z]+ing|[a-z]+ed|[a-z]+ly";
         const RegexOptions options = RegexOptions.CultureInvariant;
         var text = Utf8OwnedTreeParser.TryParse(pattern, options);
-        var bytes = Utf8OwnedTreeParser.TryParse("[a-z]+ing|[a-z]+ed|[a-z]+ly"u8, options, out _);
+        var bytes = Utf8OwnedTreeParser.TryParse(System.Text.Encoding.UTF8.GetBytes(pattern), options, out _);
         foreach (var tree in new[] { text, bytes })
         {
             Assert.NotNull(tree);
             var program = Utf8OwnedTreeSliceLowerer.TryLower(tree, options);
             Assert.NotNull(program);
             Assert.Single(program.SetMasks);
-            var sets = program.Instructions.Where(static instruction => instruction.Kind == Utf8SliceInstructionKind.Set).ToArray();
+            var sets = program.Instructions.Where(static instruction =>
+                instruction.Kind is Utf8SliceInstructionKind.Set or Utf8SliceInstructionKind.CategorySet).ToArray();
             Assert.Equal(3, sets.Length);
             Assert.All(sets, static instruction => Assert.Equal(0, instruction.A));
         }

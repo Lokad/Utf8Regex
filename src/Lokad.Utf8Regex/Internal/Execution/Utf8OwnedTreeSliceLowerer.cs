@@ -79,8 +79,12 @@ internal static class Utf8OwnedTreeSliceLowerer
         ? (Utf8AsciiBytePredicates.WhitespaceMask, 0UL)
         : (~Utf8AsciiBytePredicates.WhitespaceMask, ulong.MaxValue);
 
-    internal static Utf8SliceNode? GetUnicodeShorthand(ReadOnlySpan<int> data, bool foldCase, Utf8ConstructionArena arena)
+    // Streamed emission uses the immutable shorthand metadata and the
+    // projected mask separately. Only the staged tree needs a new node.
+    internal static Utf8SliceNode? GetUnicodeShorthand(ReadOnlySpan<int> data, bool foldCase,
+        Utf8ConstructionArena arena, byte[]? previousMask, out byte[]? projectedMask)
     {
+        projectedMask = null;
         if (data is not [_, >= 0 and <= 16, 1 or 10, ..] ||
             (data[1] & 1) != 0 || data.Length != 3 + data[1] + data[2] ||
             !Utf8ScalarAsciiProjector.TryGetShorthand(data[(3 + data[1])..], out var shorthand, out var categoryNegated))
@@ -103,12 +107,20 @@ internal static class Utf8OwnedTreeSliceLowerer
 
         // The fixed node already carries the completed ASCII predicate for
         // positive classes. Negated classes keep the explicit ranges alone.
-        var mask = arena.Allocate<byte>(16, true);
-        BinaryPrimitives.WriteUInt64LittleEndian(mask,
-            ascii.LowMask | BinaryPrimitives.ReadUInt64LittleEndian(category.Mask16));
-        BinaryPrimitives.WriteUInt64LittleEndian(mask.AsSpan(8),
-            ascii.HighMask | BinaryPrimitives.ReadUInt64LittleEndian(category.Mask16.AsSpan(8)));
-        return category with { Mask16 = mask };
+        var low = ascii.LowMask | BinaryPrimitives.ReadUInt64LittleEndian(category.Mask16);
+        var high = ascii.HighMask | BinaryPrimitives.ReadUInt64LittleEndian(category.Mask16.AsSpan(8));
+        if (previousMask is not null && low == BinaryPrimitives.ReadUInt64LittleEndian(previousMask) &&
+            high == BinaryPrimitives.ReadUInt64LittleEndian(previousMask.AsSpan(8)))
+        {
+            projectedMask = previousMask;
+        }
+        else
+        {
+            projectedMask = arena.Allocate<byte>(16, true);
+            BinaryPrimitives.WriteUInt64LittleEndian(projectedMask, low);
+            BinaryPrimitives.WriteUInt64LittleEndian(projectedMask.AsSpan(8), high);
+        }
+        return category;
     }
 
     private struct ConversionFrame(Utf8TreeNode node, bool measureWidth)
@@ -626,7 +638,8 @@ internal static class Utf8OwnedTreeSliceLowerer
             var data = scalarClass.Data;
             if (data.SequenceEqual([0, 2, 0, 0, 0x110000])) return new Utf8SliceNode.DotNode(true);
             if (data.SequenceEqual([1, 2, 0, '\n', '\n' + 1])) return new Utf8SliceNode.DotNode(false);
-            if (GetUnicodeShorthand(data, foldCase, arena) is { } shorthand) return shorthand;
+            if (GetUnicodeShorthand(data, foldCase, arena, previousMask: null, out var projectedMask) is { } shorthand)
+                return projectedMask is null ? shorthand : (Utf8SliceNode.CategorySetNode)shorthand with { Mask16 = projectedMask };
             // A complete ASCII definition needs only the published mask.
             // The final endpoint cheaply screens the usual wider definitions.
             if (data.Length > 3 && data[^1] <= 128 && Utf8ScalarAsciiProjector.TryProjectPositiveAsciiDefinition(scalarClass, out var ascii))
