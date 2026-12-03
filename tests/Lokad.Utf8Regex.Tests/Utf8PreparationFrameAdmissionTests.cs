@@ -20,7 +20,7 @@ public sealed class Utf8PreparationFrameAdmissionTests
     private static object? Prepare(int route, Utf8TreeNode find) => route switch
     {
         0 => Utf8OwnedFindOptimizations.MeasureByteFacts(find, selectFixedLiteral: false).Width,
-        1 => Utf8OwnedFindOptimizations.TryExtractLongestLiteral(find),
+        1 => Utf8OwnedFindOptimizations.TryExtractLongestLiteral(find)?.ToString(),
         _ => throw new ArgumentOutOfRangeException(nameof(route)),
     };
 

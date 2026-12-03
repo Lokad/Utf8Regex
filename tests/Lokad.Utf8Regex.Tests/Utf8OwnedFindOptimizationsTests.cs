@@ -358,8 +358,8 @@ public sealed class Utf8OwnedFindOptimizationsTests
     {
         var ownedTree = Utf8OwnedTreeParser.TryParse(pattern, RegexOptions.CultureInvariant);
         Assert.NotNull(ownedTree);
-        Assert.Equal(leading, Utf8OwnedFindOptimizations.TryExtractLeadingLiteral(ownedTree.Root));
-        Assert.Equal(longest, Utf8OwnedFindOptimizations.TryExtractLongestLiteral(ownedTree.Root));
+        Assert.Equal(leading, Utf8OwnedFindOptimizations.TryExtractLeadingLiteral(ownedTree.Root)?.ToString());
+        Assert.Equal(longest, Utf8OwnedFindOptimizations.TryExtractLongestLiteral(ownedTree.Root)?.ToString());
     }
     public static IEnumerable<object?[]> OptionLiteralCases()
     {
@@ -374,8 +374,8 @@ public sealed class Utf8OwnedFindOptimizationsTests
     {
         var ownedTree = Utf8OwnedTreeParser.TryParse(pattern, options);
         Assert.NotNull(ownedTree);
-        Assert.Equal(leading, Utf8OwnedFindOptimizations.TryExtractLeadingLiteral(ownedTree.Root));
-        Assert.Equal(longest, Utf8OwnedFindOptimizations.TryExtractLongestLiteral(ownedTree.Root));
+        Assert.Equal(leading, Utf8OwnedFindOptimizations.TryExtractLeadingLiteral(ownedTree.Root)?.ToString());
+        Assert.Equal(longest, Utf8OwnedFindOptimizations.TryExtractLongestLiteral(ownedTree.Root)?.ToString());
     }
     public static IEnumerable<object?[]> PrefixCases()
     {
@@ -782,5 +782,5 @@ public sealed class Utf8OwnedFindOptimizationsTests
     }
 
     internal static (string Literal, int Distance)? ReadFixedLiteral((Utf8TreeNode Node, int Distance)? candidate)
-        => candidate is { } fact ? (fact.Node.Str ?? fact.Node.Ch.ToString(), fact.Distance) : null;
+        => candidate is { } fact ? (fact.Node.HasLiteralText ? fact.Node.LiteralText.ToString() : fact.Node.Ch.ToString(), fact.Distance) : null;
 }

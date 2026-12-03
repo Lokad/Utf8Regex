@@ -2066,7 +2066,7 @@ internal static class Utf8SliceLowerer
                 return;
             }
 
-            var text = ((string)source).AsSpan();
+            var text = source is Utf8TreeNode node ? node.LiteralText.Span : ((string)source).AsSpan();
             while (!text.IsEmpty)
             {
                 Budget.Checkpoint();
@@ -2206,12 +2206,13 @@ internal static class Utf8SliceLowerer
             canMatchEmpty = false;
             if (term.Kind == Utf8TreeNodeKind.Multi)
             {
-                var source = (object?)term.LiteralUtf8 ?? term.Str;
+                var source = (object?)term.LiteralUtf8 ?? (term.IsSourceAsciiLiteral ? term : term.Str);
                 const int probe = Utf8OwnedTreeSliceLowerer.MaxAsciiLiteralProbe;
                 var count = source switch
                 {
                     byte[] { Length: <= probe } bytes when Ascii.IsValid(bytes) => bytes.Length,
                     string { Length: <= probe } text when Ascii.IsValid(text) => text.Length,
+                    Utf8TreeNode => term.N,
                     _ => -1,
                 };
                 if (count >= 0)
@@ -2388,7 +2389,7 @@ internal static class Utf8SliceLowerer
                 switch (leaf.Kind)
                 {
                     case Utf8TreeNodeKind.Multi when !leaf.IsCompactFoldedUtf8Run:
-                        count = leaf.LiteralUtf8?.Length ?? leaf.Str?.Length ?? 0;
+                        count = leaf.LiteralUtf8?.Length ?? leaf.LiteralText.Length;
                         if (count is <= 0 or > 32) return false;
                         // Code units bound the number of emitted scalar instructions.
                         work++;
@@ -2539,7 +2540,7 @@ internal static class Utf8SliceLowerer
                 return;
             }
 
-            var text = (string)source;
+            var text = source is Utf8TreeNode node ? node.LiteralText.Span : ((string)source).AsSpan();
             for (var index = 0; index < destination.Length; index++)
             {
                 if (index % checkpointInterval == 0) Budget.Checkpoint();

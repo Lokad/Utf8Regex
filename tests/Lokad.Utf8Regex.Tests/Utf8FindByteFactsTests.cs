@@ -34,8 +34,8 @@ public sealed class Utf8FindByteFactsTests
             var options = row.Options | rtl;
             var tree = Utf8OwnedTreeParser.TryParse(row.Pattern, options);
             Assert.NotNull(tree);
-            var leading = Utf8OwnedFindOptimizations.TryExtractLeadingLiteral(tree.Root);
-            var mandatory = Utf8OwnedFindOptimizations.TryExtractLongestLiteral(tree.Root);
+            var leading = Utf8OwnedFindOptimizations.TryExtractLeadingLiteral(tree.Root)?.ToString();
+            var mandatory = Utf8OwnedFindOptimizations.TryExtractLongestLiteral(tree.Root)?.ToString();
             var (widths, candidate) = Utf8OwnedFindOptimizations.MeasureByteFacts(tree.Root);
             var fixedLiteral = Utf8OwnedFindOptimizationsTests.ReadFixedLiteral(candidate);
             var program = Utf8OwnedTreeSliceLowerer.TryLower(tree, options);
@@ -110,28 +110,28 @@ public sealed class Utf8FindByteFactsTests
         foreach (var text in new[] { "\ud800", "\udfff", "a\ud800b", "\udc00😀" })
         {
             var node = Utf8TreeNode.Create(Utf8TreeNodeKind.Multi, RegexOptions.CultureInvariant, text);
-            Assert.Null(Utf8OwnedFindOptimizations.TryExtractLeadingLiteral(node));
-            Assert.Null(Utf8OwnedFindOptimizations.TryExtractLongestLiteral(node));
+            Assert.Null(Utf8OwnedFindOptimizations.TryExtractLeadingLiteral(node)?.ToString());
+            Assert.Null(Utf8OwnedFindOptimizations.TryExtractLongestLiteral(node)?.ToString());
             Assert.Null(Utf8OwnedFindOptimizationsTests.ReadFixedLiteral(Utf8OwnedFindOptimizations.MeasureByteFacts(node).FixedLiteral));
         }
         foreach (var value in new[] { '\ud800', '\udfff' })
         {
             var node = Utf8TreeNode.Create(Utf8TreeNodeKind.One, RegexOptions.CultureInvariant, value);
-            Assert.Null(Utf8OwnedFindOptimizations.TryExtractLeadingLiteral(node));
-            Assert.Null(Utf8OwnedFindOptimizations.TryExtractLongestLiteral(node));
+            Assert.Null(Utf8OwnedFindOptimizations.TryExtractLeadingLiteral(node)?.ToString());
+            Assert.Null(Utf8OwnedFindOptimizations.TryExtractLongestLiteral(node)?.ToString());
         }
         foreach (var text in new[] { "ab", "K", "I", "😀" })
         {
             var node = Utf8TreeNode.Create(Utf8TreeNodeKind.Multi, RegexOptions.IgnoreCase, text);
-            Assert.Null(Utf8OwnedFindOptimizations.TryExtractLeadingLiteral(node));
-            Assert.Null(Utf8OwnedFindOptimizations.TryExtractLongestLiteral(node));
+            Assert.Null(Utf8OwnedFindOptimizations.TryExtractLeadingLiteral(node)?.ToString());
+            Assert.Null(Utf8OwnedFindOptimizations.TryExtractLongestLiteral(node)?.ToString());
             Assert.Null(Utf8OwnedFindOptimizationsTests.ReadFixedLiteral(Utf8OwnedFindOptimizations.MeasureByteFacts(node).FixedLiteral));
         }
         var punctuation = Utf8TreeNode.Create(Utf8TreeNodeKind.Multi, RegexOptions.IgnoreCase, "12!😀");
-        Assert.Null(Utf8OwnedFindOptimizations.TryExtractLeadingLiteral(punctuation));
+        Assert.Null(Utf8OwnedFindOptimizations.TryExtractLeadingLiteral(punctuation)?.ToString());
         punctuation.Str = "12!";
-        Assert.Equal("12!", Utf8OwnedFindOptimizations.TryExtractLeadingLiteral(punctuation));
-        Assert.Equal("12!", Utf8OwnedFindOptimizations.TryExtractLongestLiteral(punctuation));
+        Assert.Equal("12!", Utf8OwnedFindOptimizations.TryExtractLeadingLiteral(punctuation)?.ToString());
+        Assert.Equal("12!", Utf8OwnedFindOptimizations.TryExtractLongestLiteral(punctuation)?.ToString());
         var unknown = Utf8TreeNode.Create((Utf8TreeNodeKind)255, RegexOptions.None);
         Assert.Equal(new Utf8OwnedFindOptimizations.ByteWidth(0, null), Utf8OwnedFindOptimizations.MeasureByteFacts(unknown, selectFixedLiteral: false).Width);
     }

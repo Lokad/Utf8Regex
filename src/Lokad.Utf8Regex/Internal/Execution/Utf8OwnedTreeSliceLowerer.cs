@@ -214,7 +214,7 @@ internal static class Utf8OwnedTreeSliceLowerer
             {
                 Utf8TreeNodeKind.Empty => 0,
                 Utf8TreeNodeKind.Multi => Math.Min(MaxStreamedInstructionReservation,
-                    node.LiteralUtf8?.Length ?? node.Str?.Length ?? 0),
+                    node.LiteralUtf8?.Length ?? node.LiteralText.Length),
                 Utf8TreeNodeKind.Setloop or Utf8TreeNodeKind.Setlazy or
                     Utf8TreeNodeKind.Oneloop or Utf8TreeNodeKind.Onelazy => 4,
                 Utf8TreeNodeKind.One or Utf8TreeNodeKind.Set or Utf8TreeNodeKind.Nothing or
@@ -492,6 +492,11 @@ internal static class Utf8OwnedTreeSliceLowerer
                         }
                         return LiteralRun(utf8, nativeCount, nativeCount, utf8.Length, foldCase, rightToLeft,
                             node.IsCompactFoldedUtf8Run);
+                    }
+                    if (node.IsSourceAsciiLiteral)
+                    {
+                        Utf8ConstructionScope.Checkpoint();
+                        return LiteralRun(node, node.N, node.N, node.N, foldCase, rightToLeft);
                     }
                     if (node.Str is not { } text) return null;
                     if (text.Length <= MaxAsciiLiteralProbe && Ascii.IsValid(text))

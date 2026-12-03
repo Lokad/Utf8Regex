@@ -68,8 +68,8 @@ public sealed class Utf8NativePreparationTests
         if (leadingAscii) root.WithChild(Utf8TreeNode.Create(Utf8TreeNodeKind.One, RegexOptions.CultureInvariant, 'x'));
         root.WithChild(Utf8TreeNode.CreateUtf8Literal(RegexOptions.CultureInvariant, "é"u8.ToArray()));
         root.WithChild(Utf8TreeNode.Create(Utf8TreeNodeKind.One, RegexOptions.CultureInvariant, 'y'));
-        Assert.Equal(leadingAscii ? "x" : null, Utf8OwnedFindOptimizations.TryExtractLeadingLiteral(root));
-        Assert.Equal(leadingAscii ? "x" : "y", Utf8OwnedFindOptimizations.TryExtractLongestLiteral(root));
+        Assert.Equal(leadingAscii ? "x" : null, Utf8OwnedFindOptimizations.TryExtractLeadingLiteral(root)?.ToString());
+        Assert.Equal(leadingAscii ? "x" : "y", Utf8OwnedFindOptimizations.TryExtractLongestLiteral(root)?.ToString());
     }
 
     private static Utf8OwnedRegexTree Parse(string pattern, RegexOptions options = RegexOptions.CultureInvariant)

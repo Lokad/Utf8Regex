@@ -65,7 +65,7 @@ internal static class Utf8OwnedRequiredLiterals
         }
 
         private static bool HasLiteralText(Utf8TreeNode node) =>
-            node.Kind == Utf8TreeNodeKind.One || node is { Kind: Utf8TreeNodeKind.Multi, Str: not null };
+            node.Kind == Utf8TreeNodeKind.One || node is { Kind: Utf8TreeNodeKind.Multi, HasLiteralText: true };
     }
 
     internal static (byte[]? Literal, byte[][]? Alternatives) MaterializeSelection(Utf8TreeNode? node,
@@ -77,14 +77,14 @@ internal static class Utf8OwnedRequiredLiterals
     {
         if (node is null) return null;
         if (node.LiteralUtf8 is { } utf8) return utf8;
-        ReadOnlySpan<char> text = node.Kind == Utf8TreeNodeKind.One ? [node.Ch] : node.Str;
+        ReadOnlySpan<char> text = node.Kind == Utf8TreeNodeKind.One ? [node.Ch] : node.LiteralText.Span;
         return budget.EncodeUtf8(text, length);
     }
 
     private static byte? SingleAsciiByte(Utf8TreeNode node, int length)
     {
         if (length != 1) return null;
-        int value = node.LiteralUtf8 is { } utf8 ? utf8[0] : node.Kind == Utf8TreeNodeKind.One ? node.Ch : node.Str![0];
+        int value = node.LiteralUtf8 is { } utf8 ? utf8[0] : node.Kind == Utf8TreeNodeKind.One ? node.Ch : node.LiteralText.Span[0];
         return value < 128 ? (byte)value : null;
     }
 
@@ -94,8 +94,8 @@ internal static class Utf8OwnedRequiredLiterals
     private static int ShortAsciiLength(Utf8TreeNode node) => node switch
     {
         { Kind: Utf8TreeNodeKind.One, MatchCaseInsensitive: false, Ch: < (char)128 } => 1,
-        { Kind: Utf8TreeNodeKind.Multi, MatchCaseInsensitive: false, Str: { Length: > 0 and <= 256 } text }
-            when Ascii.IsValid(text) => text.Length,
+        { Kind: Utf8TreeNodeKind.Multi, MatchCaseInsensitive: false, LiteralText: { Length: > 0 and <= 256 } text }
+            when node.IsSourceAsciiLiteral || Ascii.IsValid(text.Span) => text.Length,
         { Kind: Utf8TreeNodeKind.Multi, MatchCaseInsensitive: false, LiteralUtf8: { Length: > 0 and <= 256 } bytes }
             when Ascii.IsValid(bytes) => bytes.Length,
         _ => 0,
@@ -301,11 +301,11 @@ internal static class Utf8OwnedRequiredLiterals
                 {
                     var member = budget.AllocateArray<byte[]>(1, false);
                     candidateVectorBytes += Utf8ConstructionBudget.ArrayBytes<byte[]>(1);
-                    member[0] = utf8 ?? budget.EncodeUtf8(text);
+                    member[0] = utf8 ?? (node.IsSourceAsciiLiteral ? budget.EncodeUtf8(text, text.Length) : budget.EncodeUtf8(text));
                     branchFamilies.Add(member);
                     return;
                 }
-                var length = utf8?.Length ?? budget.GetUtf8ByteCount(text);
+                var length = utf8?.Length ?? (node.IsSourceAsciiLiteral ? text.Length : budget.GetUtf8ByteCount(text));
                 budget.Checkpoint();
                 var ascii = SingleAsciiByte(node, length);
                 if (PreferScore(length, ascii, ref bestScore, ref bestAscii))
@@ -327,7 +327,7 @@ internal static class Utf8OwnedRequiredLiterals
                             RecordLiteral(terminal, [terminal.Ch]);
                             break;
                         case Utf8TreeNodeKind.Multi when Utf8OwnedFindOptimizations.IsExactLiteral(terminal):
-                            RecordLiteral(terminal, terminal.Str);
+                            RecordLiteral(terminal, terminal.LiteralText.Span);
                             break;
                         case Utf8TreeNodeKind.Alternate:
                             var union = UnionCleanBranches(terminal);
@@ -467,8 +467,8 @@ internal static class Utf8OwnedRequiredLiterals
 
         static bool SameLiteral(Utf8TreeNode left, Utf8TreeNode right)
         {
-            ReadOnlySpan<char> leftText = left.Kind == Utf8TreeNodeKind.One ? [left.Ch] : left.Str;
-            ReadOnlySpan<char> rightText = right.Kind == Utf8TreeNodeKind.One ? [right.Ch] : right.Str;
+            ReadOnlySpan<char> leftText = left.Kind == Utf8TreeNodeKind.One ? [left.Ch] : left.LiteralText.Span;
+            ReadOnlySpan<char> rightText = right.Kind == Utf8TreeNodeKind.One ? [right.Ch] : right.LiteralText.Span;
             if (left.LiteralUtf8 is { } leftBytes)
                 return right.LiteralUtf8 is { } rightBytes ? leftBytes.AsSpan().SequenceEqual(rightBytes) : Ascii.Equals(leftBytes, rightText);
             return right.LiteralUtf8 is { } bytes ? Ascii.Equals(bytes, leftText) : leftText.SequenceEqual(rightText);
@@ -533,12 +533,13 @@ internal static class Utf8OwnedRequiredLiterals
             while (budget.Depth > parentDepth) budget.LeaveDepth();
         }
         if (node is { Kind: Utf8TreeNodeKind.Multi, MatchCaseInsensitive: false,
-            LiteralUtf8: null, Str: { Length: > 0 } text })
-            return budget.TryGetUtf8ByteCount(text, out var length) ? budget.EncodeUtf8(text, checked((int)length)) : null;
+            LiteralText: { Length: > 0 } text })
+            return node.IsSourceAsciiLiteral ? budget.EncodeUtf8(text.Span, text.Length) :
+                budget.TryGetUtf8ByteCount(text.Span, out var length) ? budget.EncodeUtf8(text.Span, checked((int)length)) : null;
         return node.Kind switch
         {
             Utf8TreeNodeKind.One when Utf8OwnedFindOptimizations.IsExactLiteral(node) => budget.EncodeUtf8([node.Ch]),
-            Utf8TreeNodeKind.Multi when Utf8OwnedFindOptimizations.IsExactLiteral(node) => node.LiteralUtf8 ?? budget.EncodeUtf8(node.Str),
+            Utf8TreeNodeKind.Multi when Utf8OwnedFindOptimizations.IsExactLiteral(node) => node.LiteralUtf8 ?? budget.EncodeUtf8(node.LiteralText.Span),
             _ => null,
         };
     }

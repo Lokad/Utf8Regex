@@ -167,7 +167,7 @@ internal static class Utf8OwnedFindOptimizations
     {
         // A fixed width already proves the exact run consists of complete
         // scalars. Folding still needs a separate identity proof.
-        var length = node.Kind == Utf8TreeNodeKind.One ? 1 : node.Kind == Utf8TreeNodeKind.Multi ? node.Str?.Length ?? 0 : 0;
+        var length = node.Kind == Utf8TreeNodeKind.One ? 1 : node.Kind == Utf8TreeNodeKind.Multi ? node.LiteralText.Length : 0;
         return length > 0 && (!node.MatchCaseInsensitive || IsExactLiteral(node)) ? length : 0;
     }
 
@@ -255,14 +255,16 @@ internal static class Utf8OwnedFindOptimizations
                     }
                     return Bounds(nativeLow, nativeHigh);
                 }
-                if (node.Str is not { } text) return new(0, null);
+                if (!node.HasLiteralText) return new(0, null);
+                var text = node.LiteralText.Span;
                 if (!node.MatchCaseInsensitive)
-                    return budget.TryGetUtf8ByteCount(text, out var byteCount) ? Bounds(byteCount, byteCount) : new(0, null);
+                    return node.IsSourceAsciiLiteral ? new(text.Length, text.Length) :
+                        budget.TryGetUtf8ByteCount(text, out var byteCount) ? Bounds(byteCount, byteCount) : new(0, null);
                 long low = 0, high = 0;
                 for (var offset = 0; offset < text.Length;)
                 {
                     budget.Checkpoint();
-                    if (Rune.DecodeFromUtf16(text.AsSpan(offset), out var scalar, out var consumed) != System.Buffers.OperationStatus.Done)
+                    if (Rune.DecodeFromUtf16(text[offset..], out var scalar, out var consumed) != System.Buffers.OperationStatus.Done)
                         return new(0, null);
                     var atom = ComputeScalarByteWidth(scalar.Value, true, node.Options);
                     low += atom.Minimum; high += atom.Maximum.GetValueOrDefault(); offset += consumed;
@@ -403,12 +405,13 @@ internal static class Utf8OwnedFindOptimizations
     {
         if (node.Kind == Utf8TreeNodeKind.One) return ExactScalar(node.Ch, node);
         if (node.Kind != Utf8TreeNodeKind.Multi) return false;
+        if (node.IsSourceAsciiLiteral) return true;
         if (!node.MatchCaseInsensitive)
         {
             var budget = Utf8ConstructionScope.CurrentBudget;
             return node.LiteralUtf8 is { Length: > 0 } bytes
                 ? IsCompleteUtf8(bytes, budget)
-                : node.Str is { Length: > 0 } literal && budget.TryGetUtf8ByteCount(literal, out _);
+                : node.LiteralText.Span is { Length: > 0 } literal && budget.TryGetUtf8ByteCount(literal, out _);
         }
         if (node.LiteralUtf8 is { Length: > 0 } native)
         {
@@ -421,13 +424,13 @@ internal static class Utf8OwnedFindOptimizations
             }
             return true;
         }
-        if (node.Str is not { Length: > 0 } text) return false;
+        if (node.LiteralText.Span is not { Length: > 0 } text) return false;
         // Admit the bounded pattern-text scan before it runs. Supplementary
         // pairs are text interoperability storage, not matching coordinates.
         Utf8ConstructionScope.Checkpoint();
         for (var offset = 0; offset < text.Length;)
         {
-            if (Rune.DecodeFromUtf16(text.AsSpan(offset), out var scalar, out var consumed) != System.Buffers.OperationStatus.Done ||
+            if (Rune.DecodeFromUtf16(text[offset..], out var scalar, out var consumed) != System.Buffers.OperationStatus.Done ||
                 !ExactScalar(scalar.Value, node)) return false;
             offset += consumed;
         }
@@ -469,14 +472,14 @@ internal static class Utf8OwnedFindOptimizations
         return true;
     }
 
-    public static string? TryExtractLeadingLiteral(Utf8TreeNode node, Utf8ConstructionBudget? budget = null)
+    public static ReadOnlyMemory<char>? TryExtractLeadingLiteral(Utf8TreeNode node, Utf8ConstructionBudget? budget = null)
     {
         using var construction = budget is null ? Utf8ConstructionScope.Enter() : null;
         budget ??= construction!.Budget;
         var slots = budget.Reserved;
         var bytes = budget.ReservedBytes;
         var depth = budget.Depth;
-        string? literal = null;
+        ReadOnlyMemory<char>? literal = null;
         try
         {
             budget.EnterDepth();
@@ -490,10 +493,10 @@ internal static class Utf8OwnedFindOptimizations
             budget.Checkpoint();
             literal = node.Kind switch
             {
-                Utf8TreeNodeKind.One when IsExactLiteral(node) => budget.CopyText([node.Ch]),
-                Utf8TreeNodeKind.Multi when IsExactLiteral(node) => node.Str,
+                Utf8TreeNodeKind.One when IsExactLiteral(node) => budget.CopyText([node.Ch]).AsMemory(),
+                Utf8TreeNodeKind.Multi when node.HasLiteralText && IsExactLiteral(node) => node.LiteralText,
                 Utf8TreeNodeKind.Concatenate => LeadingRun(node, budget),
-                _ => null,
+                _ => default(ReadOnlyMemory<char>?),
             };
             return literal;
         }
@@ -508,7 +511,7 @@ internal static class Utf8OwnedFindOptimizations
             else if (construction is null) budget.Rollback(slots, bytes, depth);
         }
 
-        static string? LeadingRun(Utf8TreeNode parent, Utf8ConstructionBudget budget)
+        static ReadOnlyMemory<char>? LeadingRun(Utf8TreeNode parent, Utf8ConstructionBudget budget)
         {
             var first = -1;
             var last = -1;
@@ -516,7 +519,7 @@ internal static class Utf8OwnedFindOptimizations
             {
                 budget.Checkpoint();
                 var child = parent.Child(i);
-                if ((child.Kind == Utf8TreeNodeKind.One || child.Kind == Utf8TreeNodeKind.Multi && child.Str is not null) &&
+                if ((child.Kind == Utf8TreeNodeKind.One || child.Kind == Utf8TreeNodeKind.Multi && child.HasLiteralText) &&
                     IsExactLiteral(child))
                 {
                     if (first < 0) first = i;
@@ -527,18 +530,19 @@ internal static class Utf8OwnedFindOptimizations
                     break;
             }
 
-            return first < 0 ? null : MaterializeLiteralRun(parent, first, last, budget);
+            if (first < 0) return null;
+            return GetExtractedLiteralText(MaterializeLiteralRun(parent, first, last, budget));
         }
     }
 
-    public static string? TryExtractLongestLiteral(Utf8TreeNode node, Utf8ConstructionBudget? budget = null)
+    public static ReadOnlyMemory<char>? TryExtractLongestLiteral(Utf8TreeNode node, Utf8ConstructionBudget? budget = null)
     {
         using var construction = budget is null ? Utf8ConstructionScope.Enter() : null;
         budget ??= construction!.Budget;
         var slots = budget.Reserved;
         var bytes = budget.ReservedBytes;
         var enclosingDepth = budget.Depth;
-        string? literal = null;
+        object? literal = null;
         try
         {
             // These wrappers return their child's proof unchanged. Keep their
@@ -559,7 +563,8 @@ internal static class Utf8OwnedFindOptimizations
                 budget.Checkpoint();
                 literal = ReadLiteral(node, budget);
             }
-            return literal;
+            if (literal is null) return null;
+            return GetExtractedLiteralText(literal);
         }
         finally
         {
@@ -571,15 +576,15 @@ internal static class Utf8OwnedFindOptimizations
         static bool IsSingleChildWrapper(Utf8TreeNode current) =>
             current.Kind is Utf8TreeNodeKind.Capture or Utf8TreeNodeKind.Group && current.ChildCount == 1;
 
-        static string? ReadLiteral(Utf8TreeNode current, Utf8ConstructionBudget budget) => current.Kind switch
+        static object? ReadLiteral(Utf8TreeNode current, Utf8ConstructionBudget budget) => current.Kind switch
         {
             Utf8TreeNodeKind.One when IsExactLiteral(current) => budget.CopyText([current.Ch]),
-            Utf8TreeNodeKind.Multi when IsExactLiteral(current) => current.Str,
+            Utf8TreeNodeKind.Multi when current.HasLiteralText && IsExactLiteral(current) => current,
             Utf8TreeNodeKind.Concatenate => LongestRun(current, budget),
             _ => null,
         };
 
-        static string? AcrossAlternatives(Utf8TreeNode node, Utf8ConstructionBudget budget)
+        static object? AcrossAlternatives(Utf8TreeNode node, Utf8ConstructionBudget budget)
         {
             using var frames = Utf8ConstructionFrames<LongestLiteralFrame>.Create(budget, new(node));
             while (true)
@@ -605,12 +610,13 @@ internal static class Utf8OwnedFindOptimizations
                 {
                     parent.Literal = literal;
                 }
-                else if (literal is not null && parent.Literal is { } common && literal.Length == common.Length)
+                else if (literal is not null && parent.Literal is { } common)
                 {
                     // An alternate contributes a literal only when every branch
                     // proves the same spelling.
                     budget.Checkpoint();
-                    if (!string.Equals(common, literal, StringComparison.Ordinal)) parent.Literal = null;
+                    if (!GetExtractedLiteralText(common).Span.SequenceEqual(GetExtractedLiteralText(literal).Span))
+                        parent.Literal = null;
                 }
                 else
                 {
@@ -619,7 +625,7 @@ internal static class Utf8OwnedFindOptimizations
             }
         }
 
-        static string? LongestRun(Utf8TreeNode parent, Utf8ConstructionBudget budget)
+        static object? LongestRun(Utf8TreeNode parent, Utf8ConstructionBudget budget)
         {
             var start = 0;
             var length = 0;
@@ -635,7 +641,7 @@ internal static class Utf8OwnedFindOptimizations
                 var width = child.Kind switch
                 {
                     Utf8TreeNodeKind.One when IsExactLiteral(child) => 1,
-                    Utf8TreeNodeKind.Multi when child.Str is { } text && IsExactLiteral(child) => text.Length,
+                    Utf8TreeNodeKind.Multi when child.HasLiteralText && IsExactLiteral(child) => child.LiteralText.Length,
                     Utf8TreeNodeKind.Empty => 0,
                     _ => -1,
                 };
@@ -658,12 +664,15 @@ internal static class Utf8OwnedFindOptimizations
         }
     }
 
-    private static string? MaterializeLiteralRun(Utf8TreeNode parent, int first, int last, Utf8ConstructionBudget budget)
+    private static ReadOnlyMemory<char> GetExtractedLiteralText(object literal) =>
+        literal is Utf8TreeNode node ? node.LiteralText : ((string)literal).AsMemory();
+
+    private static object MaterializeLiteralRun(Utf8TreeNode parent, int first, int last, Utf8ConstructionBudget budget)
     {
         if (first == last)
         {
             var literal = parent.Child(first);
-            return literal.Kind == Utf8TreeNodeKind.One ? budget.CopyText([literal.Ch]) : literal.Str;
+            return literal.Kind == Utf8TreeNodeKind.One ? budget.CopyText([literal.Ch]) : literal;
         }
 
         using var run = Utf8ConstructionText.Create();
@@ -672,7 +681,7 @@ internal static class Utf8OwnedFindOptimizations
             budget.Checkpoint();
             var child = parent.Child(i);
             if (child.Kind == Utf8TreeNodeKind.One) run.Append(child.Ch);
-            else if (child.Kind == Utf8TreeNodeKind.Multi) run.Append(child.Str);
+            else if (child.Kind == Utf8TreeNodeKind.Multi) run.Append(child.LiteralText.Span);
         }
         return run.ToText();
     }
@@ -686,7 +695,7 @@ internal static class Utf8OwnedFindOptimizations
     {
         internal readonly Utf8TreeNode Node = node;
         internal int NextChild;
-        internal string? Literal;
+        internal object? Literal;
     }
 
 }

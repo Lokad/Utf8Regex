@@ -25,8 +25,8 @@ public sealed class Utf8OwnedFindAdmissionTests
     private static object? Prepare(int route, Utf8TreeNode node) => route switch
     {
         0 => Utf8OwnedFindOptimizations.FindTrailingAnchor(node),
-        1 => Utf8OwnedFindOptimizations.TryExtractLeadingLiteral(node),
-        _ => Utf8OwnedFindOptimizations.TryExtractLongestLiteral(node),
+        1 => Utf8OwnedFindOptimizations.TryExtractLeadingLiteral(node)?.ToString(),
+        _ => Utf8OwnedFindOptimizations.TryExtractLongestLiteral(node)?.ToString(),
     };
 
     private static void AssertResult(int route, object? result)
@@ -99,7 +99,7 @@ public sealed class Utf8OwnedFindAdmissionTests
         using var owner = new Utf8ConstructionScope(0, 2048, ulong.MaxValue);
         var parent = owner.Budget.AllocateObject(17, static value => new ParentValue(value));
         var checkpoint = owner.Budget.ReservedBytes;
-        var failure = Assert.Throws<Utf8ResourceLimitExceededException>(() => Utf8OwnedFindOptimizations.TryExtractLongestLiteral(input));
+        var failure = Assert.Throws<Utf8ResourceLimitExceededException>(() => Utf8OwnedFindOptimizations.TryExtractLongestLiteral(input)?.ToString());
         Assert.Equal(Utf8ResourceLimitKind.ConstructionBytes, failure.ResourceKind);
         Assert.True(failure.Requested > 2048);
         Assert.InRange(owner.Budget.PeakBytes, 113ul, 2048ul);
@@ -117,7 +117,7 @@ public sealed class Utf8OwnedFindAdmissionTests
         input.WithChild(Utf8TreeNode.Create(Utf8TreeNodeKind.Multi, RegexOptions.None, "tail"));
 
         using var owner = new Utf8ConstructionScope(0, ulong.MaxValue, 1);
-        Assert.Equal("tail", Utf8OwnedFindOptimizations.TryExtractLongestLiteral(input));
+        Assert.Equal("tail", Utf8OwnedFindOptimizations.TryExtractLongestLiteral(input)?.ToString());
         Assert.Equal(1ul, owner.Budget.PeakDepth);
         Assert.Equal(0ul, owner.Budget.Depth);
     }

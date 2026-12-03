@@ -47,7 +47,7 @@ internal static class Utf8FrontEndSearchAnalyzer
         if (TrySelectTrailingFixedLengthAnchor(root, width, out var trailingKind))
             return facts with { Kind = trailingKind };
 
-        if (fixedLiteral is { Node.Str: { Length: > 1 } fixedText } &&
+        if (fixedLiteral is { Node.LiteralText: { Length: > 1 } fixedText } &&
             PrepareAsciiLiteral(fixedText, requiredLiteral, budget) is { Length: > 0 } fixedBytes)
             return facts with { Kind = Utf8SearchKind.FixedDistanceAsciiLiteral, LiteralUtf8 = fixedBytes };
 
@@ -129,9 +129,10 @@ internal static class Utf8FrontEndSearchAnalyzer
         };
     }
 
-    private static byte[] PrepareAsciiLiteral(string? text, byte[]? requiredLiteral, Utf8ConstructionBudget budget)
+    private static byte[] PrepareAsciiLiteral(ReadOnlyMemory<char>? literal, byte[]? requiredLiteral, Utf8ConstructionBudget budget)
     {
-        if (text is not { Length: > 0 }) return [];
+        if (literal is not { Length: > 0 } source) return [];
+        var text = source.Span;
         if (requiredLiteral is not null && requiredLiteral.Length == text.Length && text.Length <= AsciiBlockSize)
         {
             budget.Checkpoint();
@@ -142,7 +143,7 @@ internal static class Utf8FrontEndSearchAnalyzer
         {
             budget.Checkpoint();
             var length = Math.Min(AsciiBlockSize, text.Length - offset);
-            if (!Ascii.IsValid(text.AsSpan(offset, length))) return [];
+            if (!Ascii.IsValid(text.Slice(offset, length))) return [];
             offset += length;
         }
         return budget.EncodeUtf8(text, text.Length);

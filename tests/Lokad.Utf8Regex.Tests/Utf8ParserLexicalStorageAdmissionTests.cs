@@ -47,6 +47,27 @@ public sealed class Utf8ParserLexicalStorageAdmissionTests
         Assert.True(owner.Budget.ReservedBytes >= Utf8ConstructionBudget.StringBytes(literal.Length) + 128ul);
     }
 
+    [Fact]
+    public void CompleteAsciiRunsBorrowTheExactSourceExtents()
+    {
+        var pattern = new string(@"Sherlock\s+Holmes".AsSpan());
+        var body = Create(pattern, Options).Root.Child(0);
+        Assert.Equal(3, body.ChildCount);
+
+        Check(body.Child(0), "Sherlock");
+        Check(body.Child(2), "Holmes");
+
+        void Check(Utf8TreeNode literal, string expected)
+        {
+            Assert.True(System.Runtime.InteropServices.MemoryMarshal.TryGetString(literal.LiteralText,
+                out var source, out var start, out var length));
+            Assert.Same(pattern, source);
+            Assert.Equal(pattern.IndexOf(expected, StringComparison.Ordinal), start);
+            Assert.Equal(expected.Length, length);
+            Assert.Equal(expected, literal.LiteralText.ToString());
+        }
+    }
+
     [Theory]
     [MemberData(nameof(Shapes))]
     public void ReturnedMajorArraysFitNumericAdmissionAlongsideConservativeHelpers(string pattern, RegexOptions options)

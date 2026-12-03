@@ -451,7 +451,7 @@ internal static class Utf8NativeExecutionAnalyzer
     {
         if (node.Kind == Utf8TreeNodeKind.Multi && node.LiteralUtf8 is { } bytes)
         { literal = bytes; return true; }
-        if (node.Kind == Utf8TreeNodeKind.Multi && node.Str is { } borrowed)
+        if (node.Kind == Utf8TreeNodeKind.Multi && node.HasLiteralText)
         {
             // Text already belongs to the tree. Preserve the literal visit's
             // depth and poll before encoding into the enclosing proof's owner.
@@ -459,7 +459,8 @@ internal static class Utf8NativeExecutionAnalyzer
             owner.EnterDepth();
             try { owner.Checkpoint(); }
             finally { owner.LeaveDepth(); }
-            literal = owner.EncodeUtf8(borrowed);
+            var borrowed = node.LiteralText.Span;
+            literal = node.IsSourceAsciiLiteral ? owner.EncodeUtf8(borrowed, borrowed.Length) : owner.EncodeUtf8(borrowed);
             return true;
         }
         using var construction = Utf8ConstructionScope.Enter();
@@ -923,8 +924,8 @@ internal static class Utf8NativeExecutionAnalyzer
                 {
                     case Utf8TreeNodeKind.One when node.Ch <= 0x7f:
                         text.Append((char)Internal.Search.AsciiSearch.FoldCase((byte)node.Ch)); break;
-                    case Utf8TreeNodeKind.Multi when node.Str is { } borrowed:
-                        foreach (var value in borrowed)
+                    case Utf8TreeNodeKind.Multi when node.HasLiteralText:
+                        foreach (var value in node.LiteralText.Span)
                         {
                             owner.Checkpoint();
                             if (value > 0x7f) return false;
@@ -1008,8 +1009,9 @@ internal static class Utf8NativeExecutionAnalyzer
             {
                 case Utf8TreeNodeKind.One:
                     literal = owner.CopyText([node.Ch]); construction.Complete(); return true;
-                case Utf8TreeNodeKind.Multi when node.Str is not null:
-                    literal = node.Str; return true;
+                case Utf8TreeNodeKind.Multi when node.HasLiteralText:
+                    literal = node.Str ?? owner.CopyText(node.LiteralText.Span);
+                    construction.Complete(); return true;
                 default:
                     literal = string.Empty; return false;
             }

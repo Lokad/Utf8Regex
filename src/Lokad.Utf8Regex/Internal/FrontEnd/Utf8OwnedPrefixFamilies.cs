@@ -390,6 +390,8 @@ internal static class Utf8OwnedPrefixFamilies
 
         Family Text(Utf8TreeNode node)
         {
+            if (node.IsSourceAsciiLiteral)
+                return One(SourcePart(node, node.N, node.N, node.N));
             var native = node.LiteralUtf8;
             var text = node.Str;
             var length = native?.Length ?? text?.Length ?? 0;
@@ -438,6 +440,11 @@ internal static class Utf8OwnedPrefixFamilies
                 }
                 if (part.ScalarLength > maximum && part.Source is { } source)
                 {
+                    if (source is Utf8TreeNode)
+                    {
+                        result = Join(result, SourcePart(source, maximum, maximum, maximum));
+                        break;
+                    }
                     var offset = 0;
                     var bytes = 0;
                     for (var index = 0; index < maximum; index++)
@@ -575,6 +582,7 @@ internal static class Utf8OwnedPrefixFamilies
         {
             if (part.Source is byte[] native) native.AsSpan(0, part.SourceLength).CopyTo(destination);
             else if (part.Source is string text) _ = Encoding.UTF8.GetBytes(text.AsSpan(0, part.SourceLength), destination);
+            else if (part.Source is Utf8TreeNode node) _ = Encoding.UTF8.GetBytes(node.LiteralText.Span[..part.SourceLength], destination);
             else if (part.ScalarLength != 0) _ = new Rune(part.Scalar).EncodeToUtf8(destination);
         }
     }

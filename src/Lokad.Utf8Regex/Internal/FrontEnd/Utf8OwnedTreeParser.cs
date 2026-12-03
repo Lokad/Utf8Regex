@@ -753,7 +753,7 @@ internal static class Utf8OwnedTreeParser
                     state.Pattern.Utf8.Slice(start, length).CopyTo(bytes);
                     literal = Utf8TreeNode.CreateUtf8Literal(state.Options, bytes);
                 }
-                else literal = Multi(state, budget.CopyText(state.Pattern.Text.AsSpan(start, length)));
+                else literal = Utf8TreeNode.CreateSourceAsciiLiteral(state.Options, state.Pattern.Text, start, length);
                 AddConcatenationChild(state.Storage, ref frame, literal, final);
                 state.Position = end;
                 return true;
@@ -2708,7 +2708,7 @@ internal static class Utf8OwnedTreeParser
         }
 
         static bool IsMergeableLiteral(Utf8TreeNode node) => node.Kind == Utf8TreeNodeKind.One && node.Str is null ||
-            node.Kind == Utf8TreeNodeKind.Multi && (node.Str is not null || node.LiteralUtf8 is not null);
+            node.Kind == Utf8TreeNodeKind.Multi && (node.HasLiteralText || node.LiteralUtf8 is not null);
 
         static int FlushMergePending(Utf8ConstructionSession storage, Utf8ConstructionBuffer<Utf8TreeNode> children,
             int start, int end, int write, bool native)
@@ -2738,7 +2738,8 @@ internal static class Utf8OwnedTreeParser
                     else
                     {
                         Utf8ConstructionScope.Checkpoint();
-                        run.Append(literal.Str!);
+                        if (native) run.Append(literal.Str!);
+                        else run.AppendText(literal.LiteralText.Span);
                     }
                 }
             }
@@ -3541,7 +3542,8 @@ internal static class Utf8OwnedTreeParser
             return char.IsSurrogate(node.Ch);
         }
         if (node.Kind != Utf8TreeNodeKind.Multi) return false;
-        if (node.Str is not { } text)
+        if (node.IsSourceAsciiLiteral) return false;
+        if (!node.HasLiteralText)
         {
             if (supportsFiniteLiteral && node.LiteralUtf8 is { } bytes)
             {
@@ -3562,10 +3564,11 @@ internal static class Utf8OwnedTreeParser
 
         // ASCII needs no scalar decoding. After the first non-ASCII unit,
         // validate the remaining UTF-16 without repeating the prefix scan.
+        var text = node.LiteralText.Span;
         for (var offset = 0; offset < text.Length;)
         {
             budget.Checkpoint();
-            var chunk = text.AsSpan(offset, Math.Min(2048, text.Length - offset));
+            var chunk = text.Slice(offset, Math.Min(2048, text.Length - offset));
             if (Ascii.IsValid(chunk))
             {
                 offset += chunk.Length;
@@ -3576,7 +3579,7 @@ internal static class Utf8OwnedTreeParser
             var first = chunk.IndexOfAnyInRange('\u0080', '\uffff');
             for (offset += first; offset < text.Length;)
             {
-                if (Rune.DecodeFromUtf16(text.AsSpan(offset), out _, out var width) != OperationStatus.Done)
+                if (Rune.DecodeFromUtf16(text[offset..], out _, out var width) != OperationStatus.Done)
                     return true;
                 offset += width;
                 budget.Checkpoint();

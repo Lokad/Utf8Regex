@@ -81,17 +81,18 @@ internal static partial class Utf8FiniteLiteralLowerer
             foreach (var value in bytes) { Utf8ConstructionScope.Checkpoint(); tokens.Add(new AsciiPatternToken(value)); }
             return true;
         }
-        var text = node.Str;
-        if (text is null || !budget.TryReserve(text.Length, text.Length))
+        var text = node.LiteralText.Span;
+        if (!node.HasLiteralText || !budget.TryReserve(text.Length, text.Length))
         {
             return false;
         }
 
-        foreach (var ch in text)
-        {
-            Utf8ConstructionScope.Checkpoint();
-            if (ch > 0x7F) return false;
-        }
+        if (!node.IsSourceAsciiLiteral)
+            foreach (var ch in text)
+            {
+                Utf8ConstructionScope.Checkpoint();
+                if (ch > 0x7F) return false;
+            }
 
         foreach (var ch in text) { Utf8ConstructionScope.Checkpoint(); tokens.Add(new AsciiPatternToken((byte)ch)); }
 

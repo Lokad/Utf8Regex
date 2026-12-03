@@ -65,7 +65,7 @@ internal static class Utf8SliceParser
                     if (node.Kind == Utf8TreeNodeKind.Capture &&
                         (node.N >= 0 || node.M == 0 && !ReferenceEquals(node, tree.Root))) return false;
                     if (node.Kind == Utf8TreeNodeKind.Set && node.ScalarClass is null ||
-                        node.Kind == Utf8TreeNodeKind.Multi && node.Str is null) return false;
+                        node.Kind == Utf8TreeNodeKind.Multi && !node.HasLiteralText) return false;
                     frame = frame with { Entered = true, NextChild = node.ChildCount };
                 }
                 if (frame.NextChild == 0) { frames.Pop(); continue; }

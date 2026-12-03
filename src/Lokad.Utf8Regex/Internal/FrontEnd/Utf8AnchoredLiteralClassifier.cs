@@ -63,7 +63,7 @@ internal static class Utf8AnchoredLiteralClassifier
                     if (frame.NextChild == node.ChildCount) { frames.Pop(); continue; }
                     frames[slot] = new(node, frame.NextChild + 1); frames.Push(new(node.Child(frame.NextChild), 0)); continue;
                 }
-                if (node.Kind == Utf8TreeNodeKind.Multi && node.Str is { Length: > 0 } text)
+                if (node.Kind == Utf8TreeNodeKind.Multi && node.LiteralText.Span is { Length: > 0 } text)
                 {
                     foreach (var value in text)
                         if (!Append(value, node.MatchCaseInsensitive, node.Options, destination, write, ref length, ref folded, ref sensitiveLetter)) return false;

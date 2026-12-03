@@ -51,8 +51,8 @@ public sealed class Utf8OwnedFindContinuationTests
         var actual = deep.Root;
         Assert.Equal(Utf8OwnedFindOptimizations.MeasureByteFacts(expected, selectFixedLiteral: false).Width, Utf8OwnedFindOptimizations.MeasureByteFacts(actual, selectFixedLiteral: false).Width);
         Assert.Equal(Utf8OwnedFindOptimizations.FindTrailingAnchor(expected), Utf8OwnedFindOptimizations.FindTrailingAnchor(actual));
-        Assert.Equal(Utf8OwnedFindOptimizations.TryExtractLeadingLiteral(expected), Utf8OwnedFindOptimizations.TryExtractLeadingLiteral(actual));
-        Assert.Equal(Utf8OwnedFindOptimizations.TryExtractLongestLiteral(expected), Utf8OwnedFindOptimizations.TryExtractLongestLiteral(actual));
+        Assert.Equal(Utf8OwnedFindOptimizations.TryExtractLeadingLiteral(expected)?.ToString(), Utf8OwnedFindOptimizations.TryExtractLeadingLiteral(actual)?.ToString());
+        Assert.Equal(Utf8OwnedFindOptimizations.TryExtractLongestLiteral(expected)?.ToString(), Utf8OwnedFindOptimizations.TryExtractLongestLiteral(actual)?.ToString());
         Assert.Equal(Utf8OwnedFindOptimizations.FindAlternatePrefixes(expected, shallow.Options),
             Utf8OwnedFindOptimizations.FindAlternatePrefixes(actual, deep.Options));
         Assert.Equal(Utf8OwnedFindOptimizationsTests.ReadFixedLiteral(Utf8OwnedFindOptimizations.MeasureByteFacts(expected).FixedLiteral),
@@ -82,7 +82,7 @@ public sealed class Utf8OwnedFindContinuationTests
         Assert.Equal(5UL, admitted.Budget.PeakDepth);
 
         string? Scan() => trailingAnchor ? Utf8OwnedFindOptimizations.FindTrailingAnchor(tree.Root).ToString()
-            : Utf8OwnedFindOptimizations.TryExtractLeadingLiteral(tree.Root);
+            : Utf8OwnedFindOptimizations.TryExtractLeadingLiteral(tree.Root)?.ToString();
     }
 
     [Theory]
@@ -100,8 +100,8 @@ public sealed class Utf8OwnedFindContinuationTests
         }
         Assert.Equal(depth + 1, Utf8OwnedFindOptimizations.MeasureByteFacts(body, selectFixedLiteral: false).Width.Minimum);
         Assert.Equal(depth + 1, Utf8OwnedFindOptimizations.MeasureByteFacts(body, selectFixedLiteral: false).Width.Maximum);
-        Assert.Null(Utf8OwnedFindOptimizations.TryExtractLeadingLiteral(body));
-        Assert.Equal("b", Utf8OwnedFindOptimizations.TryExtractLongestLiteral(body));
+        Assert.Null(Utf8OwnedFindOptimizations.TryExtractLeadingLiteral(body)?.ToString());
+        Assert.Equal("b", Utf8OwnedFindOptimizations.TryExtractLongestLiteral(body)?.ToString());
         Assert.Equal(new[] { "a" + new string('b', depth) },
             Utf8OwnedFindOptimizations.FindAlternatePrefixes(body, RegexOptions.CultureInvariant)?.Select(Encoding.UTF8.GetString).ToArray());
         Assert.Equal(((string Literal, int Distance)?)("b", depth),
@@ -122,8 +122,8 @@ public sealed class Utf8OwnedFindContinuationTests
         }
         Assert.Equal(int.MaxValue, Utf8OwnedFindOptimizations.MeasureByteFacts(body, selectFixedLiteral: false).Width.Minimum);
         Assert.Null(Utf8OwnedFindOptimizations.MeasureByteFacts(body, selectFixedLiteral: false).Width.Maximum);
-        Assert.Null(Utf8OwnedFindOptimizations.TryExtractLeadingLiteral(body));
-        Assert.Null(Utf8OwnedFindOptimizations.TryExtractLongestLiteral(body));
+        Assert.Null(Utf8OwnedFindOptimizations.TryExtractLeadingLiteral(body)?.ToString());
+        Assert.Null(Utf8OwnedFindOptimizations.TryExtractLongestLiteral(body)?.ToString());
         Assert.Equal(new[] { "abababab" }, Utf8OwnedFindOptimizations.FindAlternatePrefixes(body, RegexOptions.CultureInvariant)?.Select(Encoding.UTF8.GetString).ToArray());
         Assert.Null(Utf8OwnedFindOptimizationsTests.ReadFixedLiteral(Utf8OwnedFindOptimizations.MeasureByteFacts(body).FixedLiteral));
     }

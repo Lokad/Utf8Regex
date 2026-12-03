@@ -42,6 +42,11 @@ internal sealed class Utf8TreeNode
         CreatePayload(Utf8TreeNodeKind.Multi, options & ~RegexOptions.IgnoreCase, '\0', literal, 0, 0, null,
             (options & RegexOptions.IgnoreCase) != 0, isCompactFoldedUtf8Run);
 
+    // The parser already checked this entire ASCII run. Reuse the two
+    // otherwise unused operands of Multi to address the immutable source.
+    internal static Utf8TreeNode CreateSourceAsciiLiteral(RegexOptions options, string source, int start, int length) =>
+        CreatePayload(Utf8TreeNodeKind.Multi, options, '\0', source, start, length, null, false);
+
     internal static Utf8TreeNode Create(Utf8TreeNodeKind kind, RegexOptions options, int m, int n) =>
         Create(kind, options, '\0', null, m, n, null, (options & RegexOptions.IgnoreCase) != 0);
 
@@ -108,9 +113,14 @@ internal sealed class Utf8TreeNode
 
     internal Utf8ScalarClass? ScalarClass => Utf8ScalarClass.FromPayload(_payload);
     internal byte[]? LiteralUtf8 => _payload as byte[];
+    internal bool IsSourceAsciiLiteral => Kind == Utf8TreeNodeKind.Multi && N > 0;
+    internal bool HasLiteralText => _payload is string;
+    internal ReadOnlyMemory<char> LiteralText => _payload is string text
+        ? IsSourceAsciiLiteral ? text.AsMemory(M, N) : text.AsMemory()
+        : default;
     public string? Str
     {
-        get => _payload as string;
+        get => IsSourceAsciiLiteral ? null : _payload as string;
         set => _payload = value;
     }
 
