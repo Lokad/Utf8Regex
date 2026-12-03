@@ -165,6 +165,7 @@ public sealed class Utf8TreeObjectAdmissionTests
         Assert.True(constructor.IsPrivate);
         Assert.Empty(type.GetConstructors(BindingFlags.Instance | BindingFlags.Public));
         var state = Assert.Single(constructor.GetParameters()).ParameterType;
+        if (state.IsByRef) state = state.GetElementType()!;
         var fields = type.GetFields(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
         var stateFields = state.GetFields(BindingFlags.Instance | BindingFlags.NonPublic);
         Assert.Equal(fieldCount, fields.Length);
