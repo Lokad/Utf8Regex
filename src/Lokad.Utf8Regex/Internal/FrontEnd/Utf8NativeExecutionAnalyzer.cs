@@ -122,7 +122,7 @@ internal static class Utf8NativeExecutionAnalyzer
         }
 
         if ((executionOptions & (RegexOptions.RightToLeft | RegexOptions.IgnoreCase)) == 0 &&
-            TryExtractLiteralAlternationWithPositiveLiteralLookaheadTree(semanticRegex, executionOptions, out var lookaheadAlternates, out var alternationTrailingLiteralUtf8, out var lookaheadAlternationExecutionKind, out var lookaheadAlternationSearchKind))
+            TryExtractLiteralAlternationWithPositiveLiteralLookaheadTree(semanticRegex, out var lookaheadAlternates, out var alternationTrailingLiteralUtf8, out var lookaheadAlternationSearchKind))
         {
             analyzedRegex = Utf8RegexAnalysis.Create(
                 semanticRegex,
@@ -132,7 +132,7 @@ internal static class Utf8NativeExecutionAnalyzer
                     AlternateLiteralsUtf8 = lookaheadAlternates,
                     TrailingLiteralUtf8 = alternationTrailingLiteralUtf8,
                 },
-                lookaheadAlternationExecutionKind);
+                NativeExecutionKind.ExactUtf8Literals);
             return true;
         }
 
@@ -383,14 +383,13 @@ internal static class Utf8NativeExecutionAnalyzer
         owner.Checkpoint();
         owner.EnterDepth();
         owner.Checkpoint();
-        var executionOptions = semanticRegex.ExecutionOptions;
-        if (!TryGetNativeLookaheadLiteralUtf8(lookahead, executionOptions, out var trailingLiteral)) return false;
+        if (!TryGetNativeLookaheadLiteralUtf8(lookahead, out var trailingLiteral)) return false;
         owner.LeaveDepth();
         using var bytes = Utf8ConstructionBuffer<byte>.Create(owner);
         for (var index = 0; index < body.ChildCount - 1; index++)
         {
             owner.Checkpoint();
-            if (!TryGetNativeLookaheadLiteralUtf8(body.Child(index), executionOptions, out var part))
+            if (!TryGetNativeLookaheadLiteralUtf8(body.Child(index), out var part))
                 return false;
             bytes.AddRange(part);
         }
@@ -404,9 +403,9 @@ internal static class Utf8NativeExecutionAnalyzer
     }
 
     private static bool TryExtractLiteralAlternationWithPositiveLiteralLookaheadTree(
-        Utf8SemanticRegex semanticRegex, RegexOptions executionOptions, out byte[][] alternateLiteralsUtf8, out byte[] trailingLiteralUtf8, out NativeExecutionKind executionKind, out Utf8SearchKind searchKind)
+        Utf8SemanticRegex semanticRegex, out byte[][] alternateLiteralsUtf8, out byte[] trailingLiteralUtf8, out Utf8SearchKind searchKind)
     {
-        alternateLiteralsUtf8 = []; trailingLiteralUtf8 = []; executionKind = default; searchKind = default;
+        alternateLiteralsUtf8 = []; trailingLiteralUtf8 = []; searchKind = default;
         if (semanticRegex.RuntimeTree?.Root is not { ChildCount: 2 } body || GetPositiveTailLookahead(body) is not { } lookahead)
             return false;
 
@@ -418,10 +417,10 @@ internal static class Utf8NativeExecutionAnalyzer
         owner.Checkpoint();
         owner.EnterDepth();
         owner.Checkpoint();
-        if (!TryGetNativeLookaheadLiteralUtf8(lookahead, executionOptions, out var trailingLiteral)) return false;
+        if (!TryGetNativeLookaheadLiteralUtf8(lookahead, out var trailingLiteral)) return false;
         owner.LeaveDepth();
         owner.LeaveDepth();
-        if (!TryGetNativeLookaheadAlternationUtf8(body.Child(0), executionOptions, out var literalTexts) ||
+        if (!TryUnwrapLiteralAlternation(body.Child(0), owner, out var literalTexts) ||
             literalTexts.Length <= 1 || !IsNativeLiteralExecutionPattern(semanticRegex)) return false;
         var hasNonAscii = false;
         for (var index = 0; index < literalTexts.Length; index++)
@@ -434,11 +433,7 @@ internal static class Utf8NativeExecutionAnalyzer
         }
         trailingLiteralUtf8 = trailingLiteral;
         if (trailingLiteralUtf8.Length == 0) return false;
-        var ignoreCase = (executionOptions & RegexOptions.IgnoreCase) != 0;
-        if (ignoreCase && hasNonAscii) return false;
-        executionKind = ignoreCase ? NativeExecutionKind.AsciiLiteralIgnoreCaseLiterals : NativeExecutionKind.ExactUtf8Literals;
-        searchKind = ignoreCase ? Utf8SearchKind.AsciiFoldedByteLiterals :
-            hasNonAscii ? Utf8SearchKind.ExactUtf8Literals : Utf8SearchKind.ExactAsciiLiterals;
+        searchKind = hasNonAscii ? Utf8SearchKind.ExactUtf8Literals : Utf8SearchKind.ExactAsciiLiterals;
         alternateLiteralsUtf8 = literalTexts;
         owner.LeaveDepth();
         construction.Complete(); return true;
@@ -452,7 +447,7 @@ internal static class Utf8NativeExecutionAnalyzer
             (lookahead.Options & RegexOptions.RightToLeft) == 0 ? lookahead.Child(0) : null;
     }
 
-    private static bool TryGetNativeLookaheadLiteralUtf8(Utf8TreeNode node, RegexOptions executionOptions, out byte[] literal)
+    private static bool TryGetNativeLookaheadLiteralUtf8(Utf8TreeNode node, out byte[] literal)
     {
         if (node.Kind == Utf8TreeNodeKind.Multi && node.LiteralUtf8 is { } bytes)
         { literal = bytes; return true; }
@@ -469,39 +464,9 @@ internal static class Utf8NativeExecutionAnalyzer
             return true;
         }
         using var construction = Utf8ConstructionScope.Enter();
-        if (!TryGetNativeLookaheadLiteralText(node, executionOptions, out var text))
+        if (!TryGetLiteralText(node, out var text))
         { literal = []; return false; }
         literal = construction.Budget.EncodeUtf8(text);
-        construction.Complete(); return true;
-    }
-
-    private static bool TryGetNativeLookaheadLiteralText(Utf8TreeNode node, RegexOptions executionOptions, out string literal)
-    {
-        using var construction = Utf8ConstructionScope.Enter();
-        var accepted = TryGetLiteralText(node, out literal) ||
-            (executionOptions & RegexOptions.IgnoreCase) != 0 && (executionOptions & RegexOptions.CultureInvariant) != 0 &&
-            TryGetInvariantIgnoreCaseAsciiLiteralText(node, out literal);
-        if (accepted) construction.Complete();
-        return accepted;
-    }
-
-    private static bool TryGetNativeLookaheadAlternationUtf8(Utf8TreeNode node, RegexOptions executionOptions, out byte[][] literals)
-    {
-        using var construction = Utf8ConstructionScope.Enter();
-        var owner = construction.Budget;
-        var slots = owner.Reserved;
-        var bytes = owner.ReservedBytes;
-        var depth = owner.Depth;
-        if (TryUnwrapLiteralAlternation(node, owner, out literals)) { construction.Complete(); return true; }
-        // The folded fallback can still succeed, so abandon the first
-        // attempt's loans before trying it under the same owner.
-        owner.Rollback(slots, bytes, depth);
-        if ((executionOptions & RegexOptions.IgnoreCase) == 0 || (executionOptions & RegexOptions.CultureInvariant) == 0 ||
-            !TryExtractInvariantIgnoreCaseAsciiLiteralFamilyStrings(node, out var texts)) return false;
-        literals = owner.AllocateArray<byte[]>(texts.Length, false);
-        for (var index = 0; index < texts.Length; index++)
-        { owner.Checkpoint(); literals[index] = owner.EncodeUtf8(texts[index]); }
-        owner.ReleaseArray(texts, false);
         construction.Complete(); return true;
     }
 
@@ -731,7 +696,7 @@ internal static class Utf8NativeExecutionAnalyzer
             }
             owner.Checkpoint();
             return (node.Kind is Utf8TreeNodeKind.One or Utf8TreeNodeKind.Multi) &&
-                TryGetNativeLookaheadLiteralUtf8(node, node.Options, out literal);
+                TryGetNativeLookaheadLiteralUtf8(node, out literal);
         }
         finally { owner.Rollback(owner.Reserved, owner.ReservedBytes, depth); }
     }
@@ -793,220 +758,6 @@ internal static class Utf8NativeExecutionAnalyzer
     }
 
 
-
-    // Membership must honor negation: the raw test matches the exclusion
-    // range of a negated set (dot and negated-newline loops passed as
-    // whitespace-only because their lone excluded newline is whitespace),
-    // misrouting dot gaps into separator-window plans.
-    private static bool IsAsciiWhitespaceOnlySet(Utf8ScalarClass scalarClass)
-    {
-        if (!Utf8ScalarAsciiProjector.TryProjectAsciiQuery(scalarClass, out var mask) || mask.IsEmpty) return false;
-        for (var value = 0; value < 128; value++)
-        {
-            Utf8ConstructionScope.Checkpoint();
-            if (mask.Contains((byte)value) && !Utf8AsciiBytePredicates.IsSixByteWhitespace((byte)value)) return false;
-        }
-        return true;
-    }
-
-    private static bool TryExtractInvariantIgnoreCaseAsciiLiteralFamilyStrings(Utf8TreeNode node, out string[] literals)
-        => TryExtractLiteralFamilyStringsCore(node, true, out literals);
-
-    private struct LiteralFamilyFrame(Utf8TreeNode node)
-    {
-        internal Utf8TreeNode Node = node;
-        internal int NextChild;
-        internal bool Entered;
-        internal bool PassThrough;
-        internal string[] Values = [];
-    }
-
-    // Preserve branch reservations, concatenation products and their order.
-    // Ancestors retain depth while child results resume them. Scratch arrays
-    // remain in the arena; only the final reference array transfers its loan.
-    private static bool TryExtractLiteralFamilyStringsCore(Utf8TreeNode node, bool foldCase, out string[] literals)
-    {
-        literals = [];
-        using var construction = Utf8ConstructionScope.Enter();
-        var owner = construction.Budget;
-        using var frames = Utf8ConstructionFrames<LiteralFamilyFrame>.Create(owner, new(node));
-        using var arena = Utf8ConstructionArena.Create(owner);
-        var familyBudget = owner.AllocateObject((4096, 256), static limits => new Utf8PreparationBudget(limits.Item1, limits.Item2));
-        string[] values = [];
-        while (frames.Count != 0)
-        {
-            owner.Checkpoint();
-            var index = frames.Count - 1; var frame = frames[index]; node = frame.Node;
-            if (!frame.Entered)
-            {
-                frame.Entered = true;
-                if (node.ChildCount == 1 && (node.Kind is Utf8TreeNodeKind.Capture or Utf8TreeNodeKind.Group ||
-                    foldCase && node.Kind == Utf8TreeNodeKind.Atomic))
-                {
-                    frame.PassThrough = true; frames[index] = frame;
-                    frames.Push(new(node.Child(0))); continue;
-                }
-                if (node.Kind is Utf8TreeNodeKind.Concatenate or Utf8TreeNodeKind.Alternate)
-                {
-                    var alternate = node.Kind == Utf8TreeNodeKind.Alternate;
-                    if (alternate && !familyBudget.TryReserve(node.ChildCount, node.ChildCount)) return false;
-                    frame.Values = arena.Allocate<string>(alternate ? node.ChildCount : 1, false);
-                    if (!alternate) frame.Values[0] = string.Empty;
-                    if (node.ChildCount == 0) { values = frame.Values; frames.Pop(); continue; }
-                    frame.NextChild = 1; frames[index] = frame;
-                    frames.Push(new(node.Child(0))); continue;
-                }
-                string literal;
-                if (foldCase && node.Kind is Utf8TreeNodeKind.One or Utf8TreeNodeKind.Multi or Utf8TreeNodeKind.Set &&
-                    TryGetInvariantIgnoreCaseAsciiLiteralText(node, out literal)) { }
-                else if (!foldCase && node.Kind is Utf8TreeNodeKind.One or Utf8TreeNodeKind.Multi &&
-                    TryGetLiteralText(node, out literal)) { }
-                else if (!foldCase && node.Kind is Utf8TreeNodeKind.Setloop or Utf8TreeNodeKind.Setlazy &&
-                    node.ScalarClass is { } set && node.M >= 1 && node.IsUnboundedRepeat)
-                {
-                    if (!IsAsciiWhitespaceOnlySet(set)) return false;
-                    literal = " ";
-                }
-                else return false;
-                values = arena.Allocate<string>(1, false); values[0] = literal;
-                frames.Pop(); continue;
-            }
-            if (frame.PassThrough) { frames.Pop(); continue; }
-            if (node.Kind == Utf8TreeNodeKind.Alternate)
-            {
-                if (values.Length != 1) return false;
-                frame.Values[frame.NextChild - 1] = values[0];
-            }
-            else
-            {
-                if (!familyBudget.TryReserveProduct(frame.Values.Length, values.Length, 256, out var product)) return false;
-                var next = arena.Allocate<string>(product, false); var output = 0;
-                foreach (var left in frame.Values)
-                    foreach (var right in values)
-                    {
-                        owner.Checkpoint();
-                        if (left.Length == 0) next[output++] = right;
-                        else if (right.Length == 0) next[output++] = left;
-                        else
-                        {
-                            using var text = Utf8ConstructionText.Create();
-                            text.Append(left); text.Append(right); next[output++] = text.ToText();
-                        }
-                    }
-                frame.Values = next;
-            }
-            if (frame.NextChild == node.ChildCount) { values = frame.Values; frames.Pop(); continue; }
-            var child = node.Child(frame.NextChild++); frames[index] = frame; frames.Push(new(child));
-        }
-        var result = arena.Allocate<string>(values.Length, true);
-        owner.Checkpoint(); values.CopyTo(result, 0);
-        literals = result; arena.Complete(); construction.Complete();
-        return true;
-    }
-
-    private struct FoldedLiteralFrame(Utf8TreeNode node)
-    {
-        internal Utf8TreeNode Node = node;
-        internal int NextChild;
-        internal int Start;
-        internal bool Entered;
-    }
-
-    private static bool TryGetInvariantIgnoreCaseAsciiLiteralText(Utf8TreeNode node, out string literal)
-    {
-        literal = string.Empty;
-        using var construction = Utf8ConstructionScope.Enter();
-        var owner = construction.Budget;
-        using var frames = Utf8ConstructionFrames<FoldedLiteralFrame>.Create(owner, new(node));
-        using var text = Utf8ConstructionText.Create();
-        while (frames.Count != 0)
-        {
-            owner.Checkpoint();
-            var index = frames.Count - 1; var frame = frames[index]; node = frame.Node;
-            if (!frame.Entered)
-            {
-                frame.Entered = true; frame.Start = text.Length;
-                if (node.Kind is Utf8TreeNodeKind.Capture or Utf8TreeNodeKind.Group or Utf8TreeNodeKind.Atomic && node.ChildCount == 1)
-                {
-                    frame.NextChild = 1; frames[index] = frame; frames.Push(new(node.Child(0))); continue;
-                }
-                switch (node.Kind)
-                {
-                    case Utf8TreeNodeKind.One when node.Ch <= 0x7f:
-                        text.Append((char)Internal.Search.AsciiSearch.FoldCase((byte)node.Ch)); break;
-                    case Utf8TreeNodeKind.Multi when node.HasLiteralText:
-                        foreach (var value in node.LiteralText.Span)
-                        {
-                            owner.Checkpoint();
-                            if (value > 0x7f) return false;
-                            text.Append((char)Internal.Search.AsciiSearch.FoldCase((byte)value));
-                        }
-                        break;
-                    case Utf8TreeNodeKind.Set when node.ScalarClass is { } set:
-                        if (!TryGetInvariantIgnoreCaseAsciiSetLiteral(set, out var folded)) return false;
-                        text.Append((char)folded); break;
-                    case Utf8TreeNodeKind.Concatenate:
-                        if (node.ChildCount == 0) return false;
-                        frame.NextChild = 1; frames[index] = frame; frames.Push(new(node.Child(0))); continue;
-                    default: return false;
-                }
-                frames.Pop(); continue;
-            }
-            if (node.Kind == Utf8TreeNodeKind.Concatenate)
-            {
-                if (frame.NextChild < node.ChildCount)
-                {
-                    var child = node.Child(frame.NextChild++); frames[index] = frame; frames.Push(new(child)); continue;
-                }
-                if (text.Length == frame.Start) return false;
-            }
-            frames.Pop();
-        }
-        literal = text.ToText(); construction.Complete(); return true;
-    }
-
-    private static bool TryGetInvariantIgnoreCaseAsciiSetLiteral(Utf8ScalarClass scalarClass, out byte literal)
-    {
-        literal = 0;
-        var owner = Utf8ConstructionScope.CurrentBudget;
-        // An ASCII intersection alone does not prove the whole class is this literal.
-        if (!Utf8ScalarAsciiProjector.TryProjectPositiveAsciiDefinition(scalarClass, out var mask))
-        {
-            return false;
-        }
-
-        var seen = false;
-        var folded = byte.MaxValue;
-        for (var value = 0; value < 128; value++)
-        {
-            owner.Checkpoint();
-            if (!mask.Contains((byte)value))
-            {
-                continue;
-            }
-
-            var candidate = Internal.Search.AsciiSearch.FoldCase((byte)value);
-            if (!seen)
-            {
-                seen = true;
-                folded = candidate;
-                continue;
-            }
-
-            if (folded != candidate)
-            {
-                return false;
-            }
-        }
-
-        if (!seen)
-        {
-            return false;
-        }
-
-        literal = folded;
-        return true;
-    }
 
     private static bool TryGetLiteralText(Utf8TreeNode node, out string literal)
     {

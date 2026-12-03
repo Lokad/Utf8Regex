@@ -1,192 +1,20 @@
-using System.Reflection;
-using System.Runtime.ExceptionServices;
 using System.Text;
 using System.Text.RegularExpressions;
-using Lokad.Utf8Regex.Internal.Execution;
-using Lokad.Utf8Regex.Internal.FrontEnd;
 
 namespace Lokad.Utf8Regex.Tests;
 
 public sealed class Utf8NativeLiteralPreparationTests
 {
-    private sealed class ParentValue(int value) { internal readonly int Value = value; }
-    private static Utf8TreeNode Node(Utf8TreeNodeKind kind, string text, params Utf8TreeNode[] children)
-    {
-        var node = Utf8TreeNode.Create(kind, RegexOptions.CultureInvariant, text);
-        foreach (var child in children) node.WithChild(child);
-        return node;
-    }
-    private static Utf8TreeNode One(char value) => Utf8TreeNode.Create(Utf8TreeNodeKind.One, RegexOptions.CultureInvariant, value);
-    private static Utf8ScalarClass Class(string pattern)
-    {
-        var tree = Utf8OwnedTreeParser.TryParse(pattern, RegexOptions.CultureInvariant);
-        Assert.NotNull(tree);
-        var node = tree.Root;
-        while (node.Kind is Utf8TreeNodeKind.Capture or Utf8TreeNodeKind.Group) node = node.Child(0);
-        return Assert.NotNull(node.ScalarClass);
-    }
-    private static object? Call(string name, params object?[] args)
-    {
-        var method = typeof(Utf8NativeExecutionAnalyzer).GetMethod(name, BindingFlags.Static | BindingFlags.NonPublic);
-        Assert.NotNull(method);
-        try { return method.Invoke(null, args); }
-        catch (TargetInvocationException error) when (error.InnerException is { } inner)
-        {
-            ExceptionDispatchInfo.Capture(inner).Throw(); throw;
-        }
-    }
-    private static Utf8TreeNode Input(int route, int depth)
-    {
-        var root = route switch
-        {
-            2 => Node(Utf8TreeNodeKind.Concatenate, "", One('A'), Node(Utf8TreeNodeKind.Multi, "B")),
-            4 => One('x'),
-            _ => Node(Utf8TreeNodeKind.Concatenate, "", Node(Utf8TreeNodeKind.Multi, "A"),
-                Node(Utf8TreeNodeKind.Alternate, "", Node(Utf8TreeNodeKind.Multi, "B"), Node(Utf8TreeNodeKind.Multi, "C")), One('D')),
-        };
-        for (var index = 0; index < depth; index++) root = Node(Utf8TreeNodeKind.Capture, "", root);
-        return root;
-    }
-    private static void Run(int route, Utf8TreeNode root)
-{ var name=route switch { 1 => "TryExtractInvariantIgnoreCaseAsciiLiteralFamilyStrings", 2 => "TryGetInvariantIgnoreCaseAsciiLiteralText", 4 => "TryGetLiteralText", _ => throw new ArgumentOutOfRangeException(nameof(route)) }; object?[] args=[root,null]; Assert.True(Assert.IsType<bool>(Call(name,args))); if(route==1) Assert.Equal(new[]{"abd","acd"},Assert.IsType<string[]>(args[1])); else Assert.Equal(route==2?"ab":"x",Assert.IsType<string>(args[1])); }
-    public static IEnumerable<object[]> RootDenials()
-{ foreach(var route in new[]{1,2,4}) for(var denial=0;denial<2;denial++)yield return [route,denial]; }    [Theory]
-    [MemberData(nameof(RootDenials))]
-    public void RootDenialPrecedesResultOrTraversalAcquisition(int route, int denial)
-    {
-        var root = Input(route, 0);
-        using var owner = new Utf8ConstructionScope(0, denial == 0 ? 128ul : ulong.MaxValue,
-            denial == 1 ? 0ul : ulong.MaxValue);
-        var parent = owner.Budget.AllocateObject(17, static n => new ParentValue(n));
-        var checkpoint = owner.Budget.ReservedBytes;
-        var error = Assert.Throws<Utf8ResourceLimitExceededException>(() => Run(route, root));
-        Assert.Equal(denial switch { 0 => Utf8ResourceLimitKind.ConstructionBytes, 1 => Utf8ResourceLimitKind.ConstructionDepth}, error.ResourceKind);
-        Assert.Equal(128ul, owner.Budget.PeakBytes);
-        Assert.Equal(128ul, owner.Budget.ReservedBytes);
-        Assert.Equal(0ul, owner.Budget.Depth);
-        Assert.Equal(checkpoint, owner.Budget.ReservedBytes);
-        Assert.Equal(17, parent.Value);
-    }
     [Theory]
-[InlineData(1)] [InlineData(2)]
-    public void ChildDepthDenialKeepsParentAndAllowsLaterConstruction(int route)
+    [InlineData("(?:ab|cd)(?=!)", RegexOptions.IgnoreCase)]
+    [InlineData("(?i)(?:ab|cd)(?=!)", RegexOptions.None)]
+    public void FoldedTailLookaheadRetainsScalarMatching(string pattern, RegexOptions options)
     {
-        var root = Input(route, 32);
-        using var owner = new Utf8ConstructionScope(0, ulong.MaxValue, 8);
-        var parent = owner.Budget.AllocateObject(17, static n => new ParentValue(n));
-        var checkpoint = owner.Budget.ReservedBytes;
-        var error = Assert.Throws<Utf8ResourceLimitExceededException>(() => Run(route, root));
-        Assert.Equal(Utf8ResourceLimitKind.ConstructionDepth, error.ResourceKind);
-        Assert.Equal(9ul, error.Requested);
-        Assert.Equal(128ul, owner.Budget.ReservedBytes);
-        Assert.Equal(0ul, owner.Budget.Depth);
-        Assert.Equal(checkpoint, owner.Budget.ReservedBytes);
-        Run(route, Input(route, 0));
-        Assert.True(owner.Budget.ReservedBytes > 128);
-        Assert.Equal(0ul, owner.Budget.Depth);
-        Assert.Equal(17, parent.Value);
-    }
-    [Theory]
-[InlineData(1)] [InlineData(2)] [InlineData(4)]
-    public void EveryWorkCutoffBalancesScratchAndRetainsOnlySuccessfulResults(int route)
-    {
-        using var checkpointObservation = global::Lokad.Utf8Regex.Internal.Diagnostics.Utf8SearchDiagnosticsSession.Start();
-        var root = Input(route, 0); ulong work;
-        using (var measure = new Utf8ConstructionScope(0, ulong.MaxValue, ulong.MaxValue))
-        { Run(route, root); work = measure.Budget.DiagnosticCheckpoints; }
-        Assert.InRange(work, 1ul, 10000ul);
-    }
-    [Fact]
-    public void FailedCartesianProductRestoresAllOwnedStringsAndArrays()
-    {
-        using var checkpointObservation = global::Lokad.Utf8Regex.Internal.Diagnostics.Utf8SearchDiagnosticsSession.Start();
-        var root = Node(Utf8TreeNodeKind.Concatenate, "",
-            Node(Utf8TreeNodeKind.Alternate, "", One('a'), One('b')),
-            Node(Utf8TreeNodeKind.Alternate, "", One('c'), One('d')));
-        for (var index = 0; index < 8; index++) root.WithChild(Node(Utf8TreeNodeKind.Alternate, "", One('e'), One('f')));
-        using var owner = new Utf8ConstructionScope(0, ulong.MaxValue, ulong.MaxValue);
-        var parent = owner.Budget.AllocateObject(17, static n => new ParentValue(n));
-        var checkpoint = owner.Budget.ReservedBytes;
-        object?[] args = [root, null];
-        Assert.False(Assert.IsType<bool>(Call("TryExtractInvariantIgnoreCaseAsciiLiteralFamilyStrings" , args)));
-        Assert.Empty(Assert.IsType<string[]>(args[1]));
-        Assert.Equal(128ul, owner.Budget.ReservedBytes);
-        Assert.Equal(0ul, owner.Budget.Depth);
-        Assert.Equal(checkpoint, owner.Budget.ReservedBytes);
-        Assert.True(owner.Budget.DiagnosticCheckpoints > 2);
-        Assert.Equal(17, parent.Value);
-    }
-    [Theory]
-    [InlineData("[aA]", true, (byte)'a')]
-    [InlineData("[^a]", false, (byte)0)]
-    [InlineData(@"[^\n]", false, (byte)0)]
-    [InlineData("[aA-[a]]", false, (byte)0)]
-    [InlineData("[a-z]", false, (byte)0)]
-    public void FoldedLiteralProofIncludesWholeClassNegationAndSubtraction(string pattern, bool expected, byte value)
-    {
-        var scalarClass = Class(pattern);
-        using var owner = new Utf8ConstructionScope(0, ulong.MaxValue, ulong.MaxValue);
-        object?[] args = [scalarClass, (byte)0];
-        Assert.Equal(expected, Assert.IsType<bool>(Call("TryGetInvariantIgnoreCaseAsciiSetLiteral", args)));
-        Assert.Equal(value, Assert.IsType<byte>(args[1]));
-        Assert.Equal(0ul, owner.Budget.ReservedBytes);
-        Assert.Equal(0ul, owner.Budget.Depth);
-    }
-    [Theory]
-    [InlineData(@"[\s-[A]]", true)]
-    [InlineData(@"[\s-[\t]]", true)]
-    [InlineData(@"[\s-[\s]]", false)]
-    [InlineData(@"[a-z-[aeiou]]", false)]
-    [InlineData(@"[^\S]", true)]
-    [InlineData(@"[^\S-[\t]]", true)]
-    [InlineData(@"[\s-[\t-[\r]]]", true)]
-    public void WhitespaceSubtractionUsesBorrowedScalarDataAndRecoversAdmission(string pattern, bool expected)
-    {
-        using var checkpointObservation = global::Lokad.Utf8Regex.Internal.Diagnostics.Utf8SearchDiagnosticsSession.Start();
-        var scalarClass = Class(pattern);
-        // ASCII membership is an overlapping comparator, not a UTF-16 subject contract.
-        var comparator = new Regex(@"\A(?:" + pattern + @")\z", RegexOptions.CultureInvariant);
-        var any = false;
-        var onlyWhitespace = true;
-        for (var value = 0; value < 128; value++)
-        {
-            if (!comparator.IsMatch(((char)value).ToString())) continue;
-            any = true;
-            onlyWhitespace &= value is ' ' or '\t' or '\r' or '\n' or '\f' or '\v';
-        }
-        Assert.Equal(expected, any && onlyWhitespace);
-        using var owner = new Utf8ConstructionScope(0, ulong.MaxValue, ulong.MaxValue);
-        var parent = owner.Budget.AllocateObject(17, static n => new ParentValue(n));
-        var checkpoint = owner.Budget.ReservedBytes;
-        Assert.Equal(expected, Assert.IsType<bool>(Call("IsAsciiWhitespaceOnlySet", scalarClass)));
-        Assert.Equal(128ul, owner.Budget.ReservedBytes);
-        Assert.Equal(0ul, owner.Budget.Depth);
-        Assert.Equal(checkpoint, owner.Budget.ReservedBytes);
-        Assert.True(owner.Budget.DiagnosticCheckpoints > 2);
-        Assert.Equal(17, parent.Value);
-    }
+        using var regex = new Utf8Regex(pattern, options | RegexOptions.CultureInvariant);
 
-    [Fact]
-    public void NestedAlternatesKeepCartesianOrderAndDeclineMultiValuedBranches()
-    {
-        var root = Node(Utf8TreeNodeKind.Concatenate, "",
-            Node(Utf8TreeNodeKind.Alternate, "", One('A'), One('B')),
-            Node(Utf8TreeNodeKind.Alternate, "", One('C'), One('D')));
-        var declining = Node(Utf8TreeNodeKind.Alternate, "", root, One('x'));
-        using var owner = new Utf8ConstructionScope(0, ulong.MaxValue, ulong.MaxValue);
-        object?[] args = [root, null];
-        var method = "TryExtractInvariantIgnoreCaseAsciiLiteralFamilyStrings" ;
-        Assert.True(Assert.IsType<bool>(Call(method, args)));
-        Assert.Equal(new[] { "ac", "ad", "bc", "bd" } ,
-            Assert.IsType<string[]>(args[1]));
-        var checkpoint = owner.Budget.ReservedBytes;
-        var held = owner.Budget.ReservedBytes;
-        args = [declining, null];
-        Assert.False(Assert.IsType<bool>(Call(method, args)));
-        Assert.Empty(Assert.IsType<string[]>(args[1]));
-        Assert.Equal(held, owner.Budget.ReservedBytes);
-        Assert.Equal(checkpoint, owner.Budget.ReservedBytes);
-        Assert.Equal(0ul, owner.Budget.Depth);
+        Assert.False(regex.Inspection.PreparedRegex.HasLiteralPlan);
+        Assert.Equal(2, regex.Count("éAB!cd?CD!"u8));
+        Assert.Equal(2, regex.Match("éAB!cd?CD!"u8).StartOffsetInBytes);
     }
 
     [Theory]
