@@ -834,8 +834,14 @@ internal static class Utf8OwnedTreeParser
         {
             var next = end == pattern.Length ? -1 : pattern[end];
             final = next is -1 or '|' or ')';
-            return final || next is '.' or '[' or '^' or '$' ||
-                next == '\\' && end + 1 < pattern.Length && Utf8ScalarClass.GetUnicodeShorthand(pattern[end + 1]) is not null;
+            if (final || next is '.' or '[' or '^' or '$') return true;
+            if (pattern.Length - end < 2) return false;
+            // An ordinary group and a complete escaped anchor or shorthand
+            // flush any preceding literal. A comment or scoped option can
+            // join later text to the run, so let the parser handle (? forms.
+            var head = pattern[end + 1];
+            return next == '(' ? head != '?' : next == '\\' &&
+                (head is 'A' or 'b' or 'B' or 'G' or 'Z' or 'z' || Utf8ScalarClass.GetUnicodeShorthand(head) is not null);
         }
 
         static bool TryBorrowAsciiPair(ref ParserState state, ref OwnedParseFrame frame)
@@ -848,11 +854,7 @@ internal static class Utf8OwnedTreeParser
             var second = state.Pattern[start + 1];
             if (!char.IsAscii(second) || !IsLiteralChar(second)) return false;
             var end = start + 2;
-            // An ordinary group opener flushes the run. A (?...) comment
-            // can join it to later text and must let the parser decide.
-            if (!EndsAsciiRun(state.Pattern, end, out var final) &&
-                !(end + 1 < state.Pattern.Length && state.Pattern[end] == '(' && state.Pattern[end + 1] != '?'))
-                return false;
+            if (!EndsAsciiRun(state.Pattern, end, out var final)) return false;
             state.Storage.Budget.Checkpoint();
             var literal = Utf8TreeNode.CreateSourceAsciiLiteral(state.Options, state.Pattern.Text, start, 2);
             AddConcatenationChild(state.Storage, ref frame, literal, final);
