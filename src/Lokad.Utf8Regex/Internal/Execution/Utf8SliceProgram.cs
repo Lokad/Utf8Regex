@@ -2168,7 +2168,9 @@ internal static class Utf8SliceLowerer
             var measureWidth = byteFacts.Enabled;
             nodeWidth = default;
             if (measureWidth) byteFacts.Enter(node, depth);
-            if (node.ChildCount == 0 || node.Kind is Utf8TreeNodeKind.Loop or Utf8TreeNodeKind.Lazyloop or
+            var kind = node.Kind;
+            var childCount = node.ChildCount;
+            if (childCount == 0 || kind is Utf8TreeNodeKind.Loop or Utf8TreeNodeKind.Lazyloop or
                 Utf8TreeNodeKind.PositiveLookaround or Utf8TreeNodeKind.NegativeLookaround)
             {
                 if (node is { Kind: Utf8TreeNodeKind.Loop or Utf8TreeNodeKind.Lazyloop, M: 0, N: 1, ChildCount: 1 })
@@ -2188,8 +2190,10 @@ internal static class Utf8SliceLowerer
                 return true;
             }
 
-            var width = new Utf8OwnedFindOptimizations.WidthAccumulator(node.Kind);
-            var alternate = node.Kind == Utf8TreeNodeKind.Alternate;
+            var width = new Utf8OwnedFindOptimizations.WidthAccumulator(kind);
+            var alternate = kind == Utf8TreeNodeKind.Alternate;
+            // Finalized sequences and choices keep their exact child array.
+            var children = node.Children as Utf8TreeNode[];
             HasAlternation |= alternate;
             empty = !alternate;
             var jump = 0;
@@ -2197,17 +2201,17 @@ internal static class Utf8SliceLowerer
             try
             {
                 var slot = -1;
-                if (node.Kind == Utf8TreeNodeKind.Capture)
+                if (kind == Utf8TreeNodeKind.Capture)
                 {
                     slot = catalog.OrdinalFromNumber(node.M) - 1;
                     if (slot < 0) return false;
                     EmitCaptureStart(slot, 0);
                 }
-                for (var index = 0; index < node.ChildCount; index++)
+                for (var index = 0; index < childCount; index++)
                 {
                     Budget.Checkpoint();
-                    var child = node.Child(index);
-                    var fork = StartBranch(alternate && index + 1 < node.ChildCount);
+                    var child = children is not null ? children[index] : node.Child(index);
+                    var fork = StartBranch(alternate && index + 1 < childCount);
                     // These children have the same required leaves as their
                     // parent sees. Score them in this traversal's original order.
                     var observeChildren = observeRequired && child.Kind is (Utf8TreeNodeKind.Capture or
@@ -2229,7 +2233,7 @@ internal static class Utf8SliceLowerer
                     empty = alternate ? empty || childEmpty : empty && childEmpty;
                     if (measureWidth)
                     {
-                        width.AddChild(node.Kind, index + 1, childWidth);
+                        width.AddChild(kind, index + 1, childWidth);
                         if (observeRequired)
                         {
                             if (depth == 0) requiredLiteral.ObserveText(child);
