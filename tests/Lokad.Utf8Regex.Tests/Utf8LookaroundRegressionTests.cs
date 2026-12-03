@@ -1,4 +1,5 @@
 using System.Text.RegularExpressions;
+using Lokad.Utf8Regex.Internal.Execution;
 
 namespace Lokad.Utf8Regex.Tests;
 
@@ -9,6 +10,23 @@ namespace Lokad.Utf8Regex.Tests;
 // and now agrees with the .NET oracle on all of them.
 public sealed class Utf8LookaroundRegressionTests
 {
+    [Theory]
+    [InlineData(@"(?<=\s)[A-Z][a-z]+(?=\s)", 7, 11)]
+    [InlineData(@"(?<!\s)[A-Z][a-z]+(?=\s)", 17, 21)]
+    public void StreamedClassLookbehindReadsOnePrecedingScalar(string pattern, int start, int end)
+    {
+        using var regex = new Utf8Regex(pattern);
+        var program = regex.Inspection.AvailableOwnedSliceProgram;
+        var lookbehind = Assert.Single(program.Assertions);
+        Assert.Null(lookbehind.Body);
+        Assert.True(lookbehind.IsLookbehind);
+        Assert.Equal(Utf8SliceInstructionKind.Hybrid, lookbehind.InlineClass.Kind);
+
+        ReadOnlySpan<byte> subject = "😀\u2003Word\u00a0😀Catx "u8;
+        Assert.Equal(new Utf8CaptureRange(start, end), regex.Match(subject));
+        Assert.Equal(1, regex.Count(subject));
+    }
+
     [Theory]
     [InlineData("(?=x)foo", "xfoo", false, 0, 0)]
     [InlineData("(?<=x)foo", "foo", false, 0, 0)]

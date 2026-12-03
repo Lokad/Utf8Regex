@@ -507,8 +507,8 @@ internal readonly struct Utf8SliceInstruction
 /// The body shares the parent capture slots at run time.</summary>
 internal sealed class Utf8SliceAssertion
 {
-    private Utf8SliceAssertion(Utf8SliceProgram body, int minLengthBytes, int maxLengthBytes, bool isLookbehind,
-        uint? forwardScalarCount, int inlineLiteralPrefixLength)
+    private Utf8SliceAssertion(Utf8SliceProgram? body, int minLengthBytes, int maxLengthBytes, bool isLookbehind,
+        uint? forwardScalarCount, int inlineLiteralPrefixLength, Utf8SliceInstruction inlineClass = default)
     {
         Body = body;
         MinLengthBytes = minLengthBytes;
@@ -516,9 +516,17 @@ internal sealed class Utf8SliceAssertion
         IsLookbehind = isLookbehind;
         ForwardScalarCount = forwardScalarCount;
         InlineLiteralPrefixLength = inlineLiteralPrefixLength;
+        InlineClass = inlineClass;
     }
 
-    internal static ulong ObjectBytes => Utf8ConstructionBudget.ObjectBytes<(Utf8SliceProgram, int, int, bool, uint?, int)>();
+    internal static ulong ObjectBytes =>
+        Utf8ConstructionBudget.ObjectBytes<(Utf8SliceProgram?, int, int, bool, uint?, int, Utf8SliceInstruction)>();
+
+    internal static Utf8SliceAssertion CreateInlineClassLookbehind(Utf8SliceInstruction atom, int minimum, int maximum,
+        Utf8ConstructionBudget budget) =>
+        budget.AllocateObject((atom, minimum, maximum), static state => new Utf8SliceAssertion(null,
+            state.minimum, state.maximum, true, null, Utf8SliceInstruction.InlineClassAssertion, state.atom));
+
     internal static Utf8SliceAssertion Create(Utf8SliceProgram body, int minLengthBytes, int maxLengthBytes, bool isLookbehind,
         Utf8ConstructionBudget budget, uint? forwardScalarCount = null)
     {
@@ -564,7 +572,10 @@ internal sealed class Utf8SliceAssertion
         return position;
     }
 
-    internal Utf8SliceProgram Body { get; }
+    // A compact reverse class uses the parent's table and has no separate
+    // instructions or state to suspend into.
+    internal Utf8SliceProgram? Body { get; }
+    internal Utf8SliceInstruction InlineClass { get; }
     internal int MinLengthBytes { get; }
     internal int MaxLengthBytes { get; }
     internal bool IsLookbehind { get; }
@@ -1011,20 +1022,25 @@ internal sealed class Utf8SliceProgram
         budget.Checkpoint();
         foreach (var assertion in assertions)
         {
-            usesCaptureOpeningJournal |= assertion.Body.UsesCaptureOpeningJournal;
-            readsCaptures |= assertion.Body.ReadsCaptures;
-            requiresUnicodeWordBoundary |= assertion.Body.RequiresUnicodeWordBoundary;
-            requiresUnicodeShorthand |= assertion.Body.RequiresUnicodeShorthand;
-            hasUnicodePatternAtoms |= assertion.Body.HasUnicodePatternAtoms;
-            hasNonFixedLookbehind |= assertion.Body.HasNonFixedLookbehind;
-            hasOrderSensitiveLookbehind |= assertion.Body.HasOrderSensitiveLookbehind;
-            hasConditionalTest |= assertion.Body.HasConditionalTest;
-            usesLiteralClassBracketSyntax |= assertion.Body.UsesLiteralClassBracketSyntax;
+            hasNonFixedLookbehind |= assertion.IsLookbehind && assertion.MinLengthBytes != assertion.MaxLengthBytes;
+            if (assertion.Body is not { } body)
+            {
+                requiresUnicodeShorthand |= assertion.InlineClass.Kind == Utf8SliceInstructionKind.Hybrid;
+                continue;
+            }
+            usesCaptureOpeningJournal |= body.UsesCaptureOpeningJournal;
+            readsCaptures |= body.ReadsCaptures;
+            requiresUnicodeWordBoundary |= body.RequiresUnicodeWordBoundary;
+            requiresUnicodeShorthand |= body.RequiresUnicodeShorthand;
+            hasUnicodePatternAtoms |= body.HasUnicodePatternAtoms;
+            hasNonFixedLookbehind |= body.HasNonFixedLookbehind;
+            hasOrderSensitiveLookbehind |= body.HasOrderSensitiveLookbehind;
+            hasConditionalTest |= body.HasConditionalTest;
+            usesLiteralClassBracketSyntax |= body.UsesLiteralClassBracketSyntax;
             if (assertion.IsLookbehind)
             {
-                hasNonFixedLookbehind |= assertion.MinLengthBytes != assertion.MaxLengthBytes;
                 budget.Checkpoint();
-                foreach (var instruction in assertion.Body.Instructions)
+                foreach (var instruction in body.Instructions)
                     hasOrderSensitiveLookbehind |= instruction.Kind is Utf8SliceInstructionKind.Backref
                         or Utf8SliceInstructionKind.TestGroup or Utf8SliceInstructionKind.Lookahead
                         or Utf8SliceInstructionKind.Lookbehind or Utf8SliceInstructionKind.AtomicCommit;
@@ -2358,7 +2374,39 @@ internal static class Utf8SliceLowerer
             }
             if (measureSubtree) width = subtreeFacts.Width;
             canMatchEmpty = node.Facts.CanMatchEmpty;
+            // Tight slot limits also bound temporary buffer growth. Keep the
+            // child loan in that admission order until the parent is published.
+            if (node is Utf8SliceNode.LookbehindNode { ForwardScalarCount: null, Body: Utf8SliceNode.SetNode set } behind &&
+                Budget.Maximum == Utf8ConstructionScope.DefaultInstructionCapacity)
+                return EmitInlineClassLookbehind(behind, set);
             return EmitBoundedNode(node);
+        }
+
+        private bool EmitInlineClassLookbehind(Utf8SliceNode.LookbehindNode behind, Utf8SliceNode.SetNode set)
+        {
+            // The same live depths cover the assertion and its one class.
+            Budget.EnterDepth();
+            try
+            {
+                Budget.Checkpoint();
+                Utf8SliceInstruction atom;
+                Budget.EnterDepth();
+                try
+                {
+                    Budget.Checkpoint();
+                    CheckSetMask(set);
+                    atom = CreateSetInstruction(set, AddClassTable(ref _setMasks, set.Mask16));
+                }
+                finally { Budget.LeaveDepth(); }
+                var width = set.Facts;
+                var assertions = Assertions ??= new(Budget);
+                var index = assertions.Count;
+                assertions.Add(Utf8SliceAssertion.CreateInlineClassLookbehind(atom, width.Minimum, width.Maximum, Budget));
+                SawLookaround = true;
+                Emit(new(Utf8SliceInstructionKind.Lookbehind, index, behind.Positive ? 1 : 0, 0, 0));
+                return true;
+            }
+            finally { Budget.LeaveDepth(); }
         }
 
         private void EmitAnchor(Utf8SliceAnchorKind kind, bool multiline)

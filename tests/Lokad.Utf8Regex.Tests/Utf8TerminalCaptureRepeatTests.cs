@@ -72,7 +72,7 @@ public sealed class Utf8TerminalCaptureRepeatTests
         var behind = new Utf8SliceNode.LookbehindNode(body, true) { ForwardScalarCount = 2 };
         var root = new Utf8SliceNode.ConcatNode([behind, new Utf8SliceNode.LiteralNode('x', false)]);
         var program = Utf8SliceLowerer.Lower(root, null, false, false, false)!;
-        Assert.False(program.Assertions[0].Body.RightToLeft);
+        Assert.False(Assert.IsType<Utf8SliceProgram>(program.Assertions[0].Body).RightToLeft);
         var starts = new int[program.GroupCount];
         var ends = new int[program.GroupCount];
         var invocation = new Utf8SliceInvocation(new(32, 1 << 20), Timeout.InfiniteTimeSpan, default);

@@ -67,7 +67,8 @@ public sealed class Utf8SliceDepthAdmissionTests
     public void AssertionDepthDenialPrecedesLargeRepeatAndContinuationAcquisition(bool positive)
     {
         var small = Assertions(0, positive); var large = Assertions(8192, positive);
-        Assert.Equal(8192, large.Assertions[0].Body.Assertions[0].Body.RepeatCount);
+        var outer = Assert.IsType<Utf8SliceProgram>(Assert.Single(large.Assertions).Body);
+        Assert.Equal(8192, Assert.IsType<Utf8SliceProgram>(Assert.Single(outer.Assertions).Body).RepeatCount);
         var baseline = new Utf8SliceInvocation(new(1, 0), Regex.InfiniteMatchTimeout, CancellationToken.None);
         Assert.True(baseline.Ledger.TryReserve(7));
         Assert.Equal(Utf8ExecutionLimitKind.Depth, Run(small, [], ref baseline).Breach);

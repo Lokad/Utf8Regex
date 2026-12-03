@@ -974,13 +974,19 @@ internal static partial class Utf8SliceRunner
                 { Kind: Utf8SliceInstructionKind.Set, B: 0, C: 0 } or { Kind: Utf8SliceInstructionKind.Hybrid, B: 0, D: 0 } ||
                 program.GetCompleteAsciiCategoryMask(program.Instructions[index + 1]) != 0);
 
-    private static byte[]? GetGuardedRepeatLookbehind(Utf8SliceProgram program, in Utf8SliceInstruction first)
-        => !program.RightToLeft && first is { Kind: Utf8SliceInstructionKind.Lookbehind, B: 1 } &&
-            program.Assertions[first.A] is { ForwardScalarCount: null,
-                InlineLiteralPrefixLength: Utf8SliceInstruction.InlineClassAssertion, Body.RightToLeft: true } assertion &&
-            assertion.Body.Instructions[0] is { Kind: Utf8SliceInstructionKind.Hybrid, B: 0, D: 0 } guard &&
-            CanProveRepeatPrefix(program, 2)
-                ? assertion.Body.SetMasks[guard.A] : null;
+    private static (byte[]? Mask, int Members) GetGuardedRepeatLookbehind(Utf8SliceProgram program, in Utf8SliceInstruction first)
+    {
+        if (program.RightToLeft || first is not { Kind: Utf8SliceInstructionKind.Lookbehind, B: 1 } ||
+            program.Assertions[first.A] is not { ForwardScalarCount: null,
+                InlineLiteralPrefixLength: Utf8SliceInstruction.InlineClassAssertion } assertion)
+            return default;
+
+        var body = assertion.Body;
+        if (body is { RightToLeft: false }) return default;
+        var guard = body is null ? assertion.InlineClass : body.Instructions[0];
+        return guard is { Kind: Utf8SliceInstructionKind.Hybrid, B: 0, D: 0 } && CanProveRepeatPrefix(program, 2)
+            ? ((body ?? program).SetMasks[guard.A], guard.C) : default;
+    }
 
     private static bool TryGetGuardedRepeatLookahead(Utf8SliceProgram program, out Utf8SliceInstruction follower)
     {
@@ -1076,8 +1082,10 @@ internal static partial class Utf8SliceRunner
     {
         outcome = default;
         if (invocation.Budget.Limits.MaxDepth is > 0 and < BranchedPrefixInstructionLimit ||
-            !Utf8BytePosition.IsScalarBoundary(input, position) ||
-            GetGuardedRepeatLookbehind(program, program.Instructions[0]) is not { } lookbehind ||
+            !Utf8BytePosition.IsScalarBoundary(input, position))
+            return false;
+        var (lookbehind, members) = GetGuardedRepeatLookbehind(program, program.Instructions[0]);
+        if (lookbehind is null ||
             !TryGetGuardedRepeatLookahead(program, out var lookahead))
             return false;
 
@@ -1117,8 +1125,7 @@ internal static partial class Utf8SliceRunner
 
                     // The proved Hybrid has an unfolded ASCII mask and scalar
                     // shorthand members. Only the latter can match a wide scalar.
-                    var body = program.Assertions[program.Instructions[0].A].Body;
-                    precedingMatches = Utf8SliceScalarClasses.MatchesMembers(scalar, body.Instructions[0].C);
+                    precedingMatches = Utf8SliceScalarClasses.MatchesMembers(scalar, members);
                 }
             }
             if (precedingMatches &&

@@ -1144,7 +1144,7 @@ internal static partial class Utf8SliceRunner
         var canProveValue = !collectHistory && captureStarts.Length == 0 && !program.ReadsCaptures;
         var lookbehindMask = leading is >= 0 and < 128 && leadingScalarIndex == 1 && canProveValue && captureEnds.IsEmpty &&
             invocation.Budget.Limits.MaxDepth is 0 or >= BranchedPrefixInstructionLimit
-                ? GetGuardedRepeatLookbehind(program, first) : null;
+                ? GetGuardedRepeatLookbehind(program, first).Mask : null;
         var proveBranchedMatch = canProveValue && checkBranchedPrefix &&
             (leadingScalarIndex == 0 ||
              Utf8SliceInstruction.SkipLeadingCaptureMarkers(program.Instructions, 0) == leadingScalarIndex);
@@ -3084,7 +3084,7 @@ internal static partial class Utf8SliceRunner
                 case Utf8SliceInstructionKind.Lookahead:
                 {
                     // Simple side-effect-free assertions can stay in this segment.
-                    if (TryRunInlineAssertion(program.Assertions[instruction.A], input, inputIndex,
+                    if (TryRunInlineAssertion(program, program.Assertions[instruction.A], input, inputIndex,
                         (uint)stacks.FrameCount + 1, ref invocation, out var matched, out var assertionBreach))
                     {
                         if (assertionBreach != Utf8ExecutionLimitKind.None)

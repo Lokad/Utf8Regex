@@ -33,7 +33,7 @@ public sealed class Utf8ScalarProgramMetadataTests
     public void AssertionKeepsCapturesWithoutPreparingSearchForItsBody()
     {
         using var regex = new Utf8Regex("(?=(?<ahead>a+é|b?😀))(?<unit>[ab])", RegexOptions.RightToLeft);
-        var body = Assert.Single(regex.Inspection.AvailableOwnedSliceProgram.Assertions).Body;
+        var body = Assert.IsType<Utf8SliceProgram>(Assert.Single(regex.Inspection.AvailableOwnedSliceProgram.Assertions).Body);
         Assert.Empty(body.NonBacktrackingOrderedClosures);
         Assert.Empty(body.NonBacktrackingEpsilonOrder);
         ReadOnlySpan<byte> input = "!aaé b😀"u8;

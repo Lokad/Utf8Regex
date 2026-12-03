@@ -66,8 +66,8 @@ internal static partial class Utf8SliceRunner
                 if (suspended)
                 {
                     var instruction = current.Program.Instructions[current.ProgramIndex];
-                    var body = current.Program.Assertions[instruction.A].Body;
                     var assertion = current.Program.Assertions[instruction.A];
+                    var body = assertion.Body ?? throw new InvalidOperationException("An inline class assertion cannot suspend.");
                     var assertionStart = current.InputIndex;
                     var startBreach = TryRewindAssertionStart(input, assertion.ForwardScalarCount,
                         ref assertionStart, ref invocation, out var available);
@@ -200,7 +200,7 @@ internal static partial class Utf8SliceRunner
         return Utf8ExecutionLimitKind.None;
     }
 
-    private static bool TryRunInlineAssertion(Utf8SliceAssertion assertion, ReadOnlySpan<byte> input,
+    private static bool TryRunInlineAssertion(Utf8SliceProgram program, Utf8SliceAssertion assertion, ReadOnlySpan<byte> input,
         int start, uint depth, ref Utf8SliceInvocation invocation,
         out bool matched, out Utf8ExecutionLimitKind breach)
     {
@@ -208,6 +208,12 @@ internal static partial class Utf8SliceRunner
         breach = Utf8ExecutionLimitKind.None;
         if (!assertion.CanRunInline) return false;
         var body = assertion.Body;
+        if (body is null)
+        {
+            breach = TryMatchInlineClassAssertion(program, assertion.InlineClass, input, start, reverse: true,
+                requiredEnd: null, depth, ref invocation, out matched);
+            return true;
+        }
         var code = body.Instructions;
         var prefixLength = assertion.InlineLiteralPrefixLength;
         // Fixed-forward lookbehind keeps its original scalar rewind and end
