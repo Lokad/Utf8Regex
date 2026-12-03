@@ -45,8 +45,9 @@ internal static partial class AsciiSearch
             }
 
             Span<short> indexByByte = stackalloc short[256];
-            Span<int> counts = stackalloc int[256];
-            Span<byte> firstBytes = stackalloc byte[256];
+            var groupCapacity = Math.Min(literals.Length, indexByByte.Length);
+            Span<int> counts = stackalloc int[groupCapacity];
+            Span<byte> firstBytes = stackalloc byte[groupCapacity];
             budget.Checkpoint();
             indexByByte.Fill(-1);
             counts.Clear();

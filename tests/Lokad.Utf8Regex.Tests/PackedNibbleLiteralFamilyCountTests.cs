@@ -9,6 +9,20 @@ public sealed class PackedNibbleLiteralFamilyCountTests
 {
     private const string Pattern = "夏洛克·福尔摩斯|约翰华生|阿德勒|雷斯垂德|莫里亚蒂教授";
 
+    [Fact]
+    public void FoldedFirstBytesKeepDistinctSpellingsInLiteralOrderAtFullCapacity()
+    {
+        if (!(Sse2.IsSupported && Ssse3.IsSupported)) return;
+        var literals = "alpha|bravo|charlie|delta|echo|foxtrot|golf|hotel"
+            .Split('|').Select(Encoding.UTF8.GetBytes).ToArray();
+        var full = PreparedMultiLiteralPackedNibbleSimdPrefilter.CreateAsciiIgnoreCase(literals);
+        Assert.Equal("aAbBcCdDeEfFgGhH"u8.ToArray(), full.Search.Values.ToArray());
+
+        literals[^1] = "apple"u8.ToArray();
+        var repeated = PreparedMultiLiteralPackedNibbleSimdPrefilter.CreateAsciiIgnoreCase(literals);
+        Assert.Equal("aAbBcCdDeEfFgG"u8.ToArray(), repeated.Search.Values.ToArray());
+    }
+
     [Theory]
     [InlineData(false, false)]
     [InlineData(true, false)]

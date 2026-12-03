@@ -39,9 +39,8 @@ internal readonly partial struct PreparedMultiLiteralPackedNibbleSimdPrefilter
             LowMaskVectors = budget.AllocateArray<Vector256<byte>>(MaskLength, false);
             HighMaskVectors = budget.AllocateArray<Vector256<byte>>(MaskLength, false);
             budget.Checkpoint();
-            Span<bool> firstSeen = stackalloc bool[256];
-            firstSeen.Clear();
-            Span<byte> firstBytes = stackalloc byte[256];
+            // At most eight literals, each contributing at most two spellings.
+            Span<byte> firstBytes = stackalloc byte[16];
             var firstCount = 0;
             for (var offset = 0; offset < MaskLength; offset++)
             {
@@ -70,20 +69,22 @@ internal readonly partial struct PreparedMultiLiteralPackedNibbleSimdPrefilter
             {
                 budget.Checkpoint();
                 var first = literals[literalIndex][0];
-                if (!firstSeen[first]) { firstSeen[first] = true; firstBytes[firstCount++] = first; }
+                AddFirstByte(firstBytes, ref firstCount, first);
                 if (asciiIgnoreCase && IsFoldedAsciiLetter(first))
-                {
-                    var upper = (byte)(first - ('a' - 'A'));
-                    if (!firstSeen[upper]) { firstSeen[upper] = true; firstBytes[firstCount++] = upper; }
-                }
+                    AddFirstByte(firstBytes, ref firstCount, (byte)(first - ('a' - 'A')));
                 else if (invariantCyrillicIgnoreCase &&
-                    Utf8InvariantCyrillicCase.TryGetCounterpartByte(literals[literalIndex], 0, out var counterpart) && !firstSeen[counterpart])
-                { firstSeen[counterpart] = true; firstBytes[firstCount++] = counterpart; }
+                    Utf8InvariantCyrillicCase.TryGetCounterpartByte(literals[literalIndex], 0, out var counterpart))
+                    AddFirstByte(firstBytes, ref firstCount, counterpart);
             }
             Search = firstCount == 0 ? default : PreparedByteSearch.Create(firstBytes[..firstCount], budget);
             scope?.Complete();
         }
         finally { budget.LeaveDepth(); }
+
+        static void AddFirstByte(Span<byte> bytes, ref int count, byte value)
+        {
+            if (!bytes[..count].Contains(value)) bytes[count++] = value;
+        }
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
