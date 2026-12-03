@@ -59,20 +59,20 @@ internal static partial class Utf8SearchExecutor
         var literals = bucket.Literals;
         var discriminator = bucket.PrefixDiscriminator;
         var offset = discriminator.Offset;
-        var head = bucket.FirstByte;
+        var head = bucket.CommonPrefix.AsSpan(0, 16);
         Span<byte> keys = stackalloc byte[8];
         for (var index = 0; index < literals.Length; index++) keys[index] = literals[index][offset];
 
-        // A wide shared prefix can occur at many false starts. Search the
-        // unique byte column first, then verify only the selected branch.
+        // The shared prefix and unique byte column can each be dense alone.
+        // Correlate a bounded prefix with the discriminator before verifying.
         var last = end - shortest;
         Utf8ExecutionLimitKind breach;
         for (var low = start; low <= last;)
         {
             breach = invocation.CheckInput();
             if (breach != Utf8ExecutionLimitKind.None) return breach;
-            var length = Math.Min(LiteralComparisonWindowBytes, last - low + 1);
-            var firstHead = input.Slice(low, length).IndexOf(head);
+            var length = Math.Min(LiteralComparisonWindowBytes - head.Length + 1, last - low + 1);
+            var firstHead = input.Slice(low, length + head.Length - 1).IndexOf(head);
             if (firstHead < 0)
             {
                 low += length;
@@ -88,11 +88,13 @@ internal static partial class Utf8SearchExecutor
 
             var candidate = low + firstHead + relative;
             low = candidate + 1;
-            if (input[candidate] != head) continue;
+            if (relative != 0 && !input.Slice(candidate, head.Length).SequenceEqual(head)) continue;
             var ordinal = discriminator.FindOrdinal(column[relative]);
             var literal = literals[ordinal];
             if (literal.Length > end - candidate) continue;
-            breach = TryCompareLiteral(input.Slice(candidate, literal.Length), literal, false, ref invocation, out var equal);
+            var tailLength = literal.Length - head.Length;
+            breach = TryCompareLiteral(input.Slice(candidate + head.Length, tailLength), literal.AsSpan(head.Length),
+                false, ref invocation, out var equal);
             if (breach != Utf8ExecutionLimitKind.None) return breach;
             if (!equal) continue;
             breach = TryConfirmLiteral(leadingBoundary, trailingBoundary, null,

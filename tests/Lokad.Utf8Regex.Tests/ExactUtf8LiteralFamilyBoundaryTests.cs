@@ -323,6 +323,9 @@ public sealed class ExactUtf8LiteralFamilyBoundaryTests
     }
 
     [Theory]
+    [InlineData(2032)]
+    [InlineData(2033)]
+    [InlineData(2034)]
     [InlineData(2047)]
     [InlineData(2048)]
     [InlineData(2049)]
