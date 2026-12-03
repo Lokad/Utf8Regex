@@ -1882,9 +1882,10 @@ internal static class Utf8SliceLowerer
             }
             var buffer = (Utf8ConstructionBuffer<T[]>)tables;
             var index = buffer.Count;
-            // Repeated atoms can borrow the last immutable table. Matching
-            // flags belong to the instruction and can differ between uses.
+            // Alternating atoms can borrow either of the last two immutable
+            // tables. Matching flags still belong to each instruction.
             if (index != 0 && ReferenceEquals(buffer[index - 1], table)) return index - 1;
+            if (index >= 2 && ReferenceEquals(buffer[index - 2], table)) return index - 2;
             buffer.Add(table);
             return index;
         }
@@ -2015,8 +2016,7 @@ internal static class Utf8SliceLowerer
                     return null;
             }
 
-            // The most recent table is already owned and immutable. This
-            // also keeps the existing consecutive-ordinal reuse in effect.
+            // The last admitted table is already owned and immutable.
             Budget.Checkpoint();
             var previous = GetLastSetMask();
             if (previous is not null && (sharedMask is not null
