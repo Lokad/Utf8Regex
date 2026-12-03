@@ -711,8 +711,11 @@ public sealed class Utf8ClassPrefixCandidateTests
         var input = Encoding.UTF8.GetBytes(text);
         var oracle = new Regex(pattern);
         using var source = new CancellationTokenSource();
-        using var regex = new Utf8Regex(pattern, policy: new() { ResourcePolicy = Funded });
-        Assert.Equal(Utf8SliceTerminalRootKind.AsciiSuffixAlternatives, regex.Inspection.AvailableOwnedSliceProgram.TerminalRoot);
+        using var regex = new Utf8Regex(pattern, policy: new() { ResourcePolicy = Funded with { MaxDepth = 1 } });
+        var program = regex.Inspection.AvailableOwnedSliceProgram;
+        Assert.Equal(Utf8SliceTerminalRootKind.AsciiSuffixAlternatives, program.TerminalRoot);
+        Assert.Empty(program.NonBacktrackingOrderedClosures);
+        Assert.Empty(program.NonBacktrackingEpsilonAncestors);
         Assert.Equal(oracle.IsMatch(text), regex.IsMatch(input, source.Token));
         Assert.Equal(oracle.Count(text), regex.Count(input, source.Token));
         using var cursor = regex.CreateMatchCursor(input, cancellationToken: source.Token);

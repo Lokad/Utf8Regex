@@ -95,15 +95,13 @@ internal static partial class Utf8SliceRunner
                 { Kind: Utf8SliceInstructionKind.Accept }
             ])
             return Utf8SliceTerminalRootKind.DecimalWithOptionalFraction;
-        if (program.GroupCount == 0 && program.Instructions[0].Kind == Utf8SliceInstructionKind.Fork &&
-            HasTerminalAsciiSuffixAlternatives(program.Instructions))
-            return Utf8SliceTerminalRootKind.AsciiSuffixAlternatives;
         return CanRunTerminalClassRepeat(program) ? Utf8SliceTerminalRootKind.ClassRepeat : Utf8SliceTerminalRootKind.None;
     }
 
-    private static bool HasTerminalAsciiSuffixAlternatives(ReadOnlySpan<Utf8SliceInstruction> code)
+    internal static bool HasTerminalAsciiSuffixAlternatives(ReadOnlySpan<Utf8SliceInstruction> code)
     {
-        if (code.Length is < 13 or > 55 || code[^1].Kind != Utf8SliceInstructionKind.Accept ||
+        if (code.Length is < 13 or > 55 || code[0].Kind != Utf8SliceInstructionKind.Fork ||
+            code[^1].Kind != Utf8SliceInstructionKind.Accept ||
             code[2] is not { Kind: Utf8SliceInstructionKind.Set, B: 0, C: 0, AsciiIntervalWidth: > 0 } shared)
             return false;
         Utf8ConstructionScope.Checkpoint();
@@ -118,7 +116,7 @@ internal static partial class Utf8SliceRunner
             var (repeat, tailEnd, next) = GetTerminalSuffixArm(code, index);
             if (tailEnd - repeat is < 5 or > 4 + TerminalSuffixLengthLimit ||
                 code[repeat] is not { Kind: Utf8SliceInstructionKind.RepeatGreedy, RepeatMinimum: 1,
-                    RepeatMaximum: long.MaxValue, HasSingleAtomBody: true } ||
+                    RepeatMaximum: long.MaxValue } header || !IsSingleAtomRepeat(code, repeat, header) ||
                 code[repeat + 1] is not { Kind: Utf8SliceInstructionKind.Set, B: 0, C: 0 } atom ||
                 atom.AsciiIntervalStart != low || atom.AsciiIntervalWidth != width ||
                 next != accept && (code[tailEnd].Kind != Utf8SliceInstructionKind.Jump || code[tailEnd].A != accept))
@@ -145,8 +143,7 @@ internal static partial class Utf8SliceRunner
     {
         outcome = default;
         range = default;
-        if (invocation.Budget.Limits.MaxDepth is > 0 and < BranchedPrefixInstructionLimit ||
-            !Utf8BytePosition.IsScalarBoundary(input, position)) return false;
+        if (!Utf8BytePosition.IsScalarBoundary(input, position)) return false;
 
         invocation.Budget.ThrowIfCancellationRequested();
         var breach = invocation.Ledger.ReservedBytes != 0 ? invocation.TryReserveWorking(0) : Utf8ExecutionLimitKind.None;

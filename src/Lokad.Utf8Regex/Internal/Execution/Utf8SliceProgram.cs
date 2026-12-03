@@ -654,7 +654,7 @@ internal sealed class Utf8SliceProgram
         string[] groupNames,
         bool requiresUnicodeWordBoundary,
         bool requiresUnicodeShorthand,
-        bool isRoot, Utf8BoundedProgramEmitter.Compilation proofCompilation,
+        bool isRoot, Utf8BoundedProgramEmitter.Compilation proofCompilation, bool terminalSuffixAlternatives,
         (int Start, int TrailingBoundary, byte[]? Bytes) terminalDotTail)
     {
         Instructions = instructions;
@@ -703,7 +703,9 @@ internal sealed class Utf8SliceProgram
 
         // Instructions and flags are complete before publishing the program.
         // Keep this bounded, allocation-free proof off repeated match attempts.
-        TerminalRoot = Utf8SliceRunner.ClassifyTerminalRoot(this);
+        TerminalRoot = terminalSuffixAlternatives
+            ? Utf8SliceTerminalRootKind.AsciiSuffixAlternatives
+            : Utf8SliceRunner.ClassifyTerminalRoot(this);
         HasSingleCapturePerGroup = hasSingleCapturePerGroup;
         if (!rightToLeft && !isNonBacktracking)
         {
@@ -874,7 +876,7 @@ internal sealed class Utf8SliceProgram
     internal static Utf8SliceProgram Create(Utf8ConstructionBudget budget,
         Utf8SliceInstruction[] instructions, byte[][] setMasks, Utf8SliceNode.CategorySetMember[][] categorySetMembers, int repeatCount, int groupCount, Utf8SliceAssertion[] assertions, string[] groupNames, bool hasBalancing, bool ignoreCase, bool hasContiguousAnchor, bool hasConditionalTest, bool rightToLeft, bool sawLookaround, bool canMatchEmpty, Utf8CaptureCatalog? captureCatalog, bool usesInterpretedLazyLoopSemantics, bool usesLiteralClassBracketSyntax, Utf8ScalarCaseBehavior caseBehavior, bool isNonBacktracking, int nonBacktrackingCaptureOpeningCount, int[] nonBacktrackingEpsilonOrder, ulong[] nonBacktrackingEpsilonAncestors, Func<int, int>[] backreferenceLowerings,
         bool isRoot, (ulong[]? Closures, byte[]? Leaves, uint Conditions) nonBacktrackingOrdered = default,
-        Utf8BoundedProgramEmitter.Compilation proofCompilation = default)
+        Utf8BoundedProgramEmitter.Compilation proofCompilation = default, bool terminalSuffixAlternatives = false)
     {
         var usesCaptureOpeningJournal = captureCatalog is { HasSharedCaptureDeclarations: true };
         var canUseCompletedCapture = groupCount == 1 && !rightToLeft && !hasBalancing &&
@@ -1093,7 +1095,7 @@ internal sealed class Utf8SliceProgram
             groupNames,
             requiresUnicodeWordBoundary,
             requiresUnicodeShorthand,
-            isRoot, proofCompilation, terminalDotTail);
+            isRoot, proofCompilation, terminalSuffixAlternatives, terminalDotTail);
     }
 
     internal Utf8SliceInstruction[] Instructions { get; }
@@ -1647,12 +1649,18 @@ internal static class Utf8SliceLowerer
         }
         ulong[] epsilonAncestors = [];
         (ulong[] Closures, byte[] Leaves, uint Conditions) ordered = ([], [], 0);
+        // The complete group-zero suffix scanner handles all scalar origins
+        // and needs no backtracking state or ordered graph.
+        var terminalSuffixAlternatives = isRoot && !lowerer.NonBacktracking && !lowerer.MirrorExecute &&
+            lowerer.GroupCount == 0 && lowerer.HasAlternation && lowerer.RepeatCount >= 2 &&
+            Utf8SliceRunner.HasTerminalAsciiSuffixAlternatives(instructions);
         var prepareEpsilon = lowerer.NonBacktracking ||
             isRoot && lowerer.HasCounterlessAlternationLoop && lowerer.RepeatCount == 0 &&
             Utf8SliceRunner.CanPrepareOrdinaryOrderedSearch(instructions, lowerer.Budget);
         var epsilonOrder = prepareEpsilon
             ? Utf8NonBacktrackingSearchState.BuildEpsilonOrder(instructions, lowerer.Budget, out epsilonAncestors, out ordered)
-            : isRoot && lowerer.RepeatCount != 0 && (lowerer.HasAlternation || prepareUnbranchedSearch)
+            : isRoot && !terminalSuffixAlternatives && lowerer.RepeatCount != 0 &&
+                (lowerer.HasAlternation || prepareUnbranchedSearch)
                 ? Utf8SliceRunner.BuildOrdinaryRepeatClosures(instructions, lowerer.HasAlternation,
                     lowerer.Budget, out epsilonAncestors, out ordered)
                 : [];
@@ -1669,7 +1677,7 @@ internal static class Utf8SliceLowerer
             isRoot && usesInterpretedLazyLoopSemantics, isRoot && usesLiteralClassBracketSyntax, lowerer.CaseBehavior,
             lowerer.NonBacktracking, lowerer.CaptureOpeningCount,
             epsilonOrder, epsilonAncestors,
-            lowerer.BackreferenceLowerings?.Take() ?? [], isRoot, ordered, proofCompilation);
+            lowerer.BackreferenceLowerings?.Take() ?? [], isRoot, ordered, proofCompilation, terminalSuffixAlternatives);
     }
 
     private static void MarkBoundedEndTails(Span<Utf8SliceInstruction> code, bool hasAlternation, Utf8ConstructionBudget budget)
