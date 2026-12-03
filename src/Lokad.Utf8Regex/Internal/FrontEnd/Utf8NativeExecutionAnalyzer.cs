@@ -73,6 +73,22 @@ internal static class Utf8NativeExecutionAnalyzer
             return false;
         }
 
+        var body = semanticRegex.RuntimeTree?.Root;
+        // An unfolded leading class or boundary requires regex syntax.
+        // Boundary wrapping takes at most three terms. A longer sequence
+        // can only enter this literal lane with a tail assertion.
+        if ((executionOptions & RegexOptions.IgnoreCase) == 0 &&
+            body is { Kind: Utf8TreeNodeKind.Concatenate, ChildCount: >= 4 } &&
+            body.Child(0) is { MatchCaseInsensitive: false, Kind: Utf8TreeNodeKind.Set or
+                Utf8TreeNodeKind.Setloop or Utf8TreeNodeKind.Setlazy or
+                Utf8TreeNodeKind.Boundary or Utf8TreeNodeKind.NonBoundary } &&
+            body.Child(body.ChildCount - 1).Kind != Utf8TreeNodeKind.PositiveLookaround)
+        {
+            owner.Checkpoint();
+            analyzedRegex = default;
+            return false;
+        }
+
         var freeSpacing = (executionOptions & RegexOptions.IgnorePatternWhitespace) != 0;
         var hasExecutionPattern = semanticRegex.Pattern is not null;
         var executionPattern = semanticRegex.ExecutionPattern;
@@ -98,7 +114,6 @@ internal static class Utf8NativeExecutionAnalyzer
             return TryCreateLiteralAnalyzedRegex(semanticRegex, features, wrappedLiteral, executionOptions, out analyzedRegex);
         }
 
-        var body = semanticRegex.RuntimeTree?.Root;
         var leadingBoundary = Utf8BoundaryRequirement.None;
         var trailingBoundary = Utf8BoundaryRequirement.None;
         var boundaryAtom = body is { Kind: Utf8TreeNodeKind.Concatenate }
