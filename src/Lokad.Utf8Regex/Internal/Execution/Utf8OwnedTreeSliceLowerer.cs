@@ -13,6 +13,17 @@ internal static class Utf8OwnedTreeSliceLowerer
     internal const int MaxAsciiLiteralProbe = 2048;
     private const int MaxStreamedInstructionReservation = 64;
 
+    internal static (Utf8SliceAnchorKind Kind, bool Multiline)? GetAnchor(Utf8TreeNodeKind kind) => kind switch
+    {
+        Utf8TreeNodeKind.Bol => (Utf8SliceAnchorKind.Beginning, true),
+        Utf8TreeNodeKind.Beginning => (Utf8SliceAnchorKind.Beginning, false),
+        Utf8TreeNodeKind.Eol => (Utf8SliceAnchorKind.End, true),
+        Utf8TreeNodeKind.EndZ => (Utf8SliceAnchorKind.End, false),
+        Utf8TreeNodeKind.End => (Utf8SliceAnchorKind.VeryEnd, false),
+        Utf8TreeNodeKind.Start => (Utf8SliceAnchorKind.Contiguous, false),
+        _ => null,
+    };
+
     // These fixed payloads are read-only through emission and matching.
     // Each program still admits the reference vector that publishes its masks.
     private static class UnicodeWhitespaceSets
@@ -609,18 +620,6 @@ internal static class Utf8OwnedTreeSliceLowerer
                         : new Utf8SliceNode.EmptyNode();
                     var test = expression ? loweredChildren[0] : null;
                     return new Utf8SliceNode.ConditionalNode(expression ? -1 : catalog.OrdinalFromNumber(node.M) - 1, yes, no, test);
-                case Utf8TreeNodeKind.Bol:
-                    return new Utf8SliceNode.AnchorNode(Utf8SliceAnchorKind.Beginning, true);
-                case Utf8TreeNodeKind.Beginning:
-                    return new Utf8SliceNode.AnchorNode(Utf8SliceAnchorKind.Beginning, false);
-                case Utf8TreeNodeKind.Eol:
-                    return new Utf8SliceNode.AnchorNode(Utf8SliceAnchorKind.End, true);
-                case Utf8TreeNodeKind.EndZ:
-                    return new Utf8SliceNode.AnchorNode(Utf8SliceAnchorKind.End, false);
-                case Utf8TreeNodeKind.End:
-                    return new Utf8SliceNode.AnchorNode(Utf8SliceAnchorKind.VeryEnd, false);
-                case Utf8TreeNodeKind.Start:
-                    return new Utf8SliceNode.AnchorNode(Utf8SliceAnchorKind.Contiguous, false);
                 case Utf8TreeNodeKind.Boundary:
                 case Utf8TreeNodeKind.NonBoundary:
                     return new Utf8SliceNode.BoundaryNode(node.Kind == Utf8TreeNodeKind.Boundary);
@@ -628,7 +627,8 @@ internal static class Utf8OwnedTreeSliceLowerer
                 case Utf8TreeNodeKind.NonECMABoundary:
                     return new Utf8SliceNode.BoundaryNode(node.Kind == Utf8TreeNodeKind.ECMABoundary, Utf8SliceWordKind.Ecma);
                 default:
-                    return null;
+                    return GetAnchor(node.Kind) is { } anchor
+                        ? new Utf8SliceNode.AnchorNode(anchor.Kind, anchor.Multiline) : null;
             }
         }
         static Utf8SliceNode[] CompositeChildren(Utf8SliceNode? child, Utf8ConstructionArena arena)

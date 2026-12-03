@@ -2313,19 +2313,31 @@ internal static class Utf8SliceLowerer
             if (term.Kind is Utf8TreeNodeKind.Boundary or Utf8TreeNodeKind.NonBoundary or
                 Utf8TreeNodeKind.ECMABoundary or Utf8TreeNodeKind.NonECMABoundary)
             {
+                // A boundary writes one instruction without a nested emission frame.
                 Budget.Checkpoint();
-                Budget.EnterDepth();
-                try
-                {
-                    Budget.Checkpoint();
-                    var positive = term.Kind is Utf8TreeNodeKind.Boundary or Utf8TreeNodeKind.ECMABoundary;
-                    var wordKind = term.Kind is Utf8TreeNodeKind.Boundary or Utf8TreeNodeKind.NonBoundary
-                        ? Utf8SliceWordKind.Unicode : Utf8SliceWordKind.Ecma;
-                    Emit(new Utf8SliceInstruction(Utf8SliceInstructionKind.Boundary, positive ? 1 : 0, (int)wordKind, 0, 0));
-                    canMatchEmpty = true;
-                    return !Failed;
-                }
-                finally { Budget.LeaveDepth(); }
+                var positive = term.Kind is Utf8TreeNodeKind.Boundary or Utf8TreeNodeKind.ECMABoundary;
+                var wordKind = term.Kind is Utf8TreeNodeKind.Boundary or Utf8TreeNodeKind.NonBoundary
+                    ? Utf8SliceWordKind.Unicode : Utf8SliceWordKind.Ecma;
+                Emit(new Utf8SliceInstruction(Utf8SliceInstructionKind.Boundary, positive ? 1 : 0, (int)wordKind, 0, 0));
+                canMatchEmpty = true;
+                return !Failed;
+            }
+            if (Utf8OwnedTreeSliceLowerer.GetAnchor(term.Kind) is { } anchor)
+            {
+                Budget.Checkpoint();
+                EmitAnchor(anchor.Kind, anchor.Multiline);
+                canMatchEmpty = true;
+                return !Failed;
+            }
+            if (term.Kind == Utf8TreeNodeKind.Backreference &&
+                catalog.OrdinalFromNumber(term.M) is > 0 and var ordinal && ordinal <= GroupCount)
+            {
+                Budget.Checkpoint();
+                var allowUnmatched = (term.Options & RegexOptions.ECMAScript) != 0;
+                Emit(new Utf8SliceInstruction(Utf8SliceInstructionKind.Backref, ordinal - 1,
+                    term.MatchCaseInsensitive ? 1 : 0, allowUnmatched ? 1 : 0, 0));
+                canMatchEmpty = true;
+                return !Failed;
             }
 
             var hasBalancing = false;
@@ -2346,6 +2358,12 @@ internal static class Utf8SliceLowerer
             if (measureSubtree) width = subtreeFacts.Width;
             canMatchEmpty = node.Facts.CanMatchEmpty;
             return EmitBoundedNode(node);
+        }
+
+        private void EmitAnchor(Utf8SliceAnchorKind kind, bool multiline)
+        {
+            Emit(new Utf8SliceInstruction(Utf8SliceInstructionKind.Anchor, (int)kind, multiline ? 1 : 0, 0, 0));
+            if (kind == Utf8SliceAnchorKind.Contiguous) SawContiguousAnchor = true;
         }
 
         private bool EmitOwnedOptional(Utf8TreeNode term, Utf8CaptureCatalog catalog, Utf8ConstructionArena arena,
@@ -2897,12 +2915,7 @@ internal static class Utf8SliceLowerer
                     Emit(new Utf8SliceInstruction(Utf8SliceInstructionKind.Dot, dot.MatchNewline ? 1 : 0, 0, 0, 0));
                     break;
                 case Utf8SliceNode.AnchorNode anchor:
-                    Emit(new Utf8SliceInstruction(Utf8SliceInstructionKind.Anchor, (int)anchor.Anchor, anchor.MatchMultiline ? 1 : 0, 0, 0));
-                    if (anchor.Anchor == Utf8SliceAnchorKind.Contiguous)
-                    {
-                        SawContiguousAnchor = true;
-                    }
-
+                    EmitAnchor(anchor.Anchor, anchor.MatchMultiline);
                     break;
                 case Utf8SliceNode.BoundaryNode boundary:
                     var wordTable = 0;
