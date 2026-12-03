@@ -954,16 +954,11 @@ internal static partial class Utf8SliceRunner
         return new(found, found ? outcome.EndIndex : -1, outcome.Breach);
     }
 
-    internal static (ulong Mask, int Anchor) FindTerminalRepeatsWithoutRewind(Utf8SliceProgram program, Utf8ConstructionBudget budget)
+    internal static (ulong Mask, int Anchor) FindTerminalRepeatsWithoutRewind(
+        Utf8SliceProgram program, int end, bool wordBoundary, Utf8ConstructionBudget budget)
     {
         var code = program.Instructions.AsSpan();
-        if (code.Length < 6 || code[^1].Kind != Utf8SliceInstructionKind.Accept) return default;
-        var end = Utf8SliceProgram.FindLastBeforeCaptureEnds(code[..^1]);
-        if (end < 0) return default;
         var terminal = code[end];
-        var wordBoundary = terminal is
-            { Kind: Utf8SliceInstructionKind.Boundary, A: 1, B: (int)Utf8SliceWordKind.Unicode, C: 0 };
-        if (!wordBoundary && !Utf8SliceProgram.IsAbsoluteEndConstraint(terminal)) return default;
         var equivalent = !wordBoundary && program.RepeatCount >= 3
             ? FindEquivalentTerminalRepeat(program, code, end, budget) : -1;
         var rewindFree = equivalent >= 0 ? 1UL << (end - equivalent) : 0;

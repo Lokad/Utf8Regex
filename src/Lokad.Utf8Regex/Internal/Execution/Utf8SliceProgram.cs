@@ -695,8 +695,24 @@ internal sealed class Utf8SliceProgram
         GroupNames = groupNames;
         RequiresUnicodeWordBoundary = requiresUnicodeWordBoundary;
         RequiresUnicodeShorthand = requiresUnicodeShorthand;
-        if (!rightToLeft && !isNonBacktracking && repeatCount != 0)
-            TerminalRepeatsWithoutRewind = Utf8SliceRunner.FindTerminalRepeatsWithoutRewind(this, budget);
+        var forwardBacktracking = !rightToLeft && !isNonBacktracking;
+        var hasAccept = instructions.Length >= 2 && instructions[^1].Kind == Utf8SliceInstructionKind.Accept;
+        // An absolute start confines an empty match to byte zero. A terminal
+        // anchor can then still exclude the last scalar on nonempty extents.
+        var prepareFinalAscii = isRoot && forwardBacktracking && hasAccept && instructions.Length <= 128 &&
+            (!canMatchEmpty || instructions[0] is
+                { Kind: Utf8SliceInstructionKind.Anchor, A: (int)Utf8SliceAnchorKind.Beginning, B: 0 });
+        var prepareTerminalRepeat = forwardBacktracking && hasAccept && repeatCount != 0 && instructions.Length >= 6;
+        var tail = prepareFinalAscii || prepareTerminalRepeat
+            ? FindLastBeforeCaptureEnds(instructions.AsSpan(0, instructions.Length - 1)) : -1;
+        var absoluteEnd = tail >= 0 && IsAbsoluteEndConstraint(instructions[tail]);
+        if (prepareTerminalRepeat && tail >= 0)
+        {
+            var wordBoundary = instructions[tail] is
+                { Kind: Utf8SliceInstructionKind.Boundary, A: 1, B: (int)Utf8SliceWordKind.Unicode, C: 0 };
+            if (absoluteEnd || wordBoundary)
+                TerminalRepeatsWithoutRewind = Utf8SliceRunner.FindTerminalRepeatsWithoutRewind(this, tail, wordBoundary, budget);
+        }
         // An assertion executes at an edge chosen by its parent. It uses the
         // repeat proofs inside RunSegment and never searches for its own origin.
         if (!isRoot) return;
@@ -836,12 +852,12 @@ internal sealed class Utf8SliceProgram
             NonBacktrackingOrderedStartBytes = Utf8SliceRunner.GetOrderedRegularStartBytes(this, budget);
         else if (!rightToLeft && isNonBacktracking && !canMatchEmpty && instructions.Length > 64)
             NonBacktrackingOrderedStartBytes = Utf8SliceRunner.GetWideRegularStartBytes(this, budget);
-        // An absolute start confines an empty match to byte zero. A terminal
-        // anchor can then still exclude the last scalar on nonempty extents.
-        if (!rightToLeft && !isNonBacktracking && (!canMatchEmpty || instructions is
-            [{ Kind: Utf8SliceInstructionKind.Anchor, A: (int)Utf8SliceAnchorKind.Beginning, B: 0 }, ..]))
+        if (prepareFinalAscii &&
+            (absoluteEnd || !canMatchEmpty && LeadingByteCandidate is { FromBranch: true, First: >= 0 and < 128 } &&
+                instructions[^2] is { Kind: Utf8SliceInstructionKind.Literal, B: 0, A: >= 0 and < 128 }))
         {
-            RequiredFinalAscii = FindRequiredFinalAscii(budget, out var unanchoredByte);
+            RequiredFinalAscii = FindRequiredFinalAscii(
+                absoluteEnd ? tail : instructions.Length - 1, !absoluteEnd, budget, out var unanchoredByte);
             RequiredUnanchoredFinalByte = unanchoredByte;
         }
         if (proofCompilation == Utf8BoundedProgramEmitter.Compilation.TieredBranches && !HasCaptureFreeAsciiBranch)
@@ -1290,19 +1306,10 @@ internal sealed class Utf8SliceProgram
     }
 
     private (Utf8SliceAnchorKind End, Utf8SearchAsciiSet Ascii) FindRequiredFinalAscii(
-        Utf8ConstructionBudget budget, out byte? unanchoredByte)
+        int end, bool unanchored, Utf8ConstructionBudget budget, out byte? unanchoredByte)
     {
         unanchoredByte = null;
         var code = Instructions.AsSpan();
-        if (code.Length is < 2 or > 128 || code[^1].Kind != Utf8SliceInstructionKind.Accept) return default;
-        var end = FindTerminalEnd(code[..^1]);
-        var unanchored = end < 0;
-        if (unanchored)
-        {
-            if (CanMatchEmpty || LeadingByteCandidate is not { FromBranch: true, First: >= 0 and < 128 } ||
-                code[^2] is not { Kind: Utf8SliceInstructionKind.Literal, B: 0, A: >= 0 and < 128 }) return default;
-            end = code.Length - 1;
-        }
 
         // An atom can provide the final scalar if its continuation can reach
         // the anchor or Accept without consuming. A required scalar repeat
