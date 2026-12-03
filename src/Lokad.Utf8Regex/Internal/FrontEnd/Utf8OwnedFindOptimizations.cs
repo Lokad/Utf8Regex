@@ -234,12 +234,12 @@ internal static class Utf8OwnedFindOptimizations
     // fixed-byte certificate only when the upper bound is known and unsaturated.
     private static ByteWidth MeasureAtomWidth(Utf8TreeNode node)
     {
-        var budget = Utf8ConstructionScope.CurrentBudget;
         switch (node.Kind)
         {
             case Utf8TreeNodeKind.One:
                 return ComputeScalarByteWidth(node.Ch, node.MatchCaseInsensitive, node.Options);
             case Utf8TreeNodeKind.Multi:
+                var budget = Utf8ConstructionScope.CurrentBudget;
                 if (node.LiteralUtf8 is { } bytes)
                 {
                     if (!node.MatchCaseInsensitive)
@@ -314,11 +314,11 @@ internal static class Utf8OwnedFindOptimizations
         }
         static ByteWidth Class(Utf8TreeNode node)
         {
-            var owner = Utf8ConstructionScope.CurrentBudget;
             if (node.ScalarClass is not { } scalarClass) return new(0, null);
             var data = scalarClass.Data;
             var ranges = data[1]; var categories = data[2];
             if (data.Length != 3 + ranges + categories || data[0] != 0 || categories != 0) return new(1, 4);
+            var owner = Utf8ConstructionScope.CurrentBudget;
             var minimum = 4; var maximum = 0;
             for (var index = 0; index < ranges; index += 2)
             {
