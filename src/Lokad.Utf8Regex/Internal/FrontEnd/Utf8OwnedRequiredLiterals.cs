@@ -27,11 +27,33 @@ internal static class Utf8OwnedRequiredLiterals
 
         internal readonly bool IsKnown => !_unknown;
 
-        internal readonly (Utf8TreeNode? Literal, int Length, bool IsLongestTextLiteral) Result =>
+        internal readonly (Utf8TreeNode? Literal, int Length, bool IsLongestTextLiteral, bool NoLongestText) Result =>
             (_candidate, checked((int)_score), !_needsLongestTextWalk && _candidate is not null &&
-                ReferenceEquals(_candidate, _longestTextLiteral));
+                ReferenceEquals(_candidate, _longestTextLiteral), !_needsLongestTextWalk && _longestTextLiteral is null);
 
-        internal void EnterWrapper() => _needsLongestTextWalk = true;
+        // The text search reads only the root concatenation's direct children.
+        // Captures can supply a required leaf but break a direct text run.
+        internal void ObserveText(Utf8TreeNode node)
+        {
+            if (_needsLongestTextWalk) return;
+            if (node.Kind != Utf8TreeNodeKind.One &&
+                node is not { Kind: Utf8TreeNodeKind.Multi, HasLiteralText: true })
+            {
+                if (node.Kind != Utf8TreeNodeKind.Empty) _inTextRun = false;
+                return;
+            }
+            if (node.MatchCaseInsensitive || _inTextRun)
+            {
+                _needsLongestTextWalk = true;
+                return;
+            }
+            var length = node.Kind == Utf8TreeNodeKind.One ? 1 : node.LiteralText.Length;
+            _inTextRun = length != 0;
+            // Independent runs keep the first spelling on ties.
+            if (length <= _longestTextLength) return;
+            _longestTextLiteral = node;
+            _longestTextLength = length;
+        }
 
         internal void Observe(Utf8TreeNode node, Utf8OwnedFindOptimizations.ByteWidth width, Utf8ConstructionBudget budget)
         {
@@ -41,7 +63,6 @@ internal static class Utf8OwnedRequiredLiterals
         private bool TryObserve(Utf8TreeNode node, Utf8OwnedFindOptimizations.ByteWidth width,
             Utf8ConstructionBudget budget)
         {
-            _needsLongestTextWalk |= node.ChildCount != 0;
             while (node is { Kind: Utf8TreeNodeKind.Capture or Utf8TreeNodeKind.Group, ChildCount: 1 })
                 node = node.Child(0);
             if (node.Kind == Utf8TreeNodeKind.Alternate)
@@ -61,35 +82,11 @@ internal static class Utf8OwnedRequiredLiterals
             if (node.Kind is Utf8TreeNodeKind.One or Utf8TreeNodeKind.Multi)
             {
                 if (node.MatchCaseInsensitive) return false;
-                if (!_needsLongestTextWalk)
-                {
-                    if (HasLiteralText(node))
-                    {
-                        var length = node.Kind == Utf8TreeNodeKind.One ? 1 : node.LiteralText.Length;
-                        // A longer run can join leaves through Empty nodes.
-                        // Independent runs keep the first spelling on ties.
-                        if (length != 0)
-                        {
-                            _needsLongestTextWalk = _inTextRun;
-                            _inTextRun = true;
-                            if (length > _longestTextLength)
-                            {
-                                _longestTextLiteral = node;
-                                _longestTextLength = length;
-                            }
-                        }
-                    }
-                    else _inTextRun = false;
-                }
                 if (!width.IsFixed || width.Minimum <= 0) return true;
                 var ascii = SingleAsciiByte(node, width.Minimum);
                 if (PreferScore(width.Minimum, ascii, ref _score, ref _ascii)) _candidate = node;
             }
-            else if (node.Kind != Utf8TreeNodeKind.Empty)
-            {
-                _inTextRun = false;
-                if (IsResettingAtom(node)) Reset();
-            }
+            else if (IsResettingAtom(node)) Reset();
             return true;
         }
 
@@ -99,7 +96,6 @@ internal static class Utf8OwnedRequiredLiterals
             // atom, even if a previous compound needed its own traversal.
             if (!IsResettingAtom(node)) return false;
             Reset();
-            _needsLongestTextWalk = true;
             return true;
         }
 
@@ -113,9 +109,6 @@ internal static class Utf8OwnedRequiredLiterals
             _score = 0;
             _ascii = null;
         }
-
-        private static bool HasLiteralText(Utf8TreeNode node) =>
-            node.Kind == Utf8TreeNodeKind.One || node is { Kind: Utf8TreeNodeKind.Multi, HasLiteralText: true };
     }
 
     internal static (byte[]? Literal, byte[][]? Alternatives) MaterializeSelection(Utf8TreeNode? node,

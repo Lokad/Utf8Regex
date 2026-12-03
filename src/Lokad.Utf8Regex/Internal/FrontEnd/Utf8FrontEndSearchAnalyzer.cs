@@ -24,7 +24,8 @@ internal static class Utf8FrontEndSearchAnalyzer
 
     internal static Utf8SearchFacts AnalyzeTree(Utf8OwnedRegexTree tree, RegexOptions options, Utf8ConstructionBudget budget,
         Utf8OwnedFindOptimizations.ByteWidth width, (Utf8TreeNode Node, int Distance)? fixedLiteral,
-        (Utf8TreeNode? Literal, int Length, bool IsLongestTextLiteral)? requiredLeaf = null, Utf8SliceProgram? program = null)
+        (Utf8TreeNode? Literal, int Length, bool IsLongestTextLiteral, bool NoLongestText)? requiredLeaf = null,
+        Utf8SliceProgram? program = null)
     {
         var root = tree.Root;
         var invariantIgnoreCase = UsesInvariantIgnoreCase(options);
@@ -80,7 +81,7 @@ internal static class Utf8FrontEndSearchAnalyzer
                 // search would select. Borrow its admitted literal bytes.
                 candidate = IsAscii(longestLiteral, budget) ? longestLiteral : [];
             }
-            else
+            else if (requiredLeaf is not { NoLongestText: true })
                 candidate = PrepareAsciiLiteral(Utf8OwnedFindOptimizations.TryExtractLongestLiteral(root, budget), requiredLiteral, budget);
         }
         if (candidate.Length != 0)

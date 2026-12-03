@@ -17,6 +17,8 @@ public sealed class Utf8OwnedRequiredLiteralsTests
     [InlineData(@"\b\w+ly\b", true)]
     [InlineData(@"\s[a-zA-Z]{0,12}ing\s", true)]
     [InlineData(@"\s([a-zA-Z]{0,12}ing)\s", true)]
+    [InlineData(@"\s([a-zA-Z]{0,12}ing)\swords", true)]
+    [InlineData(@"\b(?:\d{1,3}\.){3}\d{1,3}\b", true)]
     [InlineData(@"longer(\s{2}later)\w", true)]
     [InlineData(@"\sΩ😀\s", true)]
     [InlineData(@"Ω😀\s+text", true)]
@@ -37,6 +39,8 @@ public sealed class Utf8OwnedRequiredLiteralsTests
             var facts = new Utf8OwnedFindOptimizations.ByteFacts(selectFixedLiteral: true);
             Assert.NotNull(Utf8SliceParser.TryParse(options, tree, ref facts, budget: construction.Budget));
             Assert.Equal(selectsDuringEmission, facts.RequiredLiteral.HasValue);
+            if (facts.RequiredLiteral is { NoLongestText: true })
+                Assert.Null(Utf8OwnedFindOptimizations.TryExtractLongestLiteral(tree.Root));
             var selected = Utf8FrontEndSearchAnalyzer.AnalyzeTree(tree, options, construction.Budget,
                 facts.Width, facts.FixedLiteral, facts.RequiredLiteral);
             var staged = Utf8FrontEndSearchAnalyzer.AnalyzeTree(tree, options, construction.Budget,

@@ -2151,7 +2151,6 @@ internal static class Utf8SliceLowerer
                     // parent sees. Score them in this traversal's original order.
                     var observeChildren = observeRequired && child.Kind is (Utf8TreeNodeKind.Capture or
                         Utf8TreeNodeKind.Group or Utf8TreeNodeKind.Concatenate) && child.ChildCount != 0;
-                    if (observeChildren) requiredLiteral.EnterWrapper();
                     if (!EmitOwnedNode(child, catalog, arena, depth + 1, ref byteFacts, ref requiredLiteral, observeChildren,
                         out var childWidth, out var childEmpty))
                         return false;
@@ -2160,7 +2159,11 @@ internal static class Utf8SliceLowerer
                     if (measureWidth)
                     {
                         width.AddChild(node.Kind, index + 1, childWidth);
-                        if (observeRequired && !observeChildren) requiredLiteral.Observe(child, childWidth, Budget);
+                        if (observeRequired)
+                        {
+                            if (depth == 0) requiredLiteral.ObserveText(child);
+                            if (!observeChildren) requiredLiteral.Observe(child, childWidth, Budget);
+                        }
                     }
                 }
                 FinishAlternation(jump);
