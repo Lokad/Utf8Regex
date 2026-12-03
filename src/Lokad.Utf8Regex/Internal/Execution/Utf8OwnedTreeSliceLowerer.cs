@@ -312,6 +312,7 @@ internal static class Utf8OwnedTreeSliceLowerer
         var previousNegatedRepeat = false;
         var countMasks = depth == 4 && node.Kind == Utf8TreeNodeKind.Concatenate && node.ChildCount >= 3;
         Utf8ScalarClass previousAscii = default;
+        object? earlierAscii = null;
         for (var index = 0; index < node.ChildCount; index++)
         {
             var child = node.Child(index);
@@ -328,9 +329,14 @@ internal static class Utf8OwnedTreeSliceLowerer
             if (countMasks && child is { Kind: Utf8TreeNodeKind.Set or Utf8TreeNodeKind.Setloop or Utf8TreeNodeKind.Setlazy,
                     MatchCaseInsensitive: false, ScalarClass: { } ascii } && MayProjectMask(ascii.Data))
             {
-                // Repeated definitions can share the emitter's last table.
-                if (!ascii.Data.SequenceEqual(previousAscii.Data)) setMasks++;
-                previousAscii = ascii;
+                // Two shared immutable definitions can alternate without
+                // growing the table. Adjacent projected masks can also agree.
+                if (!ReferenceEquals(ascii.Payload, earlierAscii) && !ascii.Data.SequenceEqual(previousAscii.Data))
+                {
+                    setMasks++;
+                    earlierAscii = previousAscii.Payload;
+                    previousAscii = ascii;
+                }
             }
         }
         return true;
@@ -341,7 +347,7 @@ internal static class Utf8OwnedTreeSliceLowerer
         static bool MayProjectMask(ReadOnlySpan<int> data)
         {
             if (data is [0, > 0 and <= 16, 0, .., <= 128]) return true;
-            if (data is not [0, > 0 and <= 16, 1 or 10, ..] ||
+            if (data is not [0, >= 0 and <= 16, 1 or 10, ..] ||
                 data.Length != 3 + data[1] + data[2] || (data[1] & 1) != 0 || data[2 + data[1]] > 128)
                 return false;
             // Decimal and whitespace have individual tags. The word predicate
