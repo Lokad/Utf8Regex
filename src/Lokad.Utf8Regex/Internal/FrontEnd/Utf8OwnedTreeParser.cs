@@ -882,7 +882,21 @@ internal static class Utf8OwnedTreeParser
             return true;
         }
 
-        static bool DecodeEscape(ref ParserState state, out int value)
+        static int DecodeSimpleEscape(char escaped, bool inClass) => escaped switch
+        {
+            'a' => '\a',
+            'b' when inClass => '\b',
+            'e' => 27,
+            'f' => '\f',
+            'n' => '\n',
+            'r' => '\r',
+            't' => '\t',
+            'v' => '\v',
+            '.' or '$' or '^' or '{' or '}' or '[' or ']' or '(' or ')' or '|' or '*' or '+' or '?' or '\\' or '-' => escaped,
+            _ => -1,
+        };
+
+        static bool DecodeEscape(ref ParserState state, out int value, bool inClass = false)
         {
             value = '\0';
             state.Position++;
@@ -892,36 +906,15 @@ internal static class Utf8OwnedTreeParser
             }
 
             var escaped = state.Pattern[state.Position];
+            var simple = DecodeSimpleEscape(escaped, inClass);
+            if (simple >= 0)
+            {
+                value = simple;
+                state.Position++;
+                return true;
+            }
             switch (escaped)
             {
-                case 'a':
-                    value = '\a';
-                    state.Position++;
-                    return true;
-                case 'e':
-                    value = (char)27;
-                    state.Position++;
-                    return true;
-                case 'f':
-                    value = '\f';
-                    state.Position++;
-                    return true;
-                case 'n':
-                    value = '\n';
-                    state.Position++;
-                    return true;
-                case 'r':
-                    value = '\r';
-                    state.Position++;
-                    return true;
-                case 't':
-                    value = '\t';
-                    state.Position++;
-                    return true;
-                case 'v':
-                    value = '\v';
-                    state.Position++;
-                    return true;
                 case 'c':
                     state.Position++;
                     if (state.AtEnd)
@@ -978,23 +971,6 @@ internal static class Utf8OwnedTreeParser
                     }
 
                     value = (char)octal;
-                    state.Position++;
-                    return true;
-                case '.':
-                case '$':
-                case '^':
-                case '{':
-                case '}':
-                case '[':
-                case ']':
-                case '(':
-                case ')':
-                case '|':
-                case '*':
-                case '+':
-                case '?':
-                case '\\':
-                    value = escaped;
                     state.Position++;
                     return true;
                 default:
@@ -1149,25 +1125,20 @@ internal static class Utf8OwnedTreeParser
                     if (low == '\\')
                     {
                         if (cursor >= pattern.Length) return null;
+                        var escaped = pattern[cursor++];
                         if (predicates.IsEmpty && (state.Options & RegexOptions.ECMAScript) == 0 &&
-                            Utf8ScalarClass.GetUnicodeShorthand(pattern[cursor]) is { } shorthand)
+                            Utf8ScalarClass.GetUnicodeShorthand(escaped) is { } shorthand)
                         {
                             predicates = shorthand.Data[3..];
-                            cursor++;
                             continue;
                         }
 
                         // The remaining candidates are two-unit literal escapes.
                         // Other set escapes and encoded ranges stay with the
                         // general scanner and its diagnostics.
-                        if (pattern[cursor] is not ('a' or 'b' or 'e' or 'f' or 'n' or 'r' or 't' or 'v' or
-                                '.' or '[' or ']' or '-' or '+' or '^' or '\\'))
-                            return null;
-                        var probe = state;
-                        probe.Position = cursor - 1;
-                        if (!DecodeClassEscape(ref probe, out low, out _)) return null;
+                        low = DecodeSimpleEscape(escaped, inClass: true);
+                        if (low < 0) return null;
                         high = low;
-                        cursor = probe.Position;
                         if (pattern.Length - cursor >= 2 && pattern[cursor] == '-' && pattern[cursor + 1] != ']')
                             return null;
                     }
@@ -1529,36 +1500,9 @@ internal static class Utf8OwnedTreeParser
                 canStartRange = true;
                 return true;
             }
-            if (state.Position + 1 < state.Pattern.Length)
-            {
-                var letter = state.Pattern[state.Position + 1];
-                if (letter == 'b')
-                {
-                    value = (char)8;
-                    state.Position += 2;
-                    canStartRange = true;
-                    return true;
-                }
-                // Anchor escapes (A, B, G, Z, z) are BCL-invalid inside a
-                // character class: DecodeEscape rejects those letters and
-                // the owned parser reports the construction failure.
-                if (letter == '-')
-                {
-                    value = '-';
-                    state.Position += 2;
-                    canStartRange = false;
-                    return true;
-                }
-
-                // Decoded literal scalars can start ranges, including escaped
-                // punctuation. Escaped '-' keeps its literal-member rule above.
-                canStartRange = true;
-            }
-            if (!DecodeEscape(ref state, out value))
-            {
-                return false;
-            }
-            return true;
+            // Escaped '-' stays literal. Other decoded scalars can start ranges.
+            canStartRange = state.Position + 1 < state.Pattern.Length && state.Pattern[state.Position + 1] != '-';
+            return DecodeEscape(ref state, out value, inClass: true);
         }
 
         static Utf8TreeNode CreateDotNode(RegexOptions options)
