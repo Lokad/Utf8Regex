@@ -203,6 +203,13 @@ internal static partial class Utf8SliceRunner
         Utf8SliceProgram program, Utf8ConstructionBudget budget)
     {
         var code = program.Instructions.AsSpan();
+        if (code is [
+            { Kind: Utf8SliceInstructionKind.Literal, B: 0, A: >= 0 and < 128, IsLiteralChoice: false } head,
+            { Kind: Utf8SliceInstructionKind.Literal, B: 0, A: >= 0 and < 128 } next, ..])
+        {
+            budget.Checkpoint();
+            return (head.A, (byte)head.A, next.A, (byte)next.A, 0, false, false);
+        }
         var index = 0;
         while (index < code.Length && index < 64)
         {

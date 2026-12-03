@@ -767,7 +767,8 @@ internal sealed class Utf8SliceProgram
                     LeadingByteCandidate = Utf8SliceRunner.FindLeadingByteCandidate(this, budget);
             }
         }
-        if (!rightToLeft && !isNonBacktracking && !ignoreCase && !hasContiguousAnchor && repeatCount != 0)
+        if (!rightToLeft && !isNonBacktracking && !ignoreCase && !hasContiguousAnchor && repeatCount != 0 &&
+            instructions[0].Kind != Utf8SliceInstructionKind.Literal)
         {
             // The class/delimiter shape is independent of the subject and its
             // search plan. Charge for the bounded inspection before it starts.
