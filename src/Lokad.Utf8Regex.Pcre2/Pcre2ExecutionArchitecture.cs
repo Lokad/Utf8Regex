@@ -369,11 +369,13 @@ internal readonly struct Pcre2CandidateSearchProgram
         Pcre2CandidateWindowConstraint windowConstraint,
         int minimumWordRunLength,
         int maximumBranchPrefixLength = 0,
-        bool requiresLeadingWordBoundary = false)
+        bool requiresLeadingWordBoundary = false,
+        PreparedByteSearch leadingBytes = default)
     {
         Kind = kind;
         RequiresLeadingWordBoundary = requiresLeadingWordBoundary;
         Searcher = searcher;
+        LeadingBytes = leadingBytes;
         LeadingRunTokens = leadingRunTokens;
         WindowConstraint = windowConstraint;
         MinimumWordRunLength = minimumWordRunLength;
@@ -385,6 +387,7 @@ internal readonly struct Pcre2CandidateSearchProgram
 
     // Keep searches on the immutable payload instead of returning it by value.
     internal readonly PreparedSearcher Searcher;
+    internal readonly PreparedByteSearch LeadingBytes;
 
     internal Pcre2CharacterToken[] LeadingRunTokens { get; }
 
@@ -394,6 +397,24 @@ internal readonly struct Pcre2CandidateSearchProgram
     internal int MaximumBranchPrefixLength { get; }
 
     internal bool HasValue => Kind != Pcre2CandidateSearchKind.None;
+
+    internal bool TryFindNextOverlappingStart(ReadOnlySpan<byte> input, ref PreparedSearchScanState state, out int index)
+    {
+        if (Kind is not (Pcre2CandidateSearchKind.LeadingAsciiSet or Pcre2CandidateSearchKind.LeadingAsciiSetWithWindow))
+        {
+            var found = Searcher.TryFindNextOverlappingMatch(input, ref state, out var match);
+            index = match.Index;
+            return found;
+        }
+
+        index = -1;
+        var start = state.NextStart;
+        if ((uint)start > (uint)input.Length) return false;
+        var relative = LeadingBytes.IndexOf(input[start..]);
+        if (relative >= 0) index = start + relative;
+        state = new PreparedSearchScanState(index >= 0 ? index + 1 : input.Length, default);
+        return index >= 0;
+    }
 
     internal static Pcre2CandidateSearchProgram FromBranchLeadingLiterals(PreparedSearcher searcher, int maximumPrefixLength) =>
         new(
@@ -421,10 +442,11 @@ internal readonly struct Pcre2CandidateSearchProgram
             windowConstraint.HasValue
                 ? Pcre2CandidateSearchKind.LeadingAsciiSetWithWindow
                 : Pcre2CandidateSearchKind.LeadingAsciiSet,
-            new PreparedSearcher(PreparedByteSearch.Create(values)),
+            default,
             [],
             windowConstraint,
-            0);
+            0,
+            leadingBytes: PreparedByteSearch.Create(values));
 
     internal static Pcre2CandidateSearchProgram FromBoundedLiteralWindow(
         Pcre2CandidateWindowConstraint windowConstraint, bool requiresLeadingWordBoundary) =>

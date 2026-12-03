@@ -619,8 +619,7 @@ internal static class Pcre2BacktrackingRunner
             }
             else
             {
-                if (!candidateSearch.Searcher.TryFindNextOverlappingMatch(input, ref state, out var preparedCandidate)) break;
-                literalStart = preparedCandidate.Index;
+                if (!candidateSearch.TryFindNextOverlappingStart(input, ref state, out literalStart)) break;
             }
             if (candidateSearch.Kind is Pcre2CandidateSearchKind.BranchLeadingLiterals or
                 Pcre2CandidateSearchKind.LeadingAsciiSet or

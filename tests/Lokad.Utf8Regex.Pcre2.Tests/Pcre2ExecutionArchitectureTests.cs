@@ -2,12 +2,26 @@ using System.Runtime.CompilerServices;
 using System.Text;
 using Lokad.Utf8Regex.Internal.Execution;
 using Lokad.Utf8Regex.Internal.Input;
+using Lokad.Utf8Regex.Internal.Search;
 using Lokad.Utf8Regex.Pcre2;
 
 namespace Lokad.Utf8Regex.Pcre2.Tests;
 
 public sealed class Pcre2ExecutionArchitectureTests
 {
+    [Fact]
+    public void LeadingByteCandidatesCanResumeFromANonzeroStart()
+    {
+        var plan = Pcre2CandidateSearchProgram.FromLeadingAsciiSet("012"u8.ToArray(), default);
+        var state = new PreparedSearchScanState(2, default);
+
+        Assert.True(plan.TryFindNextOverlappingStart("0x1y2"u8, ref state, out var first));
+        Assert.Equal(2, first);
+        Assert.True(plan.TryFindNextOverlappingStart("0x1y2"u8, ref state, out var second));
+        Assert.Equal(4, second);
+        Assert.False(plan.TryFindNextOverlappingStart("0x1y2"u8, ref state, out _));
+    }
+
     [Fact]
     public void DefaultValueEnumeratorStaysEmptyAcrossCopiesAndRepeatedAdvances()
     {

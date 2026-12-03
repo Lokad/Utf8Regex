@@ -15,12 +15,11 @@ public sealed class Utf8StructuralInvocationTests
         1 => new(new PreparedSubstringSearch("TARGET"u8.ToArray(), true), true),
         2 => new(new PreparedMultiLiteralSearch(["target"u8.ToArray(), "needle"u8.ToArray(), "absent"u8.ToArray()], false)),
         3 => new(new PreparedMultiLiteralSearch(["TARGET"u8.ToArray(), "NEEDLE"u8.ToArray()], true)),
-        4 => new(PreparedByteSearch.Create((byte)'t', (byte)'n')),
         _ => throw new ArgumentOutOfRangeException(nameof(kind)) };
 
     public static IEnumerable<object[]> SearchCases()
     {
-        foreach (var kind in Enumerable.Range(0, 5))
+        foreach (var kind in Enumerable.Range(0, 4))
         foreach (var offset in new[] { 2047, 2048, 2049 })
         foreach (var reverse in new[] { false, true }) yield return [kind, offset, reverse];
     }
@@ -65,7 +64,6 @@ public sealed class Utf8StructuralInvocationTests
     [Theory]
     [InlineData(0)]
     [InlineData(2)]
-    [InlineData(4)]
     public void BoundedPreparedSearchDenialLeavesCoordinatesUnpublished(int kind)
     {
         using var checkpointObservation = global::Lokad.Utf8Regex.Internal.Diagnostics.Utf8SearchDiagnosticsSession.Start();

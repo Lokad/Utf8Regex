@@ -94,29 +94,6 @@ internal readonly partial struct PreparedSearcher
                 if (reverse ? position == start : position == end) break;
             }
         }
-        else if (Kind == PreparedSearcherKind.ByteSet)
-        {
-            length = 1;
-            var low = start;
-            var high = end - length;
-            while (low <= high)
-            {
-                breach = invocation.CheckInput();
-                if (breach != Utf8ExecutionLimitKind.None) return breach;
-                var count = Math.Min(2048, high - low + 1);
-                var blockStart = reverse ? high - count + 1 : low;
-                var block = input.Slice(blockStart, count);
-                var relative = reverse ? ByteSearch.LastIndexOf(block) : ByteSearch.IndexOf(block);
-                if (relative < 0)
-                {
-                    if (reverse) high -= count;
-                    else low += count;
-                    continue;
-                }
-                candidate = blockStart + relative;
-                break;
-            }
-        }
         breach = invocation.CheckInput();
         if (breach != Utf8ExecutionLimitKind.None) return breach;
         invocation.Budget.ThrowIfCancellationRequested();

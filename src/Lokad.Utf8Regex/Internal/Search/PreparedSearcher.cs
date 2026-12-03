@@ -6,7 +6,6 @@ internal enum PreparedSearcherKind : byte
     ExactLiteral = 1,
     IgnoreCaseLiteral = 2,
     MultiLiteral = 3,
-    ByteSet = 4,
 }
 
 internal readonly partial struct PreparedSearcher
@@ -33,17 +32,9 @@ internal readonly partial struct PreparedSearcher
         scope?.Complete();
     }
 
-    public PreparedSearcher(PreparedByteSearch byteSearch)
-    {
-        ByteSearch = byteSearch;
-        Kind = PreparedSearcherKind.ByteSet;
-    }
-
     internal PreparedSubstringSearch LiteralSearch { get; }
     internal byte[][]? ExactMultiLiterals => Kind == PreparedSearcherKind.MultiLiteral &&
         MultiLiteralSearch.Kind != PreparedMultiLiteralKind.AsciiIgnoreCase ? MultiLiteralSearch.Literals : null;
-
-    private PreparedByteSearch ByteSearch { get; }
 
     internal ref readonly PreparedMultiLiteralSearch MultiLiteralSearch
     {
@@ -64,7 +55,6 @@ internal readonly partial struct PreparedSearcher
         {
             PreparedSearcherKind.ExactLiteral or PreparedSearcherKind.IgnoreCaseLiteral => LiteralSearch.IndexOf(input),
             PreparedSearcherKind.MultiLiteral => MultiLiteralSearch.IndexOf(input),
-            PreparedSearcherKind.ByteSet => ByteSearch.IndexOf(input),
             _ => -1,
         };
     }
@@ -179,19 +169,6 @@ internal readonly partial struct PreparedSearcher
                 state = new PreparedSearchScanState(match.Index + 1, default);
                 return true;
 
-            case PreparedSearcherKind.ByteSet:
-                var byteRelative = ByteSearch.IndexOf(input[state.NextStart..]);
-                if (byteRelative < 0)
-                {
-                    state = new PreparedSearchScanState(input.Length, default);
-                    return false;
-                }
-
-                var byteIndex = state.NextStart + byteRelative;
-                match = new PreparedSearchMatch(byteIndex, 1, 0);
-                state = new PreparedSearchScanState(byteIndex + 1, default);
-                return true;
-
             default:
                 return false;
         }
@@ -234,7 +211,6 @@ internal readonly partial struct PreparedSearcher
         {
             PreparedSearcherKind.ExactLiteral or PreparedSearcherKind.IgnoreCaseLiteral => LiteralSearch.LastIndexOf(input),
             PreparedSearcherKind.MultiLiteral => MultiLiteralSearch.LastIndexOf(input),
-            PreparedSearcherKind.ByteSet => ByteSearch.LastIndexOf(input),
             _ => -1,
         };
     }
@@ -269,15 +245,6 @@ internal readonly partial struct PreparedSearcher
 
             case PreparedSearcherKind.MultiLiteral:
                 return MultiLiteralSearch.TryGetMatchedLiteralLength(input, index, out matchedLength);
-
-            case PreparedSearcherKind.ByteSet:
-                if ((uint)index < (uint)input.Length)
-                {
-                    matchedLength = 1;
-                    return true;
-                }
-
-                return false;
 
             default:
                 return false;

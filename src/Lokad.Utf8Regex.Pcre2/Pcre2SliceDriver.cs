@@ -207,12 +207,42 @@ internal static class Pcre2SliceDriver
             candidates.Kind is not (Pcre2CandidateSearchKind.LeadingAsciiSet or
                 Pcre2CandidateSearchKind.LeadingRunThenLiteral)) return false;
 
-        var breach = candidates.Searcher.TryFindMatch(input, start, input.Length,
-            false, ref invocation, out var hit, out var found);
-        ThrowIfSliceBreached(breach);
-        if (found && candidates.Kind == Pcre2CandidateSearchKind.LeadingAsciiSet)
-            firstAsciiStart = hit.Index;
+        if (candidates.Kind == Pcre2CandidateSearchKind.LeadingAsciiSet)
+        {
+            ThrowIfSliceBreached(TryFindLeadingAsciiByte(candidates.LeadingBytes, input, start, ref invocation, out firstAsciiStart));
+            return firstAsciiStart < 0;
+        }
+
+        ThrowIfSliceBreached(candidates.Searcher.TryFindMatch(input, start, input.Length,
+            false, ref invocation, out _, out var found));
         return !found;
+    }
+
+    private static Utf8ExecutionLimitKind TryFindLeadingAsciiByte(in PreparedByteSearch bytes,
+        ReadOnlySpan<byte> input, int start, scoped ref Utf8SliceInvocation invocation, out int index)
+    {
+        index = -1;
+        ArgumentOutOfRangeException.ThrowIfNegative(start);
+        ArgumentOutOfRangeException.ThrowIfGreaterThan(start, input.Length);
+        var breach = invocation.CheckBoundedProgress();
+        if (breach != Utf8ExecutionLimitKind.None) return breach;
+        for (var offset = start; offset < input.Length;)
+        {
+            breach = invocation.CheckInput();
+            if (breach != Utf8ExecutionLimitKind.None) return breach;
+            var count = Math.Min(2048, input.Length - offset);
+            var relative = bytes.IndexOf(input.Slice(offset, count));
+            if (relative >= 0)
+            {
+                index = offset + relative;
+                break;
+            }
+            offset += count;
+        }
+        breach = invocation.CheckInput();
+        if (breach != Utf8ExecutionLimitKind.None) return breach;
+        invocation.Budget.ThrowIfCancellationRequested();
+        return Utf8ExecutionLimitKind.None;
     }
 
     internal static Pcre2CharacterMatch FindFirst(

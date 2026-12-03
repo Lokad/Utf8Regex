@@ -84,8 +84,8 @@ public sealed class Pcre2ConstructionAdmissionTests
         owner.Budget.ReleaseArray(parent, false);
         var program = Pcre2CandidateSearchProgram.FromLeadingAsciiSet(new byte[] { 64, 127 }, default);
         Assert.Equal(48ul, owner.Budget.ReservedBytes);
-        Assert.Equal(1, program.Searcher.FindFirst(new byte[] { 128, 64, 255 }));
-        Assert.Equal(-1, program.Searcher.FindFirst(new byte[] { 128, 255 }));
+        Assert.Equal(1, program.LeadingBytes.IndexOf(new byte[] { 128, 64, 255 }));
+        Assert.Equal(-1, program.LeadingBytes.IndexOf(new byte[] { 128, 255 }));
     }
 
     [Fact]
