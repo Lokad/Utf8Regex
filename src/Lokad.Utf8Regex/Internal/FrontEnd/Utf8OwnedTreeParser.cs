@@ -639,10 +639,12 @@ internal static class Utf8OwnedTreeParser
             if (frame.SecondNode is { } second)
             {
                 var first = frame.FirstNode!;
-                // Publish a finished array only when no child can be merged
-                // or pruned, as required by FinalizeTree's array path.
+                // A fixed pair needs no growable builder when finalization
+                // can rewrite its children without changing their extent.
                 if (IsSurvivingSetRepeat(first) && IsMergeableLiteral(second) ||
-                    IsSurvivingSetRepeat(second) && IsMergeableLiteral(first))
+                    IsSurvivingSetRepeat(second) && IsMergeableLiteral(first) ||
+                    !state.HasNumericFixups && KeepsPairSlot(first) && KeepsPairSlot(second) &&
+                    !(IsMergeableLiteral(first) && IsMergeableLiteral(second)))
                 {
                     var pair = state.Storage.Allocate<Utf8TreeNode>(2);
                     pair[0] = first;
@@ -660,6 +662,9 @@ internal static class Utf8OwnedTreeParser
 
             static bool IsSurvivingSetRepeat(Utf8TreeNode node) =>
                 node is { Kind: Utf8TreeNodeKind.Setloop or Utf8TreeNodeKind.Setlazy, N: > 0 };
+
+            static bool KeepsPairSlot(Utf8TreeNode node) =>
+                node.Kind is not (Utf8TreeNodeKind.Empty or Utf8TreeNodeKind.Concatenate) && !IsDiscardedLoop(node);
         }
 
         static bool AppendNumericReference(ref ParserState state, ref OwnedParseFrame frame, ref OwnedLiteralRun run, char head)
@@ -2599,9 +2604,10 @@ internal static class Utf8OwnedTreeParser
                 budget.Checkpoint();
                 ref var frame = ref FinalizationFrames.Peek(ref frames);
                 var current = frame.Node;
-                // Published concatenations already contain complete terminals.
-                // A short builder can also hold only settled terms.
-                var settledConcat = current is { Kind: Utf8TreeNodeKind.Concatenate, Children: Utf8TreeNode[] };
+                // A fixed pair can still contain a subtree that must be
+                // finalized. The three-term array already contains terminals.
+                var settledConcat = current is { Kind: Utf8TreeNodeKind.Concatenate, Children: Utf8TreeNode[] terms } &&
+                    (terms.Length != 2 || terms is [{ Children: null }, { Children: null }]);
                 if (!settledConcat && frame.NextChild == 0 && current is
                     { Kind: Utf8TreeNodeKind.Concatenate, Children: Utf8ConstructionBuffer<Utf8TreeNode> children } &&
                     IsSettledConcatenation(children.Span))
