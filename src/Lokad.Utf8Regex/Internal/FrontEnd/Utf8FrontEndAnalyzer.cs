@@ -9,8 +9,10 @@ internal static class Utf8FrontEndAnalyzer
     {
         var executionOptions = semanticRegex.ExecutionOptions;
         var features = semanticRegex.RuntimeTree?.Features ?? default;
-        // Flat regular graphs can use the admitted native literal plans.
+        // Native literal plans require a flat graph. A known unbounded repeat
+        // rules out that shape without walking the NonBacktracking tree.
         if ((executionOptions & RegexOptions.NonBacktracking) != 0 &&
+            !features.HasUnboundedRepeat &&
             Lokad.Utf8Regex.Internal.Execution.Utf8SliceParser.IsNonBacktrackingFlatGraph(semanticRegex.RuntimeTree) &&
             Utf8NativeExecutionAnalyzer.TryAnalyze(semanticRegex, features, out var nativeNonBacktracking) &&
             (semanticRegex.RuntimeTree is { UsesIgnoreCase: true } || (executionOptions & RegexOptions.IgnoreCase) != 0) ==
