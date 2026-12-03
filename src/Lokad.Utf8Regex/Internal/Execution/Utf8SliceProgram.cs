@@ -893,6 +893,7 @@ internal sealed class Utf8SliceProgram
         var terminalDotTail = default((int Start, int TrailingBoundary, byte[]? Bytes));
         ulong consumers = 0, accepts = 0;
         var forwardBacktracking = !rightToLeft && !isNonBacktracking;
+        var hasEpsilonAncestors = nonBacktrackingEpsilonAncestors.Length != 0;
         var singleCaptureSlots = isRoot && forwardBacktracking && groupCount is >= 1 and <= 64 &&
             instructions.Length <= 64 && !hasBalancing && !sawLookaround && assertions.Length == 0;
         ulong closedCaptureSlots = 0;
@@ -981,6 +982,15 @@ internal sealed class Utf8SliceProgram
                     break;
                 case Utf8SliceInstructionKind.Literal:
                     hasUnicodePatternAtoms |= instruction.A >= 128;
+                    if (!hasEpsilonAncestors)
+                    {
+                        // ASCII literals add no metadata of their own unless
+                        // the ordered graph needs a leaf at each instruction.
+                        while (pc + 1 < instructions.Length &&
+                            instructions[pc + 1] is { Kind: Utf8SliceInstructionKind.Literal, A: < 128 })
+                            pc++;
+                        continue;
+                    }
                     break;
                 case Utf8SliceInstructionKind.Set:
                 case Utf8SliceInstructionKind.RepeatExit:
@@ -993,7 +1003,7 @@ internal sealed class Utf8SliceProgram
                     singleCaptureSlots = false;
                     break;
             }
-            if (nonBacktrackingEpsilonAncestors.Length == 0) continue;
+            if (!hasEpsilonAncestors) continue;
             var bit = 1UL << pc;
             switch (kind)
             {
