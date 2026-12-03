@@ -1165,6 +1165,27 @@ internal static class Utf8OwnedTreeParser
                 const int rangeStart = 3;
                 const int rangeLimit = rangeStart + maxMembers * 2;
                 var pattern = state.Pattern;
+                if (firstEnd != 0 && pattern.Length - end >= 4 && pattern[end + 1] == '-' && pattern[end + 3] == ']')
+                {
+                    int secondLow = pattern[end];
+                    int secondHigh = pattern[end + 2];
+                    if (IsPlainAsciiInterval(secondLow, secondHigh))
+                    {
+                        var secondEnd = secondHigh + 1;
+                        if (secondLow < firstLow)
+                        {
+                            (firstLow, secondLow) = (secondLow, firstLow);
+                            (firstEnd, secondEnd) = (secondEnd, firstEnd);
+                        }
+                        Utf8ConstructionScope.Checkpoint();
+                        end += 3;
+                        var flag = negated ? 1 : 0;
+                        // Keep adjacent intervals separate, as in the general class builder.
+                        return secondLow < firstEnd
+                            ? Utf8ScalarClass.Create([flag, 2, 0, firstLow, Math.Max(firstEnd, secondEnd)])
+                            : Utf8ScalarClass.Create([flag, 4, 0, firstLow, firstEnd, secondLow, secondEnd]);
+                    }
+                }
                 Span<int> data = stackalloc int[rangeLimit + maxPredicates];
                 ReadOnlySpan<int> predicates = default;
                 var rangeEnd = rangeStart;
