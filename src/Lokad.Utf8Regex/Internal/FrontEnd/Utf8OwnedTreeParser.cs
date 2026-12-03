@@ -322,48 +322,28 @@ internal static class Utf8OwnedTreeParser
 
                     if (character == '\\')
                     {
-                        if (TryAnchorEscape(ref state, out var anchor) && anchor is not null)
+                        var head = state.Position + 1 < state.Pattern.Length ? state.Pattern[state.Position + 1] : '\0';
+                        if (TryTakeEscapedAtom(ref state, head) is { } specialAtom)
                         {
                             FlushRun(state, ref frame, run);
-                            var anchorAtom = anchor;
-                            if (!ParseQuantifier(ref state, ref anchorAtom, out var decayedAnchor))
+                            if (!ParseQuantifier(ref state, ref specialAtom, out var decayedSpecial))
                             {
                                 context.Fail();
                                 return false;
                             }
 
-                            if (decayedAnchor)
+                            if (decayedSpecial)
                             {
                                 OwnedLiteralRun.ForAppend(ref run, state).Append('{');
                             }
 
-                            AddConcatenationChild(state.Storage, ref frame, anchorAtom);
+                            AddConcatenationChild(state.Storage, ref frame, specialAtom);
                             continue;
                         }
 
-                        if (TryTakeShorthandAtom(ref state, out var shorthand) && shorthand is not null)
+                        if (head is >= '1' and <= '9')
                         {
-                            FlushRun(state, ref frame, run);
-                            var shorthandAtom = shorthand;
-                            if (!ParseQuantifier(ref state, ref shorthandAtom, out var decayedShorthand))
-                            {
-                                context.Fail();
-                                return false;
-                            }
-
-                            if (decayedShorthand)
-                            {
-                                OwnedLiteralRun.ForAppend(ref run, state).Append('{');
-                            }
-
-                            AddConcatenationChild(state.Storage, ref frame, shorthandAtom);
-                            continue;
-                        }
-
-
-                        var backrefDigits = TryScanBackrefDigits(ref state, out var knownSlot);
-                        if (backrefDigits is not null || knownSlot != 0)
-                        {
+                            var backrefDigits = ScanBackrefDigits(ref state, head, out var knownSlot);
                             FlushRun(state, ref frame, run);
                             var tentative = Utf8TreeNode.Create(Utf8TreeNodeKind.Backreference, state.Options);
                             tentative.M = knownSlot;
@@ -396,8 +376,7 @@ internal static class Utf8OwnedTreeParser
                             continue;
                         }
 
-                        var backrefName = TryScanNamedBackref(ref state);
-                        if (backrefName is not null)
+                        if (head == 'k' && TryScanNamedBackref(ref state) is { } backrefName)
                         {
                             var referenceEnd = state.Position;
                             FlushRun(state, ref frame, run);
@@ -994,16 +973,10 @@ internal static class Utf8OwnedTreeParser
             }
         }
 
-        static bool TryAnchorEscape(ref ParserState state, out Utf8TreeNode? anchor)
+        static Utf8TreeNode? TryTakeEscapedAtom(ref ParserState state, char head)
         {
-            anchor = null;
-            if (state.Position + 1 >= state.Pattern.Length)
-            {
-                return false;
-            }
-
             Utf8TreeNodeKind kind;
-            switch (state.Pattern[state.Position + 1])
+            switch (head)
             {
                 case 'b':
                     kind = (state.Options & RegexOptions.ECMAScript) != 0 ? Utf8TreeNodeKind.ECMABoundary : Utf8TreeNodeKind.Boundary;
@@ -1023,13 +996,15 @@ internal static class Utf8OwnedTreeParser
                 case 'z':
                     kind = Utf8TreeNodeKind.End;
                     break;
+                case 'd' or 'D' or 's' or 'S' or 'w' or 'W' or 'p' or 'P':
+                    return TryTakeShorthandAtom(ref state, head);
                 default:
-                    return false;
+                    return null;
             }
 
-            anchor = Utf8TreeNode.Create(kind, state.Options);
+            var anchor = Utf8TreeNode.Create(kind, state.Options);
             state.Position += 2;
-            return true;
+            return anchor;
         }
 
         static bool ParseClass(ref ParserState state, out Utf8TreeNode? node)
@@ -1511,13 +1486,9 @@ internal static class Utf8OwnedTreeParser
             return Utf8TreeNode.Create(Utf8TreeNodeKind.Set, options & ~RegexOptions.IgnoreCase, definition);
         }
 
-        static bool TryTakeShorthandAtom(ref ParserState state, out Utf8TreeNode? node)
+        static Utf8TreeNode? TryTakeShorthandAtom(ref ParserState state, char head)
         {
-            node = null;
-            if (state.Position + 1 >= state.Pattern.Length) return false;
-            var head = state.Pattern[state.Position + 1];
             var shorthand = Utf8ScalarClass.GetUnicodeShorthand(head);
-            if (shorthand is null && head is not ('p' or 'P')) return false;
             var ecmaShorthand = shorthand is not null && (state.Options & RegexOptions.ECMAScript) != 0;
             Utf8ScalarClass definition;
             if (shorthand is { } standard && !ecmaShorthand)
@@ -1530,7 +1501,7 @@ internal static class Utf8OwnedTreeParser
                 var budget = Utf8ConstructionScope.CurrentBudget;
                 using var ranges = Utf8ConstructionBuffer<(int Low, int High)>.Create(budget);
                 using var categories = Utf8ConstructionBuffer<int>.Create(budget);
-                if (!TryTakeShorthandMembers(ref state, ranges, categories)) return false;
+                if (!TryTakeShorthandMembers(ref state, ranges, categories)) return null;
                 using var data = Utf8ConstructionBuffer<int>.Create(budget);
                 var endpointCount = checked(ranges.Count * 2);
                 data.EnsureCapacity(checked(3 + endpointCount + categories.Count));
@@ -1540,11 +1511,11 @@ internal static class Utf8OwnedTreeParser
                 data.AddRange(categories.Span);
                 definition = Utf8ScalarClass.Create(data);
             }
-            node = Utf8TreeNode.Create(Utf8TreeNodeKind.Set, state.Options & ~RegexOptions.IgnoreCase, definition);
+            var node = Utf8TreeNode.Create(Utf8TreeNodeKind.Set, state.Options & ~RegexOptions.IgnoreCase, definition);
             // Standalone ECMAScript shorthands keep their fixed scalar set;
             // bracketed unions receive lexical class expansion.
             node.MatchCaseInsensitive = !ecmaShorthand && (state.Options & RegexOptions.IgnoreCase) != 0;
-            return true;
+            return node;
         }
 
         static bool TryTakeShorthandMembers(ref ParserState state,
@@ -1938,20 +1909,9 @@ internal static class Utf8OwnedTreeParser
             return true;
         }
 
-        static string? TryScanBackrefDigits(ref ParserState state, out int knownSlot)
+        static string? ScanBackrefDigits(ref ParserState state, char first, out int knownSlot)
         {
             knownSlot = 0;
-            if (state.Position + 1 >= state.Pattern.Length)
-            {
-                return null;
-            }
-
-            var first = state.Pattern[state.Position + 1];
-            if (first < '1' || first > '9')
-            {
-                return null;
-            }
-
             var end = state.Position + 2;
             while (end < state.Pattern.Length && state.Pattern[end] >= '0' && state.Pattern[end] <= '9')
             {
@@ -1977,7 +1937,7 @@ internal static class Utf8OwnedTreeParser
 
         static string? TryScanNamedBackref(ref ParserState state)
         {
-            if (state.Position + 2 >= state.Pattern.Length || state.Pattern[state.Position + 1] != 'k')
+            if (state.Position + 2 >= state.Pattern.Length)
             {
                 return null;
             }
