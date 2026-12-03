@@ -2142,7 +2142,6 @@ internal static class Utf8SliceLowerer
             out Utf8OwnedFindOptimizations.ByteWidth nodeWidth, out bool empty)
         {
             var measureWidth = byteFacts.Enabled;
-            var width = new Utf8OwnedFindOptimizations.WidthAccumulator(node.Kind);
             nodeWidth = default;
             if (measureWidth) byteFacts.Enter(node, depth);
             if (node.ChildCount == 0 || node.Kind is Utf8TreeNodeKind.Loop or Utf8TreeNodeKind.Lazyloop or
@@ -2165,6 +2164,7 @@ internal static class Utf8SliceLowerer
                 return true;
             }
 
+            var width = new Utf8OwnedFindOptimizations.WidthAccumulator(node.Kind);
             var alternate = node.Kind == Utf8TreeNodeKind.Alternate;
             HasAlternation |= alternate;
             empty = !alternate;
@@ -2188,8 +2188,18 @@ internal static class Utf8SliceLowerer
                     // parent sees. Score them in this traversal's original order.
                     var observeChildren = observeRequired && child.Kind is (Utf8TreeNodeKind.Capture or
                         Utf8TreeNodeKind.Group or Utf8TreeNodeKind.Concatenate) && child.ChildCount != 0;
-                    if (!EmitOwnedNode(child, catalog, arena, depth + 1, ref byteFacts, ref requiredLiteral, observeChildren,
-                        out var childWidth, out var childEmpty))
+                    Utf8OwnedFindOptimizations.ByteWidth childWidth;
+                    bool childEmpty;
+                    if (child.Children is null)
+                    {
+                        // A leaf emits within this frame. Its byte facts still
+                        // occupy the same position in the traversal.
+                        if (measureWidth) byteFacts.Enter(child, depth + 1);
+                        if (!EmitOwnedTerm(child, catalog, arena, measureWidth, out childWidth, out childEmpty)) return false;
+                        if (measureWidth) byteFacts.Observe(child, depth + 1, childWidth);
+                    }
+                    else if (!EmitOwnedNode(child, catalog, arena, depth + 1, ref byteFacts, ref requiredLiteral, observeChildren,
+                        out childWidth, out childEmpty))
                         return false;
                     CloseBranch(fork, ref jump);
                     empty = alternate ? empty || childEmpty : empty && childEmpty;
