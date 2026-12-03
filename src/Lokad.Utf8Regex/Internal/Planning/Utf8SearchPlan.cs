@@ -58,12 +58,18 @@ internal readonly struct Utf8SearchPlan
         {
             BoundaryFamilyCounter = Utf8PackedNibbleLiteralFamilyCountStrategy.CreateBoundaryCounter(boundaryLiterals, budget);
         }
-        // The packed boundary search handles long input. Its remaining routes
-        // need only the exact verifier for priority, short input, and aliases.
-        var multiLiteral = executionKind == NativeExecutionKind.ExactUtf8Literals && BoundaryFamilyCounter is { } boundaryCounter
-            ? PreparedMultiLiteralSearch.PrepareDirectExact(alternateLiteralsUtf8!, boundaryCounter.ExactFamilyFacts, budget)
-            : CreateMultiLiteralSearch(kind, alternateLiteralsUtf8);
-        PreparedSearcher = CreatePreparedSearcher(kind, literalSearch, multiLiteral);
+        PreparedSearcher = kind switch
+        {
+            Utf8SearchKind.ExactAsciiLiteral or Utf8SearchKind.FixedDistanceAsciiLiteral when literalSearch is { } exact
+                => new PreparedSearcher(exact, ignoreCase: false),
+            Utf8SearchKind.AsciiFoldedByteLiteral when literalSearch is { } folded
+                => new PreparedSearcher(folded, ignoreCase: true),
+            Utf8SearchKind.ExactAsciiLiterals or Utf8SearchKind.ExactUtf8Literals or Utf8SearchKind.AsciiFoldedByteLiterals
+                when alternateLiteralsUtf8 is { } family
+                => CreateFamilySearcher(kind, family, executionKind == NativeExecutionKind.ExactUtf8Literals
+                    ? BoundaryFamilyCounter : null, budget),
+            _ => default,
+        };
         ref readonly var multiLiteralSearch = ref PreparedSearcher.MultiLiteralSearch;
         PortfolioKind = DeterminePortfolioKind(kind, PreparedSearcher.Kind, multiLiteralSearch.Kind);
         // A short exact prefilter can share the same prepared needle as
@@ -229,19 +235,18 @@ internal readonly struct Utf8SearchPlan
         return default;
     }
 
-    private static PreparedSearcher CreatePreparedSearcher(
-        Utf8SearchKind kind, PreparedSubstringSearch? literalSearch, PreparedMultiLiteralSearch multiLiteralSearch)
+    private static PreparedSearcher CreateFamilySearcher(
+        Utf8SearchKind kind, byte[][] literals, Utf8PackedNibbleLiteralFamilyCountStrategy? boundaryCounter,
+        Utf8ConstructionBudget budget)
     {
-        return kind switch
-        {
-            Utf8SearchKind.ExactAsciiLiteral or Utf8SearchKind.FixedDistanceAsciiLiteral when literalSearch.HasValue
-                => new PreparedSearcher(literalSearch.Value, ignoreCase: false),
-            Utf8SearchKind.AsciiFoldedByteLiteral when literalSearch.HasValue
-                => new PreparedSearcher(literalSearch.Value, ignoreCase: true),
-            Utf8SearchKind.ExactAsciiLiterals or Utf8SearchKind.ExactUtf8Literals or Utf8SearchKind.AsciiFoldedByteLiterals when multiLiteralSearch.HasValue
-                => new PreparedSearcher(multiLiteralSearch),
-            _ => default,
-        };
+        // Keep the family value off the stack of single-literal and empty
+        // plans. A packed boundary counter only needs the exact verifier.
+        var family = boundaryCounter is not null
+            ? PreparedMultiLiteralSearch.PrepareDirectExact(literals, boundaryCounter.ExactFamilyFacts, budget)
+            : kind == Utf8SearchKind.AsciiFoldedByteLiterals
+                ? new PreparedMultiLiteralSearch(literals, ignoreCase: true)
+                : PreparedMultiLiteralSearch.PrepareWithExactVerifier(literals);
+        return family.HasValue ? new PreparedSearcher(family) : default;
     }
 
     private static Utf8SearchPortfolioKind DeterminePortfolioKind(
@@ -274,19 +279,6 @@ internal readonly struct Utf8SearchPlan
                 when multiLiteralKind == PreparedMultiLiteralKind.AsciiIgnoreCase
                 => Utf8SearchPortfolioKind.AsciiIgnoreCaseFamily,
             _ => Utf8SearchPortfolioKind.None,
-        };
-    }
-
-    private static PreparedMultiLiteralSearch CreateMultiLiteralSearch(
-        Utf8SearchKind kind, byte[][]? alternateLiteralsUtf8)
-    {
-        return kind switch
-        {
-            Utf8SearchKind.ExactAsciiLiterals or Utf8SearchKind.ExactUtf8Literals when alternateLiteralsUtf8 is { Length: > 0 }
-                => PreparedMultiLiteralSearch.PrepareWithExactVerifier(alternateLiteralsUtf8),
-            Utf8SearchKind.AsciiFoldedByteLiterals when alternateLiteralsUtf8 is { Length: > 0 }
-                => new PreparedMultiLiteralSearch(alternateLiteralsUtf8, ignoreCase: true),
-            _ => default,
         };
     }
 
