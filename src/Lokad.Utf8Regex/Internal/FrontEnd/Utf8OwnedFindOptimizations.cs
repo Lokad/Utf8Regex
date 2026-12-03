@@ -11,9 +11,24 @@ using Lokad.Utf8Regex.Internal.Planning;
 // require fixed byte widths rather than the minimum length of a variable prefix.
 internal static class Utf8OwnedFindOptimizations
 {
-    public readonly record struct ByteWidth(int Minimum, int? Maximum)
+    public readonly record struct ByteWidth
     {
-        internal bool IsFixed => Maximum is int maximum && maximum == Minimum;
+        // Complement the upper bound so a zero-initialized width has an
+        // unknown maximum and every valid nonnegative bound still fits.
+        private readonly int _encodedMaximum;
+
+        public ByteWidth(int minimum, int? maximum) : this(minimum, maximum ?? -1) { }
+
+        internal ByteWidth(int minimum, int maximumOrUnknown)
+        {
+            Minimum = minimum;
+            _encodedMaximum = ~maximumOrUnknown;
+        }
+
+        public int Minimum { get; }
+        public int? Maximum => _encodedMaximum == 0 ? null : MaximumOrUnknown;
+        internal int MaximumOrUnknown => ~_encodedMaximum;
+        internal bool IsFixed => MaximumOrUnknown == Minimum;
     }
 
     public static (ByteWidth Width, (Utf8TreeNode Node, int Distance)? FixedLiteral) MeasureByteFacts(
@@ -185,23 +200,23 @@ internal static class Utf8OwnedFindOptimizations
             Utf8TreeNodeKind.ExpressionConditional ? int.MaxValue : 0;
         // All valid widths are nonnegative. A negative maximum means unknown.
         private int _maximum;
-        private readonly int? Maximum => _maximum < 0 ? null : _maximum;
 
         internal void AddChild(Utf8TreeNodeKind parent, int nextChild, ByteWidth child)
         {
+            var childMaximum = child.MaximumOrUnknown;
             switch (parent)
             {
                 case Utf8TreeNodeKind.Loop:
                 case Utf8TreeNodeKind.Lazyloop:
                     _minimum = child.Minimum;
-                    _maximum = child.Maximum ?? -1;
+                    _maximum = childMaximum;
                     break;
                 case Utf8TreeNodeKind.Capture:
                 case Utf8TreeNodeKind.Group:
                 case Utf8TreeNodeKind.Atomic:
                 case Utf8TreeNodeKind.Concatenate:
                     _minimum = CapMinimum((long)_minimum + child.Minimum);
-                    _maximum = _maximum >= 0 && child.Maximum is int tail ? CapMaximum((long)_maximum + tail) ?? -1 : -1;
+                    _maximum = _maximum >= 0 && childMaximum >= 0 ? CapMaximum((long)_maximum + childMaximum) : -1;
                     break;
                 case Utf8TreeNodeKind.ExpressionConditional when nextChild == 1:
                     // The condition selects a branch without consuming input.
@@ -210,7 +225,7 @@ internal static class Utf8OwnedFindOptimizations
                 case Utf8TreeNodeKind.BackreferenceConditional:
                 case Utf8TreeNodeKind.ExpressionConditional:
                     _minimum = Math.Min(_minimum, child.Minimum);
-                    _maximum = _maximum >= 0 && child.Maximum is int bound ? Math.Max(_maximum, bound) : -1;
+                    _maximum = _maximum >= 0 && childMaximum >= 0 ? Math.Max(_maximum, childMaximum) : -1;
                     break;
             }
         }
@@ -218,12 +233,12 @@ internal static class Utf8OwnedFindOptimizations
         internal readonly ByteWidth Complete(Utf8TreeNode node) => node.Kind switch
         {
             Utf8TreeNodeKind.Loop or Utf8TreeNodeKind.Lazyloop => node.ChildCount == 1
-                ? Repeat(new(_minimum, Maximum), node.M, node.N) : new(0, null),
+                ? Repeat(new(_minimum, _maximum), node.M, node.N) : new(0, null),
             Utf8TreeNodeKind.Alternate when node.ChildCount == 0 => new(0, 0),
-            Utf8TreeNodeKind.BackreferenceConditional when node.ChildCount < 2 => new(0, Maximum),
-            Utf8TreeNodeKind.ExpressionConditional when node.ChildCount < 3 => new(0, Maximum),
+            Utf8TreeNodeKind.BackreferenceConditional when node.ChildCount < 2 => new(0, _maximum),
+            Utf8TreeNodeKind.ExpressionConditional when node.ChildCount < 3 => new(0, _maximum),
             Utf8TreeNodeKind.Capture or Utf8TreeNodeKind.Group or Utf8TreeNodeKind.Atomic or Utf8TreeNodeKind.Concatenate or
-                Utf8TreeNodeKind.Alternate or Utf8TreeNodeKind.BackreferenceConditional or Utf8TreeNodeKind.ExpressionConditional => new(_minimum, Maximum),
+                Utf8TreeNodeKind.Alternate or Utf8TreeNodeKind.BackreferenceConditional or Utf8TreeNodeKind.ExpressionConditional => new(_minimum, _maximum),
             _ => MeasureAtomWidth(node),
         };
     }
@@ -342,13 +357,14 @@ internal static class Utf8OwnedFindOptimizations
     }
 
     private static int CapMinimum(long value) => value > int.MaxValue ? int.MaxValue : (int)value;
-    private static int? CapMaximum(long value) => value > int.MaxValue ? null : (int)value;
+    private static int CapMaximum(long value) => value > int.MaxValue ? -1 : (int)value;
 
     internal static ByteWidth Repeat(ByteWidth body, int minimum, int maximum)
     {
         if (minimum < 0 || maximum < minimum) return new(0, null);
-        return new(CapMinimum((long)body.Minimum * minimum), maximum == 0 || body.Maximum == 0 ? 0 :
-            maximum == int.MaxValue || body.Maximum is null ? null : CapMaximum((long)body.Maximum.Value * maximum));
+        var maximumBody = body.MaximumOrUnknown;
+        return new(CapMinimum((long)body.Minimum * minimum), maximum == 0 || maximumBody == 0 ? 0 :
+            maximum == int.MaxValue || maximumBody < 0 ? -1 : CapMaximum((long)maximumBody * maximum));
     }
 
     internal static ByteWidth ComputeScalarByteWidth(int scalar, bool folded, RegexOptions options)

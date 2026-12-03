@@ -43,6 +43,19 @@ public sealed class Utf8LengthArithmeticTests
     }
 
     [Fact]
+    public void MaximumInt32BoundIsDistinctFromUnknown()
+    {
+        var exact = Measure("(?:abc){715827882}x");
+        Assert.Equal(int.MaxValue, exact.Minimum);
+        Assert.Equal(int.MaxValue, exact.Maximum);
+        Assert.True(exact.IsFixed);
+
+        var unknown = default(Utf8OwnedFindOptimizations.ByteWidth);
+        Assert.Null(unknown.Maximum);
+        Assert.False(unknown.IsFixed);
+    }
+
+    [Fact]
     public void MidSizeRepeatMatchesEndToEnd()
     {
         var regex = new Utf8Regex("(?:ab){1000}", options: RegexOptions.CultureInvariant);
