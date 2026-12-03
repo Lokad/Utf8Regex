@@ -654,7 +654,7 @@ public sealed partial class Utf8Regex : IDisposable
         if (RejectMissingRequiredInput(input, program, ref invocation, out var screenedLiteral)) return countedPrefix;
         if (_preparedRegex.SearchPlan.RequiredLiteralSearcher.Kind != PreparedSearcherKind.ExactLiteral) screenedLiteral = -1;
         var classWindow = program.LeadingClassWindowProof;
-        if (screenedLiteral >= 0 && input.Length - startByte >= 256 &&
+        if (screenedLiteral >= 0 &&
             classWindow.Completion is Utf8SliceClassWindowCompletion.TerminalRuns or
                 Utf8SliceClassWindowCompletion.CapturedRepeat or Utf8SliceClassWindowCompletion.CapturedSharedRun &&
             _preparedRegex.SearchPlan.RequiredLiteralSearcher.LiteralSearch is var delimiter &&

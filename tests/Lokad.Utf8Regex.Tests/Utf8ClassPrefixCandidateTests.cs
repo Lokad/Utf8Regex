@@ -942,16 +942,18 @@ public sealed class Utf8ClassPrefixCandidateTests
     }
 
     [Theory]
-    [InlineData(@"[\w.+-]+@[\w.-]+\.[\w.-]+", false)]
-    [InlineData(@"([\w.+-]+)@([\w.-]+)\.([\w.-]+)", true)]
-    public void SharedTerminalClassCountKeepsBlockSeamsAndTheFirstUnresolvedRun(string pattern, bool captured)
+    [InlineData(@"[\w.+-]+@[\w.-]+\.[\w.-]+", false, false)]
+    [InlineData(@"[\w.+-]+@[\w.-]+\.[\w.-]+", false, true)]
+    [InlineData(@"([\w.+-]+)@([\w.-]+)\.([\w.-]+)", true, false)]
+    [InlineData(@"([\w.+-]+)@([\w.-]+)\.([\w.-]+)", true, true)]
+    public void SharedTerminalClassCountKeepsBlockSeamsAndTheFirstUnresolvedRun(string pattern, bool captured, bool atSeam)
     {
         const string first = "λ@β.γ.δ";
-        var unresolved = "long@" + new string('β', 128) + ".γ";
+        var unresolved = "long@" + new string(atSeam ? 'β' : 'b', 128) + ".γ";
         const string last = "pé@hy-phen.end";
-        // The first successful delimiter is the last byte of the first search block.
+        // Exercise the first unresolved suffix both within a short subject and across a block seam.
         const string prefix = "@untouched.test bad@.edge bad@end.";
-        var padding = new string('!', 2047 - Encoding.UTF8.GetByteCount(prefix + "λ"));
+        var padding = atSeam ? new string('!', 2047 - Encoding.UTF8.GetByteCount(prefix + "λ")) : "!";
         var text = prefix + padding + first + " ! " + unresolved + " ! " + last;
         var input = Encoding.UTF8.GetBytes(text);
         using var token = new CancellationTokenSource();
