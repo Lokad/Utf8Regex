@@ -2315,7 +2315,7 @@ internal static class Utf8SliceLowerer
                     }
                     else
                     {
-                        if (measureWidth) width = new Utf8OwnedFindOptimizations.WidthAccumulator(term.Kind).Complete(term);
+                        if (measureWidth) width = Utf8OwnedFindOptimizations.MeasureAtomWidth(term);
                         EmitLiteralRun(source!, count, term.MatchCaseInsensitive, false, term.IsCompactFoldedUtf8Run);
                     }
                     canMatchEmpty = count == 0;
@@ -2353,7 +2353,7 @@ internal static class Utf8SliceLowerer
                     if (Utf8OwnedTreeSliceLowerer.GetUnicodeShorthand(scalar,
                             term.MatchCaseInsensitive, arena, previousMask, out var projectedMask) is { } shorthand)
                     {
-                        if (measureWidth) width = new Utf8OwnedFindOptimizations.WidthAccumulator(term.Kind).Complete(term);
+                        if (measureWidth) width = Utf8OwnedFindOptimizations.MeasureAtomWidth(term);
                         if (term.Kind == Utf8TreeNodeKind.Set) return EmitBoundedNode(shorthand, projectedMask);
                         canMatchEmpty = term.M == 0;
                         return EmitOwnedCounterRepeat(term, shorthand, projectedMask);
@@ -2362,8 +2362,10 @@ internal static class Utf8SliceLowerer
             }
 
             var measureSubtree = measureWidth && term.ChildCount != 0;
+            // Streamed shape admission has already rejected compound kinds
+            // here. Their width accumulators belong to the child walk.
             if (measureWidth && !measureSubtree)
-                width = new Utf8OwnedFindOptimizations.WidthAccumulator(term.Kind).Complete(term);
+                width = Utf8OwnedFindOptimizations.MeasureAtomWidth(term);
             if (term.Kind == Utf8TreeNodeKind.One)
             {
                 EmitLiteral(term.Ch, term.MatchCaseInsensitive);

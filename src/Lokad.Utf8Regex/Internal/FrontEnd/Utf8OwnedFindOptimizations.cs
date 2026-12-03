@@ -247,7 +247,7 @@ internal static class Utf8OwnedFindOptimizations
     // select their result branches, and references have no independent maximum.
     // Complex classes/case fibers may have conservative bounds. Equality is a
     // fixed-byte certificate only when the upper bound is known and unsaturated.
-    private static ByteWidth MeasureAtomWidth(Utf8TreeNode node)
+    internal static ByteWidth MeasureAtomWidth(Utf8TreeNode node)
     {
         switch (node.Kind)
         {
