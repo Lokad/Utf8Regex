@@ -129,6 +129,7 @@ public sealed class Utf8OwnedTreeSliceLoweringTests
 
             Assert.NotNull(expected);
             Assert.Equal(expected.Instructions.Length, actual.Instructions.Length);
+            var stagedMasks = expected.SetMasks.Select(Convert.ToHexString).ToHashSet(StringComparer.Ordinal);
             for (var index = 0; index < expected.Instructions.Length; index++)
             {
                 var stagedInstruction = expected.Instructions[index];
@@ -145,11 +146,28 @@ public sealed class Utf8OwnedTreeSliceLoweringTests
                         streamedInstruction.IsLiteralChoice, streamedInstruction.IsDecimalDigitSet)
                         { HasSingleAtomBody = streamedInstruction.HasSingleAtomBody };
                 }
+                else if (stagedInstruction.Kind == Utf8SliceInstructionKind.Lookbehind &&
+                    actual.Assertions[streamedInstruction.A] is { Body: null } inline)
+                {
+                    var stagedAssertion = expected.Assertions[stagedInstruction.A];
+                    var body = Assert.IsType<Utf8SliceProgram>(stagedAssertion.Body);
+                    Assert.True(body.RightToLeft);
+                    Assert.Equal(stagedAssertion.ForwardScalarCount, inline.ForwardScalarCount);
+                    Assert.Equal((stagedAssertion.MinLengthBytes, stagedAssertion.MaxLengthBytes),
+                        (inline.MinLengthBytes, inline.MaxLengthBytes));
+                    var stagedAtom = body.Instructions[0];
+                    var inlineAtom = inline.InlineClass;
+                    Assert.Equal((stagedAtom.Kind, stagedAtom.B, stagedAtom.C, stagedAtom.D),
+                        (inlineAtom.Kind, inlineAtom.B, inlineAtom.C, inlineAtom.D));
+                    var mask = body.SetMasks[stagedAtom.A];
+                    Assert.Equal(mask, actual.SetMasks[inlineAtom.A]);
+                    stagedMasks.Add(Convert.ToHexString(mask));
+                }
                 Assert.Equal(stagedInstruction, streamedInstruction);
             }
             Assert.Equal(expected.CanMatchEmpty, actual.CanMatchEmpty);
-            Assert.Equal(expected.SetMasks.Select(Convert.ToHexString).Distinct(),
-                actual.SetMasks.Select(Convert.ToHexString).Distinct());
+            Assert.Equal(stagedMasks.Order(StringComparer.Ordinal),
+                actual.SetMasks.Select(Convert.ToHexString).Distinct().Order(StringComparer.Ordinal));
             var stagedFacts = Utf8OwnedFindOptimizations.MeasureByteFacts(tree.Root, selectFixedLiteral: true);
             Assert.Equal(stagedFacts.Width, actualFacts.Width);
             Assert.Equal(stagedFacts.FixedLiteral, actualFacts.FixedLiteral);
