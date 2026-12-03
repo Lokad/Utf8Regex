@@ -44,7 +44,9 @@ internal readonly struct Utf8SearchPlan
             ? new PreparedSubstringSearch(literalUtf8, kind == Utf8SearchKind.AsciiFoldedByteLiteral)
             : null;
         if (scalarProgram is { RightToLeft: false, IsNonBacktracking: false, IgnoreCase: false,
-                HasContiguousAnchor: false, RepeatCount: > 0, LeadingByteCandidate.First: < 0 or >= 128 } &&
+                HasContiguousAnchor: false, RepeatCount: > 0, LeadingByteCandidate.First: < 0 or >= 128,
+                Instructions: [{ Kind: Utf8SliceInstructionKind.RepeatGreedy or Utf8SliceInstructionKind.Boundary or
+                    Utf8SliceInstructionKind.CaptureStart or Utf8SliceInstructionKind.CaptureEnd }, ..] } &&
             literalSearch is { IgnoreCase: false, Length: > 1 and <= 64 } prefixSearch)
         {
             _repeatPrefix = Utf8SliceRunner.PrepareRepeatPrefix(scalarProgram, prefixSearch.Needle, budget);

@@ -904,10 +904,12 @@ internal static partial class Utf8SliceRunner
         }
         else if (!alignedWindow)
         {
-            if (program.GroupCount != 0) return default;
+            var code = program.Instructions;
+            if (program.GroupCount != 0 ||
+                code[0] is not { Kind: Utf8SliceInstructionKind.Literal, B: 0, A: < 128 } first || first.A != needle[0])
+                return default;
             if (!CanProveRepeatPrefix(program, continuation))
             {
-                var code = program.Instructions;
                 var requiredRun = FindOptionalLiteralThenHybrid(code, continuation, budget);
                 if (requiredRun == 0) return default;
                 var firstLiteral = code[continuation].A + 1;

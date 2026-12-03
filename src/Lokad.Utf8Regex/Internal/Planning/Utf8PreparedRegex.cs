@@ -57,7 +57,10 @@ internal sealed class Utf8PreparedRegex
             prefilter.Kind == PreparedSearcherKind.ExactLiteral)
         {
             var needle = prefilter.LiteralSearch.Needle;
-            requiredLiteralProvesMatch = Utf8SliceRunner.PrepareRequiredLiteralWitness(scalarProgram, needle, budget);
+            // Only a repeat at the root can skip its body and witness the literal.
+            requiredLiteralProvesMatch = scalarProgram.Instructions[0].Kind is
+                (Utf8SliceInstructionKind.RepeatGreedy or Utf8SliceInstructionKind.RepeatLazy) &&
+                Utf8SliceRunner.PrepareRequiredLiteralWitness(scalarProgram, needle, budget);
             if (!requiredLiteralProvesMatch)
             {
                 (requiredLiteralContinuation, requiredLiteralOptionalRun) =
