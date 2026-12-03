@@ -641,19 +641,25 @@ internal static class Utf8OwnedTreeParser
                 var first = frame.FirstNode!;
                 var third = frame.ThirdNode;
                 var fourth = frame.FourthNode;
+                var fifth = frame.FifthNode;
+                var sixth = frame.SixthNode;
                 // A short sequence needs no growable builder when finalization
                 // can rewrite its children without changing their extent.
                 if (third is null && (IsSurvivingSetRepeat(first) && IsMergeableLiteral(second) ||
                         IsSurvivingSetRepeat(second) && IsMergeableLiteral(first)) ||
                     !state.HasNumericFixups && KeepsConcatenationSlot(first, null) && KeepsConcatenationSlot(second, first) &&
                     (third is null || KeepsConcatenationSlot(third, second)) &&
-                    (fourth is null || KeepsConcatenationSlot(fourth, third)))
+                    (fourth is null || KeepsConcatenationSlot(fourth, third)) &&
+                    (fifth is null || KeepsConcatenationSlot(fifth, fourth)) &&
+                    (sixth is null || KeepsConcatenationSlot(sixth, fifth)))
                 {
                     var sequence = state.Storage.Allocate<Utf8TreeNode>(frame.ConcatenationCount);
                     sequence[0] = first;
                     sequence[1] = second;
                     if (third is not null) sequence[2] = third;
                     if (fourth is not null) sequence[3] = fourth;
+                    if (fifth is not null) sequence[4] = fifth;
+                    if (sixth is not null) sequence[5] = sixth;
                     context.Complete(CreateComposite(Utf8TreeNodeKind.Concatenate, frame.EntryOptions, sequence, ref state));
                     return false;
                 }
@@ -755,8 +761,18 @@ internal static class Utf8OwnedTreeParser
                 frame.FourthNode = child;
                 return;
             }
+            if (frame.FifthNode is null)
+            {
+                frame.FifthNode = child;
+                return;
+            }
+            if (frame.SixthNode is null)
+            {
+                frame.SixthNode = child;
+                return;
+            }
 
-            frame.Nodes = StartConcatenationChildren(storage, ref frame, final ? 5 : 8);
+            frame.Nodes = StartConcatenationChildren(storage, ref frame, final ? 7 : 8);
             frame.Nodes.Add(child);
         }
 
@@ -769,10 +785,14 @@ internal static class Utf8OwnedTreeParser
             children.Add(frame.SecondNode!);
             if (frame.ThirdNode is { } third) children.Add(third);
             if (frame.FourthNode is { } fourth) children.Add(fourth);
+            if (frame.FifthNode is { } fifth) children.Add(fifth);
+            if (frame.SixthNode is { } sixth) children.Add(sixth);
             frame.FirstNode = null;
             frame.SecondNode = null;
             frame.ThirdNode = null;
             frame.FourthNode = null;
+            frame.FifthNode = null;
+            frame.SixthNode = null;
             return children;
         }
 
@@ -3841,12 +3861,19 @@ internal static class Utf8OwnedTreeParser
         internal byte Stage;
         internal Utf8TreeNodeKind Kind;
         internal bool YesIsEmpty, ClosesGroup;
-        internal string? Name, GroupReference;
-        // A concatenation holds four children before spilling to Nodes.
+        // A frame has one production. Group names and the last two inline
+        // concatenation children use the same slots to keep stack usage fixed.
+        private object? _nameOrFifth, _referenceOrSixth;
+        internal string? Name { readonly get => (string?)_nameOrFifth; set => _nameOrFifth = value; }
+        internal string? GroupReference { readonly get => (string?)_referenceOrSixth; set => _referenceOrSixth = value; }
+        internal Utf8TreeNode? FifthNode { readonly get => (Utf8TreeNode?)_nameOrFifth; set => _nameOrFifth = value; }
+        internal Utf8TreeNode? SixthNode { readonly get => (Utf8TreeNode?)_referenceOrSixth; set => _referenceOrSixth = value; }
+        // A concatenation holds six children before spilling to Nodes.
         // A conditional keeps its expression and yes branch in the first two slots.
         internal Utf8TreeNode? FirstNode, SecondNode, ThirdNode, FourthNode;
         internal Utf8ConstructionBuffer<Utf8TreeNode>? Nodes;
-        internal readonly int ConcatenationCount => FourthNode is not null ? 4 : ThirdNode is not null ? 3 :
+        internal readonly int ConcatenationCount => _referenceOrSixth is not null ? 6 : _nameOrFifth is not null ? 5 :
+            FourthNode is not null ? 4 : ThirdNode is not null ? 3 :
             SecondNode is not null ? 2 : FirstNode is not null ? 1 : 0;
     }
 
