@@ -4,6 +4,7 @@ using System.Text.RegularExpressions;
 using Lokad.Utf8Regex.Internal.Diagnostics;
 using Lokad.Utf8Regex.Internal.Execution;
 using Lokad.Utf8Regex.Internal.Planning;
+using Lokad.Utf8Regex.Internal.Search;
 
 namespace Lokad.Utf8Regex.Tests;
 
@@ -109,9 +110,9 @@ public sealed class ExactUtf8LiteralFamilyBoundaryTests
     {
         var literal = Encoding.UTF8.GetBytes("q" + new string('a', 2047) + "xyz");
         Assert.Equal(Utf8AlternateLiteralOverlapKind.None,
-            Utf8SearchPlan.GetLiteralOverlap([literal, "xyw"u8.ToArray()]));
+            PrepareOverlap([literal, "xyw"u8.ToArray()]));
         Assert.Equal(Utf8AlternateLiteralOverlapKind.ProperStart,
-            Utf8SearchPlan.GetLiteralOverlap([literal, "xyzw"u8.ToArray()]));
+            PrepareOverlap([literal, "xyzw"u8.ToArray()]));
     }
 
     [Fact]
@@ -133,11 +134,18 @@ public sealed class ExactUtf8LiteralFamilyBoundaryTests
                     if (PrefixAgrees(literal.AsSpan(start), other))
                         expected |= Utf8AlternateLiteralOverlapKind.ProperStart;
             }
-            Assert.Equal(expected, Utf8SearchPlan.GetLiteralOverlap(family));
+            Assert.Equal(expected, PrepareOverlap(family));
         }
 
         static bool PrefixAgrees(ReadOnlySpan<byte> left, ReadOnlySpan<byte> right) =>
             left.Length <= right.Length ? right.StartsWith(left) : left.StartsWith(right);
+    }
+
+    private static Utf8AlternateLiteralOverlapKind PrepareOverlap(byte[][] family)
+    {
+        using var owner = Utf8ConstructionScope.Enter();
+        var data = AsciiSearch.CreateExactLiteralSearchData(family);
+        return Utf8SearchPlan.GetLiteralOverlap(family, data, owner.Budget);
     }
 
     [Fact]

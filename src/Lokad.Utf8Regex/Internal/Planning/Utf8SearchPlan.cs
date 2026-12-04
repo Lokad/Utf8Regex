@@ -33,13 +33,6 @@ internal readonly struct Utf8SearchPlan
         Kind = kind;
         LiteralUtf8 = literalUtf8;
         CanGuideFallbackStarts = canGuideFallbackStarts;
-        AlternateLiteralOverlap =
-            kind is Utf8SearchKind.ExactAsciiLiterals or Utf8SearchKind.ExactUtf8Literals &&
-            (leadingBoundary != Utf8BoundaryRequirement.None ||
-             trailingBoundary != Utf8BoundaryRequirement.None ||
-             trailingLiteralUtf8 is not null)
-            ? GetLiteralOverlap(alternateLiteralsUtf8)
-            : Utf8AlternateLiteralOverlapKind.None;
         PreparedSubstringSearch? literalSearch = literalUtf8 is not null
             ? new PreparedSubstringSearch(literalUtf8, kind == Utf8SearchKind.AsciiFoldedByteLiteral)
             : null;
@@ -73,6 +66,14 @@ internal readonly struct Utf8SearchPlan
             _ => default,
         };
         ref readonly var multiLiteralSearch = ref PreparedSearcher.MultiLiteralSearch;
+        if (kind is Utf8SearchKind.ExactAsciiLiterals or Utf8SearchKind.ExactUtf8Literals &&
+            alternateLiteralsUtf8 is { Length: > 1 } &&
+            (leadingBoundary != Utf8BoundaryRequirement.None ||
+             trailingBoundary != Utf8BoundaryRequirement.None ||
+             trailingLiteralUtf8 is not null))
+        {
+            AlternateLiteralOverlap = GetLiteralOverlap(alternateLiteralsUtf8, multiLiteralSearch.ExactSearch.SearchData, budget);
+        }
         PortfolioKind = DeterminePortfolioKind(kind, PreparedSearcher.Kind, multiLiteralSearch.Kind);
         // A short exact prefilter can share the same prepared needle as
         // candidate discovery. The runner can then reuse its first occurrence.
@@ -301,90 +302,97 @@ internal readonly struct Utf8SearchPlan
         return literals;
     }
 
-    internal static Utf8AlternateLiteralOverlapKind GetLiteralOverlap(byte[][]? literals)
+    internal static Utf8AlternateLiteralOverlapKind GetLiteralOverlap(byte[][] literals,
+        in AsciiExactLiteralSearchData data, Utf8ConstructionBudget budget)
     {
-        Utf8ConstructionScope.Checkpoint();
-        if (literals is not { Length: > 1 })
-        {
-            return Utf8AlternateLiteralOverlapKind.None;
-        }
-
-        // A one-byte proper suffix already proves overlap if it is also a
-        // branch starter. The same starter table screens the prefix pairs.
-        Span<ulong> starts = stackalloc ulong[4];
-        Span<ulong> ends = stackalloc ulong[4];
-        starts.Clear();
-        ends.Clear();
-        var sharedStart = false;
-        var hasEmpty = false;
-        var hasNonempty = false;
-        var hasInterior = false;
-        foreach (var literal in literals)
-        {
-            Utf8ConstructionScope.Checkpoint();
-            if (literal.Length == 0)
-            {
-                hasEmpty = true;
-                continue;
-            }
-            hasNonempty = true;
-            var first = literal[0];
-            var bit = 1UL << (first & 63);
-            sharedStart |= (starts[first >> 6] & bit) != 0;
-            starts[first >> 6] |= bit;
-            if (literal.Length > 1)
-            {
-                hasInterior = true;
-                var last = literal[^1];
-                ends[last >> 6] |= 1UL << (last & 63);
-            }
-        }
-
+        const Utf8AlternateLiteralOverlapKind both = Utf8AlternateLiteralOverlapKind.SameStartPrefix |
+            Utf8AlternateLiteralOverlapKind.ProperStart;
+        budget.Checkpoint();
         var overlap = Utf8AlternateLiteralOverlapKind.None;
-        if (hasEmpty)
+        if (literals.Length < 2) return overlap;
+        if (data.ShortestLength == 0)
         {
-            if (hasNonempty) overlap |= Utf8AlternateLiteralOverlapKind.SameStartPrefix;
-            if (hasInterior) overlap |= Utf8AlternateLiteralOverlapKind.ProperStart;
+            // Exact search canonicalizes the unconditional family to one
+            // empty bucket. The caller still has the original alternatives.
+            foreach (var literal in literals)
+            {
+                budget.Checkpoint();
+                if (literal.Length > 1) return both;
+                if (literal.Length == 1) overlap = Utf8AlternateLiteralOverlapKind.SameStartPrefix;
+            }
             return overlap;
         }
-        var checkProperStart = hasInterior;
-        for (var index = 0; index < starts.Length; index++)
-        {
-            if ((starts[index] & ends[index]) == 0) continue;
-            overlap |= Utf8AlternateLiteralOverlapKind.ProperStart;
-            checkProperStart = false;
-            break;
-        }
 
-        var checkPrefix = sharedStart;
-        for (var i = 0; i < literals.Length; i++)
+        // A complete one-byte suffix needs only its existing head bucket.
+        foreach (var literal in literals)
         {
-            if (!checkPrefix && !checkProperStart) return overlap;
-            var candidate = literals[i];
-            var checkInterior = checkProperStart && candidate.Length > 1;
-            for (var j = checkInterior ? 0 : i + 1; j < literals.Length; j++)
+            budget.Checkpoint();
+            if (literal.Length > 1 && data.FindBucket(literal[^1]) >= 0)
             {
-                Utf8ConstructionScope.Checkpoint();
-                var alternate = literals[j];
-                if (checkPrefix && i < j && candidate.Length != alternate.Length &&
-                    candidate[0] == alternate[0] &&
-                    AsciiSearch.HaveCommonLiteralPrefix(candidate, alternate))
-                {
-                    overlap |= Utf8AlternateLiteralOverlapKind.SameStartPrefix;
-                    checkPrefix = false;
-                }
+                overlap = Utf8AlternateLiteralOverlapKind.ProperStart;
+                break;
+            }
+        }
+        if (overlap == Utf8AlternateLiteralOverlapKind.ProperStart && data.Buckets.Length == literals.Length)
+            return overlap;
 
-                if (checkInterior && AsciiSearch.HasProperStartLiteralOverlap(candidate, alternate))
+        foreach (var bucket in data.Buckets)
+        {
+            budget.Checkpoint();
+            var group = bucket.Literals;
+            for (var index = 0; index < group.Length; index++)
+            {
+                budget.Checkpoint();
+                var literal = group[index];
+                if ((overlap & Utf8AlternateLiteralOverlapKind.SameStartPrefix) == 0)
                 {
+                    for (var next = index + 1; next < group.Length; next++)
+                    {
+                        budget.Checkpoint();
+                        var alternate = group[next];
+                        if (literal.Length == alternate.Length || !AsciiSearch.HaveCommonLiteralPrefix(literal, alternate, budget)) continue;
+                        overlap |= Utf8AlternateLiteralOverlapKind.SameStartPrefix;
+                        break;
+                    }
+                }
+                if ((overlap & Utf8AlternateLiteralOverlapKind.ProperStart) == 0 && literal.Length > 2 &&
+                    HasProperStartOverlap(literal, data, budget))
                     overlap |= Utf8AlternateLiteralOverlapKind.ProperStart;
-                    checkProperStart = checkInterior = false;
-                }
-
-                if (!checkPrefix && !checkInterior) break;
+                if (overlap == both) return overlap;
             }
         }
 
         return overlap;
+    }
+
+    private static bool HasProperStartOverlap(ReadOnlySpan<byte> literal,
+        in AsciiExactLiteralSearchData data, Utf8ConstructionBudget budget)
+    {
+        var firstBytes = data.FirstByteSearch;
+        var interior = literal[1..^1];
+        var offset = 0;
+        while (offset < interior.Length)
+        {
+            budget.Checkpoint();
+            var length = Math.Min(2048, interior.Length - offset);
+            var relative = firstBytes.IndexOf(interior.Slice(offset, length));
+            if (relative < 0)
+            {
+                offset += length;
+                continue;
+            }
+
+            offset += relative;
+            var bucket = data.Buckets[data.FindBucket(interior[offset])];
+            var suffix = literal[(offset + 1)..];
+            foreach (var alternate in bucket.Literals)
+            {
+                budget.Checkpoint();
+                if (AsciiSearch.HaveCommonLiteralPrefix(suffix, alternate, budget)) return true;
+            }
+            offset++;
+        }
+        return false;
     }
 
 }
