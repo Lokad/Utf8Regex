@@ -289,7 +289,7 @@ internal static partial class Utf8SearchExecutor
             if (found)
             {
                 var index = start + relative;
-                match = new PreparedSearchMatch(index, length, prepared.BucketIndexMap[input[index]]);
+                match = new PreparedSearchMatch(index, length, prepared.FindBucket(input[index]));
             }
             return Utf8ExecutionLimitKind.None;
         }
@@ -341,7 +341,7 @@ internal static partial class Utf8SearchExecutor
                         if (distinctHeads)
                         {
                             best = relative;
-                            ordinal = prepared.BucketIndexMap[block[relative]];
+                            ordinal = prepared.FindBucket(block[relative]);
                         }
                         else
                         {

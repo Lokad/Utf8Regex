@@ -197,7 +197,7 @@ internal readonly partial struct PreparedSmallAsciiLiteralFamilySearch
             return true;
         }
 
-        var bucketIndex = _searchData.BucketIndexMap[input[index]];
+        var bucketIndex = _searchData.FindBucket(input[index]);
         if (bucketIndex < 0)
         {
             return false;

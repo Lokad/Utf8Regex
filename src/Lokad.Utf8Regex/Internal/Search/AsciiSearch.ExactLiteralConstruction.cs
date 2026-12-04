@@ -35,33 +35,33 @@ internal static partial class AsciiSearch
                 references[0] = [];
                 var emptyBuckets = budget.AllocateArray<AsciiExactLiteralBucket>(1, false);
                 emptyBuckets[0] = new(0, new(references), [], null, default);
-                var emptyMap = budget.AllocateArray<short>(256, false);
+                var emptyMap = budget.AllocateArray<byte>(256, false);
                 budget.Checkpoint();
-                Array.Fill(emptyMap, (short)-1);
+                Array.Fill(emptyMap, byte.MaxValue);
                 emptyMap[0] = 0;
                 var empty = new AsciiExactLiteralSearchData(PreparedByteSearch.FromOwnedValues([], null), emptyBuckets, emptyMap, 0, 0);
                 scope?.Complete();
                 return empty;
             }
 
-            Span<short> indexByByte = stackalloc short[256];
+            var indexByByte = budget.AllocateArray<byte>(256, false);
             var groupCapacity = Math.Min(literals.Length, indexByByte.Length);
             Span<int> counts = stackalloc int[groupCapacity];
             Span<byte> firstBytes = stackalloc byte[groupCapacity];
             budget.Checkpoint();
-            indexByByte.Fill(-1);
+            Array.Fill(indexByByte, byte.MaxValue);
             counts.Clear();
-            short distinct = 0; // At most one bucket per byte value.
+            var distinct = 0;
             var contiguous = true;
             foreach (var literal in literals)
             {
                 budget.Checkpoint();
                 var first = literal[0];
-                var group = indexByByte[first];
-                if (group < 0)
+                var group = (int)indexByByte[first];
+                if (group >= distinct)
                 {
                     group = distinct++;
-                    indexByByte[first] = group;
+                    indexByByte[first] = (byte)group;
                     firstBytes[group] = first;
                 }
                 else contiguous &= group == distinct - 1;
@@ -106,11 +106,8 @@ internal static partial class AsciiSearch
                     useDiscriminator ? CreatePrefixDiscriminator(references, prefixLength, budget) : default);
                 offset += segment.Count;
             }
-            var map = budget.AllocateArray<short>(256, false);
-            budget.Checkpoint();
-            indexByByte.CopyTo(map);
             var firstByteSearch = packedFacts?.FirstBytes ?? PreparedByteSearch.Create(firstBytes[..distinct], budget);
-            var result = new AsciiExactLiteralSearchData(firstByteSearch, buckets, map, shortest, longest);
+            var result = new AsciiExactLiteralSearchData(firstByteSearch, buckets, indexByByte, shortest, longest);
             scope?.Complete();
             return result;
         }

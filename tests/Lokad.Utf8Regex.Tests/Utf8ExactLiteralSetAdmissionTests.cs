@@ -9,7 +9,7 @@ namespace Lokad.Utf8Regex.Tests;
 
 public sealed class Utf8ExactLiteralSetAdmissionTests
 {
-    public static IEnumerable<object[]> Families() => Enumerable.Range(0, 19).Select(i => new object[] { i });
+    public static IEnumerable<object[]> Families() => Enumerable.Range(0, 20).Select(i => new object[] { i });
     public static IEnumerable<object[]> Cutoffs() => from kind in Enumerable.Range(0, 3) select new object[] { kind };
     public static IEnumerable<object[]> Depths() => from kind in Enumerable.Range(0, 3) from depth in Enumerable.Range(0, 5) select new object[] { kind, depth };
     private static byte[][] Bytes(params string[] values) => values.Select(Encoding.UTF8.GetBytes).ToArray();
@@ -26,6 +26,7 @@ public sealed class Utf8ExactLiteralSetAdmissionTests
         15 => Bytes("aX0", "aX1", "bX0", "bX1", "cX0", "cX1", "dX0", "dX1", "a"),
         17 => Enumerable.Range(0, 256).Select(i => new[] { (byte)'a', (byte)'b', (byte)i }).ToArray(),
         18 => Enumerable.Range(0, 256).Select(i => new[] { (byte)('a' + i % 2), (byte)i, (byte)'z' }).ToArray(),
+        19 => [.. Enumerable.Range(0, 256).Select(i => new[] { (byte)(255 - i), (byte)127 }), [2, 0], [0, 0]],
         _ => Bytes("中abc", "文xy", "中tail", "字tail"),
     };
     private static byte[][][] Groups(byte[][] literals) => literals.Length == 0 ? [] : literals.Any(v => v.Length == 0) ? new[] { new byte[][] { [] } }
@@ -58,7 +59,7 @@ public sealed class Utf8ExactLiteralSetAdmissionTests
     }
     private static ulong SearchLoan(PreparedByteSearch search) => Utf8ConstructionBudget.ArrayBytes<byte>(search.Count) + (search.Count > 5 ? Math.Max(128ul, Utf8ConstructionBudget.ObjectBytes<PreparedByteSetState>()) : 0);
     private static ulong DataLoan(AsciiExactLiteralSearchData data, byte[][] source) => SearchLoan(data.FirstByteSearch)
-        + Utf8ConstructionBudget.ArrayBytes<short>(data.BucketIndexMap.Length) + Utf8ConstructionBudget.ArrayBytes<AsciiExactLiteralBucket>(data.Buckets.Length)
+        + Utf8ConstructionBudget.ArrayBytes<byte>(data.BucketIndexMap.Length) + Utf8ConstructionBudget.ArrayBytes<AsciiExactLiteralBucket>(data.Buckets.Length)
         + (ReferenceEquals(source, data.LiteralsInBucketOrder) ? 0 : Utf8ConstructionBudget.ArrayBytes<byte[]>(data.LiteralsInBucketOrder.Length))
         + data.Buckets.Aggregate(0ul, (sum, b) => sum
             + (ReferenceEquals(b.Literals[0], b.CommonPrefix) ? 0 : Utf8ConstructionBudget.ArrayBytes<byte>(b.CommonPrefix.Length))
@@ -108,7 +109,7 @@ public sealed class Utf8ExactLiteralSetAdmissionTests
                 foreach (var literal in expected) Assert.Same(literal, bucket.PrefixDiscriminator.FindLiteral(literal[prefix.Length], bucket.Literals));
         }
         for (var value = 0; value < data.BucketIndexMap.Length; value++)
-            Assert.Equal(Array.FindIndex(data.Buckets, b => b.FirstByte == value), data.BucketIndexMap[value]);
+            Assert.Equal(Array.FindIndex(data.Buckets, b => b.FirstByte == value), data.FindBucket((byte)value));
         Assert.Equal(0ul, owner.Budget.Depth); Assert.Equal(0ul, owner.Budget.Reserved); Assert.Equal(17, parent.Value);
     }
 

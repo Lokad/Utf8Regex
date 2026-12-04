@@ -521,7 +521,7 @@ internal static partial class AsciiSearch
 internal readonly struct AsciiExactLiteralSearchData
 {
     public AsciiExactLiteralSearchData(PreparedByteSearch firstByteSearch, AsciiExactLiteralBucket[] buckets,
-        short[] bucketIndexMap, int shortestLength, int longestLength)
+        byte[] bucketIndexMap, int shortestLength, int longestLength)
     {
         FirstByteSearch = firstByteSearch;
         Buckets = buckets;
@@ -532,9 +532,17 @@ internal readonly struct AsciiExactLiteralSearchData
     public PreparedByteSearch FirstByteSearch { get; }
     public AsciiExactLiteralBucket[] Buckets { get; }
     internal byte[][] LiteralsInBucketOrder => Buckets is { Length: > 0 } ? Buckets[0].LiteralStorage : [];
-    public short[] BucketIndexMap { get; }
+    public byte[] BucketIndexMap { get; }
     public int ShortestLength { get; }
     public int LongestLength { get; }
+
+    internal int FindBucket(byte firstByte)
+    {
+        // A missing byte maps to 255. In a full map all bytes are present,
+        // so bucket 255 is valid and needs no separate sentinel.
+        var index = BucketIndexMap[firstByte];
+        return index < Buckets.Length ? index : -1;
+    }
 }
 
 internal readonly struct AsciiExactLiteralBucket

@@ -83,7 +83,7 @@ internal readonly partial struct PreparedLiteralSetSearch
             return MultiLiteral.TryGetMatchedLiteralLength(input, index, out matchedLength);
         }
 
-        var bucketIndex = SearchData.BucketIndexMap[input[index]];
+        var bucketIndex = SearchData.FindBucket(input[index]);
         if (bucketIndex < 0)
         {
             return false;
@@ -159,7 +159,7 @@ internal readonly partial struct PreparedLiteralSetSearch
             }
 
             offset += relative;
-            var bucketIndex = searchData.BucketIndexMap[input[offset]];
+            var bucketIndex = searchData.FindBucket(input[offset]);
             if (bucketIndex >= 0)
             {
                 var bucket = searchData.Buckets[bucketIndex];
@@ -246,7 +246,7 @@ internal readonly partial struct PreparedLiteralSetSearch
             }
 
             offset += relative;
-            var bucketIndex = searchData.BucketIndexMap[input[offset]];
+            var bucketIndex = searchData.FindBucket(input[offset]);
             if (bucketIndex >= 0)
             {
                 var literal = searchData.Buckets[bucketIndex].Literals[0];
@@ -306,7 +306,7 @@ internal readonly partial struct PreparedLiteralSetSearch
                 return -1;
             }
 
-            var bucketIndex = searchData.BucketIndexMap[input[relative]];
+            var bucketIndex = searchData.FindBucket(input[relative]);
             if (bucketIndex >= 0 && LiteralMatchesAt(input, relative, searchData.Buckets[bucketIndex].Literals[0]))
             {
                 return relative;
@@ -354,7 +354,7 @@ internal readonly partial struct PreparedLiteralSetSearch
             }
 
             index += relative;
-            var bucketIndex = searchData.BucketIndexMap[input[index]];
+            var bucketIndex = searchData.FindBucket(input[index]);
             if (bucketIndex >= 0 && MatchesBucketAt(input, index, searchData.Buckets[bucketIndex]))
             {
                 return index;
@@ -376,7 +376,7 @@ internal readonly partial struct PreparedLiteralSetSearch
                 return -1;
             }
 
-            var bucketIndex = searchData.BucketIndexMap[input[relative]];
+            var bucketIndex = searchData.FindBucket(input[relative]);
             if (bucketIndex >= 0 && MatchesBucketAt(input, relative, searchData.Buckets[bucketIndex]))
             {
                 return relative;

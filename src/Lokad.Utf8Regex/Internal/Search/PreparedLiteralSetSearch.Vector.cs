@@ -21,7 +21,7 @@ internal readonly partial struct PreparedLiteralSetSearch
         // short delimiter. These are byte probes; full comparison proves a hit.
         for (; offset < 8; offset++)
         {
-            var bucket = data.BucketIndexMap[input[offset]];
+            var bucket = data.FindBucket(input[offset]);
             if (bucket < 0) continue;
             var literal = data.Buckets[bucket].Literals[0];
             if (!LiteralMatchesAt(input, offset, literal)) continue;
@@ -53,7 +53,7 @@ internal readonly partial struct PreparedLiteralSetSearch
             while (candidates != 0)
             {
                 var candidate = blockStart + BitOperations.TrailingZeroCount(candidates);
-                var bucket = data.BucketIndexMap[input[candidate]];
+                var bucket = data.FindBucket(input[candidate]);
                 if (bucket >= 0)
                 {
                     var literal = data.Buckets[bucket].Literals[0];
