@@ -469,7 +469,7 @@ internal static class Utf8OwnedTreeParser
                         if (run.IsUtf8)
                         {
                             var scalar = run.TakeLastScalar();
-                            if (scalar <= 0xffff) unit = One(state, (char)scalar);
+                            if (scalar <= 0xffff) unit = One(state.Options, (char)scalar);
                             else
                             {
                                 var bytes = state.Storage.Allocate<byte>(4);
@@ -485,7 +485,7 @@ internal static class Utf8OwnedTreeParser
                             var last = run[run.Length - 1];
                             var supplementaryLiteral = lastWidth == 2 ? run.ToText(run.Length - 2, 2) : null;
                             run.Truncate(run.Length - lastWidth);
-                            unit = supplementaryLiteral is not null ? Multi(state, supplementaryLiteral) : One(state, last);
+                            unit = supplementaryLiteral is not null ? Multi(state.Options, supplementaryLiteral) : One(state.Options, last);
                         }
                         FlushRun(state, ref frame, run);
                         if (!ParseQuantifier(ref state, ref unit, out var decayedUnit))
@@ -913,7 +913,7 @@ internal static class Utf8OwnedTreeParser
                 EndsAsciiRun(state.Pattern, end, out var final))
             {
                 state.Storage.Budget.Checkpoint();
-                AddConcatenationChild(state.Storage, ref frame, One(state, literal), final);
+                AddConcatenationChild(state.Storage, ref frame, One(state.Options, literal), final);
                 return;
             }
             OwnedLiteralRun.ForAppend(ref run, state).Append(literal);
@@ -962,7 +962,7 @@ internal static class Utf8OwnedTreeParser
             var literal = run.IsUtf8
                 ? Utf8TreeNode.CreateUtf8Literal(state.Options, run.ToUtf8(state.Storage),
                     isCompactFoldedUtf8Run: compactFoldedAlternation && run.Length >= AsciiLiteralRunLength)
-                : run.Length == 1 ? One(state, run[0]) : Multi(state, run.ToText());
+                : run.Length == 1 ? One(state.Options, run[0]) : Multi(state.Options, run.ToText());
             AddConcatenationChild(state.Storage, ref frame, literal, final);
             run.Clear();
         }
@@ -1576,13 +1576,16 @@ internal static class Utf8OwnedTreeParser
             return true;
         }
 
-        static bool IsRangeEndAhead(ParserState state, int offset)
+        static bool IsRangeEndAhead(in ParserState state, int offset)
         {
             var index = state.Position + offset;
             if (index >= state.Pattern.Length || state.Pattern[index] is ']' or '[') return false;
             if (state.Pattern[index] != '\\') return true;
-            state.Position = index;
-            return TryReadClassScalar(ref state, out _, out _);
+            // Only an escape needs a speculative decode. Keep its position
+            // and any diagnostic separate from the active parser state.
+            var probe = state;
+            probe.Position = index;
+            return TryReadClassScalar(ref probe, out _, out _);
         }
 
         static bool TryReadClassScalar(ref ParserState state, out int value, out bool canStartRange)
@@ -2144,9 +2147,9 @@ internal static class Utf8OwnedTreeParser
             return name;
         }
 
-        static bool IsNamedGroupAhead(ParserState state)
+        static bool IsNamedGroupAhead(in ParserState state)
         {
-            // state.Position is at '?' after "(?". Angle and quote openers start
+            // The position follows "(?". Angle and quote openers start
             // named, pop, or balance shapes, except lookbehind markers.
             if (state.AtEnd)
             {
@@ -2950,7 +2953,7 @@ internal static class Utf8OwnedTreeParser
             children[write] = merged;
             return write + 1;
         }
-        static bool TryTakeLookaroundKind(ParserState state, out Utf8TreeNodeKind kind, out bool isLookbehind)
+        static bool TryTakeLookaroundKind(in ParserState state, out Utf8TreeNodeKind kind, out bool isLookbehind)
         {
             kind = Utf8TreeNodeKind.Concatenate;
             isLookbehind = false;
@@ -3098,7 +3101,7 @@ internal static class Utf8OwnedTreeParser
             'x' or 'X' => RegexOptions.IgnorePatternWhitespace,
             _ => RegexOptions.None,
         };
-        static bool IsCommentAhead(ParserState state)
+        static bool IsCommentAhead(in ParserState state)
         {
             return state.Position + 2 < state.Pattern.Length &&
                 state.Pattern[state.Position + 1] == '?' &&
@@ -3173,18 +3176,18 @@ internal static class Utf8OwnedTreeParser
             return character == '*' || character == '+' || character == '?' || character == '{';
         }
 
-        static Utf8TreeNode One(ParserState state, char character)
+        static Utf8TreeNode One(RegexOptions options, char character)
         {
-            return Utf8TreeNode.Create(kind: Utf8TreeNodeKind.One, options: state.Options & ~RegexOptions.IgnoreCase,
+            return Utf8TreeNode.Create(kind: Utf8TreeNodeKind.One, options: options & ~RegexOptions.IgnoreCase,
                 ch: character, str: null, m: 0, n: 0,
-                children: null, matchCaseInsensitive: (state.Options & RegexOptions.IgnoreCase) != 0);
+                children: null, matchCaseInsensitive: (options & RegexOptions.IgnoreCase) != 0);
         }
 
-        static Utf8TreeNode Multi(ParserState state, string text)
+        static Utf8TreeNode Multi(RegexOptions options, string text)
         {
-            return Utf8TreeNode.Create(kind: Utf8TreeNodeKind.Multi, options: state.Options & ~RegexOptions.IgnoreCase,
+            return Utf8TreeNode.Create(kind: Utf8TreeNodeKind.Multi, options: options & ~RegexOptions.IgnoreCase,
                 ch: '\0', str: text, m: 0, n: 0,
-                children: null, matchCaseInsensitive: (state.Options & RegexOptions.IgnoreCase) != 0);
+                children: null, matchCaseInsensitive: (options & RegexOptions.IgnoreCase) != 0);
         }
 
         static Utf8TreeNode? FoldedSet(RegexOptions options, char value, Utf8ScalarCaseBehavior behavior)
@@ -4035,7 +4038,7 @@ internal static class Utf8OwnedTreeParser
                 positions[slot] = position;
         }
 
-        public bool AtEnd => Position >= Pattern.Length;
+        public readonly bool AtEnd => Position >= Pattern.Length;
     }
 
     // Transient declaration/fixup fields live in admitted value-array storage.
