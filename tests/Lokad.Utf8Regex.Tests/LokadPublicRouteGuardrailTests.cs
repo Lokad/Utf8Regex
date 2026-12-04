@@ -28,7 +28,7 @@ public sealed class LokadPublicRouteGuardrailTests
         // before native/fallback dispatch. No offset through these loops is fixed.
         Assert.True(regex.Inspection.DebugUsesOwnedSliceProgram);
         Assert.True(regex.Inspection.PreparedRegex.ScalarProgram is not null);
-        Assert.True(ReferenceEquals(regex.Inspection.PreparedRegex.SemanticRegex.CaptureCatalog, regex.Inspection.PreparedRegex.ScalarProgram!.CaptureCatalog));
+        Assert.True(ReferenceEquals(regex.Inspection.CaptureCatalog, regex.Inspection.PreparedRegex.ScalarProgram!.CaptureCatalog));
         var input = Encoding.UTF8.GetBytes("!éé Holmes!𐐀 Holmes!");
         Assert.True(regex.IsMatch(input));
         Assert.Equal(2, regex.Count(input));
@@ -50,7 +50,7 @@ public sealed class LokadPublicRouteGuardrailTests
         Assert.Equal(new[] { "!", "!", "!" }, splits);
         Assert.False(regex.IsMatch("Holmes"u8));
         Assert.True(regex.Inspection.PreparedRegex.ScalarProgram is not null);
-        Assert.True(ReferenceEquals(regex.Inspection.PreparedRegex.SemanticRegex.CaptureCatalog, regex.Inspection.PreparedRegex.ScalarProgram!.CaptureCatalog));
+        Assert.True(ReferenceEquals(regex.Inspection.CaptureCatalog, regex.Inspection.PreparedRegex.ScalarProgram!.CaptureCatalog));
     }
 
     [Fact]

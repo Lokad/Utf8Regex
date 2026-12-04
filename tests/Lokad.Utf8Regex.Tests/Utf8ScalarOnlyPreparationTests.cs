@@ -87,6 +87,6 @@ public sealed class Utf8ScalarOnlyPreparationTests
         Assert.Equal(NativeExecutionKind.FallbackRegex, prepared.ExecutionKind);
         Assert.False(prepared.AnchoredLiteral.HasValue);
         Assert.NotNull(prepared.ScalarProgram);
-        Assert.Same(prepared.SemanticRegex.CaptureCatalog, prepared.ScalarProgram.CaptureCatalog);
+        Assert.Same(regex.Inspection.CaptureCatalog, prepared.ScalarProgram.CaptureCatalog);
     }
 }

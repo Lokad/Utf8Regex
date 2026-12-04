@@ -42,7 +42,7 @@ public sealed class Utf8SharedCaptureMetadataTests
             Assert.Equal(oracle.GroupNumberFromName(name), regex.GroupNumberFromUtf8Name(System.Text.Encoding.UTF8.GetBytes(name)));
         var input = Encoding.UTF8.GetBytes(subject);
         var actual = Utf8MatchSequence.First(regex.CreateMatchCursor(input)); var expected = oracle.Match(subject);
-        var preparedCatalog = regex.Inspection.PreparedRegex.SemanticRegex.CaptureCatalog;
+        var preparedCatalog = regex.Inspection.CaptureCatalog;
         Assert.NotNull(preparedCatalog);
         Assert.Same(preparedCatalog, regex.Inspection.AvailableOwnedSliceProgram.CaptureCatalog);
         Assert.Equal(preparedCatalog.GroupNumbers.Length - 1, regex.Inspection.AvailableOwnedSliceProgram.GroupCount);

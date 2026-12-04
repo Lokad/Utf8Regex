@@ -31,7 +31,7 @@ public sealed class Utf8SliceLegacyFootprintTests
         Assert.Equal(NativeExecutionKind.FallbackRegex, regex.Inspection.ExecutionKind);
         var prepared = regex.Inspection.PreparedRegex;
         Assert.Null(prepared.LiteralUtf8);
-        Assert.NotNull(prepared.SemanticRegex.CaptureCatalog);
+        Assert.NotNull(prepared.ScalarProgram.CaptureCatalog);
         Assert.NotNull(prepared.ScalarProgram);
     }
 }

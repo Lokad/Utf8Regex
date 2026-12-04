@@ -18,7 +18,7 @@ internal sealed partial class Utf8LiteralCompiledEngineRuntime
         CompositeTrailingLiteralSearch? CompositeSearch);
 
     internal static Utf8LiteralCompiledEngineRuntime Create(Utf8CompiledEngineKind compiledEngineKind,
-        Utf8PreparedRegex regexPlan, RegexOptions options)
+        Utf8PreparedRegex regexPlan, RegexOptions options, string? pattern, int executionPatternOffset)
     {
         using var scope = Utf8ConstructionScope.Enter();
         var budget = scope.Budget;
@@ -49,9 +49,8 @@ internal sealed partial class Utf8LiteralCompiledEngineRuntime
             var threeByteFamily = !prefilter.HasValue && HasThreeByteLiteralFamily(regexPlan, usesRightToLeft, budget);
             var primitive = TryCreateSmallAsciiLiteralFamilyPrimitive(regexPlan, usesRightToLeft, out var prepared)
                 ? (PreparedSmallAsciiLiteralFamilySearch?)prepared : null;
-            var semantic = regexPlan.SemanticRegex;
-            var allowsSmallAsciiFamilyOutput = primitive.HasValue && semantic.Pattern is not null &&
-                HasUngroupedPattern(semantic.ExecutionPattern, budget);
+            var allowsSmallAsciiFamilyOutput = primitive.HasValue && pattern is not null &&
+                HasUngroupedPattern(pattern.AsSpan(executionPatternOffset), budget);
             _ = TryCreateShortAsciiLiteralFamilyCounter(regexPlan, usesRightToLeft, out var shortCounter);
             var composite = CreateCompositeTrailingLiteralSearch(regexPlan, usesRightToLeft);
             var result = budget.AllocateObject(new ConstructionState(regexPlan, usesRightToLeft,

@@ -22,14 +22,13 @@ internal sealed class Utf8PreparedRegex
 
     private Utf8PreparedRegex(
         Utf8AnchoredLiteralPlan anchoredLiteral, in Utf8SearchPlan searchPlan,
-        Utf8PreparedSemanticRegex semanticRegex, Utf8RegexFeatures features,
+        Utf8RegexFeatures features,
         NativeExecutionKind executionKind, Utf8SliceProgram scalarProgram, byte[]? literalUtf8,
         bool requiredLiteralProvesMatch, int requiredLiteralContinuation, byte[]? requiredLiteralTerminalSuffix,
         int requiredLiteralOptionalRun)
     {
         _anchoredLiteral = anchoredLiteral;
         _searchPlan = searchPlan;
-        SemanticRegex = semanticRegex;
         Features = features;
         ExecutionKind = executionKind;
         ScalarProgram = scalarProgram;
@@ -41,7 +40,7 @@ internal sealed class Utf8PreparedRegex
     }
 
     internal static Utf8PreparedRegex Create(
-        Utf8PreparedSemanticRegex semanticRegex, Utf8RegexFeatures features,
+        Utf8RegexFeatures features,
         NativeExecutionKind executionKind, Utf8SliceProgram scalarProgram, in Utf8SearchPlan searchPlan,
         byte[]? literalUtf8, Utf8AnchoredLiteralPlan anchoredLiteral, Utf8ConstructionBudget budget)
     {
@@ -72,12 +71,10 @@ internal sealed class Utf8PreparedRegex
         }
         budget.ReserveBytes(ObjectBytes);
         return new Utf8PreparedRegex(
-            anchoredLiteral, searchPlan, semanticRegex, features,
+            anchoredLiteral, searchPlan, features,
             executionKind, scalarProgram, literalUtf8, requiredLiteralProvesMatch,
             requiredLiteralContinuation, requiredLiteralTerminalSuffix, requiredLiteralOptionalRun);
     }
-
-    public Utf8PreparedSemanticRegex SemanticRegex { get; }
 
     public Utf8RegexFeatures Features { get; }
 

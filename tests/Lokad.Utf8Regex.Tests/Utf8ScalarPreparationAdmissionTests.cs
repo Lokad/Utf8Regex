@@ -85,6 +85,6 @@ public sealed class Utf8ScalarPreparationAdmissionTests
         Assert.NotNull(prepared);
         Assert.True(owner.Budget.ReservedBytes >= Utf8PreparedRegex.ObjectBytes);
         Assert.NotNull(prepared.ScalarProgram);
-        Assert.Same(prepared.SemanticRegex.CaptureCatalog, prepared.ScalarProgram.CaptureCatalog);
+        Assert.NotNull(prepared.ScalarProgram.CaptureCatalog);
     }
 }

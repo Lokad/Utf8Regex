@@ -1,5 +1,4 @@
 using Lokad.Utf8Regex.Internal.Planning;
-using System.Text.RegularExpressions;
 
 namespace Lokad.Utf8Regex.Internal.Execution;
 
@@ -7,7 +6,7 @@ internal static partial class Utf8CompiledOperationCursorFactory
 {
     internal static bool CanCreateInvocationMatchCursor(Utf8PreparedRegex prepared, ref Utf8SliceInvocation invocation)
     {
-        if ((prepared.SemanticRegex.Options & (RegexOptions.RightToLeft | RegexOptions.NonBacktracking)) != 0) return false;
+        if (prepared.ScalarProgram is { RightToLeft: true } or { IsNonBacktracking: true }) return false;
         switch (prepared.ExecutionKind)
         {
             case NativeExecutionKind.ExactAsciiLiteral:

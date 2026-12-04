@@ -32,6 +32,8 @@ public sealed partial class Utf8Regex
 
         public Utf8PreparedRegex PreparedRegex => _owner._preparedRegex;
 
+        internal Utf8CaptureCatalog CaptureCatalog => _owner._captureCatalog;
+
         public Utf8SearchPlan SearchPlan => _owner.SearchPlan;
 
         public Utf8SearchPortfolioKind SearchPortfolioKind => _owner.SearchPortfolioKind;

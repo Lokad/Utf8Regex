@@ -258,8 +258,12 @@ public sealed class Utf8ParserLexicalStorageAdmissionTests
         ulong work;
         using (var measured = Utf8ConstructionScope.Enter())
         {
-            var executionPattern = compile ? Utf8FrontEnd.Compile(pattern, Options).SemanticRegex.ExecutionPattern : Utf8FrontEnd.Analyze(pattern, Options).SemanticRegex.ExecutionPattern;
-            Assert.True(executionPattern == pattern.AsSpan(4));
+            int offset;
+            if (compile)
+                _ = Utf8FrontEnd.Compile(new Utf8ConstructionPattern(pattern), Options, Options, out _, out offset);
+            else
+                offset = Utf8FrontEnd.Analyze(pattern, Options).SemanticRegex.ExecutionPatternOffset;
+            Assert.Equal(4, offset);
             work = measured.Budget.DiagnosticCheckpoints;
         }
     }

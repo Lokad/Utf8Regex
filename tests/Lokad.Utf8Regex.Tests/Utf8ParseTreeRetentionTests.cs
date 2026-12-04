@@ -31,37 +31,27 @@ public sealed class Utf8ParseTreeRetentionTests
     [InlineData("(?<900>😀)\\k<900>", RegexOptions.Compiled | RegexOptions.CultureInvariant)]
     [InlineData("(?<n>.)+", RegexOptions.NonBacktracking | RegexOptions.CultureInvariant)]
     [InlineData("(?<n>.)", RegexOptions.RightToLeft | RegexOptions.CultureInvariant)]
-    public void PreparationCopiesSemanticIdentityAndBorrowsTheOriginalCatalog(string pattern, RegexOptions options)
+    public void PreparationBorrowsTheOriginalCaptureCatalog(string pattern, RegexOptions options)
     {
         var analysis = Utf8FrontEnd.Analyze(pattern, options);
         var original = analysis.SemanticRegex;
         Assert.NotNull(original.RuntimeTree);
         var prepared = Utf8RegexPreparer.Prepare(analysis, options);
-        var metadata = prepared.SemanticRegex;
-        Assert.Same(original.Pattern, metadata.Pattern);
-        Assert.Equal(original.Options, metadata.Options);
-        Assert.True(original.ExecutionPattern == metadata.ExecutionPattern);
-        Assert.True(metadata.ExecutionPattern == pattern.AsSpan(original.ExecutionPatternOffset));
-        Assert.Equal(original.ExecutionOptions, metadata.ExecutionOptions);
-        Assert.Same(original.RuntimeTree.CaptureCatalog, metadata.CaptureCatalog);
         Assert.NotNull(prepared.ScalarProgram);
-        Assert.Same(metadata.CaptureCatalog, prepared.ScalarProgram.CaptureCatalog);
+        Assert.Same(original.RuntimeTree.CaptureCatalog, prepared.ScalarProgram.CaptureCatalog);
         Assert.DoesNotContain(InspectLibraryGraph(prepared), static value => value is Utf8OwnedRegexTree or Utf8TreeNode);
         // The analysis boundary retains its useful construction input.
         Assert.NotNull(original.RuntimeTree.Root);
     }
 
     [Fact]
-    public void RetainedSemanticStateIsReadonlyAndHasNoTreeSlot()
+    public void PreparedRegexHasNoSemanticTreeOrSourceSlot()
     {
-        var type = typeof(Utf8PreparedSemanticRegex);
         var flags = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.DeclaredOnly;
-        var fields = type.GetFields(flags);
-        Assert.All(fields, static field => Assert.True(field.IsInitOnly));
-        Assert.All(type.GetProperties(flags), static property => Assert.Null(property.SetMethod));
-        Assert.DoesNotContain(fields, static field => field.FieldType == typeof(Utf8OwnedRegexTree) || field.FieldType == typeof(CultureInfo));
         var preparedFields = typeof(Utf8PreparedRegex).GetFields(flags);
-        Assert.DoesNotContain(preparedFields, static field => field.FieldType == typeof(Utf8SemanticRegex));
+        Assert.DoesNotContain(preparedFields, static field =>
+            field.FieldType == typeof(Utf8SemanticRegex) || field.FieldType == typeof(Utf8OwnedRegexTree) ||
+            field.FieldType == typeof(CultureInfo) || field.FieldType == typeof(string));
     }
 
     [Theory]
@@ -73,7 +63,7 @@ public sealed class Utf8ParseTreeRetentionTests
         {
             CultureInfo.CurrentCulture = CultureInfo.GetCultureInfo("tr-TR");
             var regex = new Utf8Regex("(?<n>i.)", options: RegexOptions.IgnoreCase | (compiled ? RegexOptions.Compiled : RegexOptions.None));
-            var catalog = regex.Inspection.PreparedRegex.SemanticRegex.CaptureCatalog;
+            var catalog = regex.Inspection.CaptureCatalog;
             Assert.NotNull(catalog);
             CultureInfo.CurrentCulture = CultureInfo.GetCultureInfo("en-US");
             var hit = Utf8MatchSequence.First(regex.CreateMatchCursor("İ😀"u8.ToArray()));

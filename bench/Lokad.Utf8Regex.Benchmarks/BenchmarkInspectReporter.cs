@@ -2556,7 +2556,7 @@ internal static partial class BenchmarkInspectReporter
     {
         var options = ParseRegexOptions(optionsText);
         using var owner = Utf8ConstructionScope.Enter();
-        var prepared = Utf8FrontEnd.Compile(new Utf8ConstructionPattern(pattern), options, options, out var root);
+        var prepared = Utf8FrontEnd.Compile(new Utf8ConstructionPattern(pattern), options, options, out var root, out _);
         Console.WriteLine($"Pattern           : {pattern}");
         Console.WriteLine($"Options           : {options}");
         Console.WriteLine($"ExecutionKind     : {prepared.ExecutionKind}");

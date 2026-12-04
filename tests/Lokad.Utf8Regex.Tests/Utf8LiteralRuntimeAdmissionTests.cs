@@ -14,9 +14,9 @@ public sealed class Utf8LiteralRuntimeAdmissionTests
     private static Utf8PreparedRegex Plan(string pattern) => new Utf8Regex(pattern, options: RegexOptions.CultureInvariant).Inspection.PreparedRegex;
     private static object? Field(object instance, string name) => instance.GetType()
         .GetField(name, BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(instance);
-    private static Utf8LiteralCompiledEngineRuntime Create(Utf8PreparedRegex plan, bool reverse) =>
+    private static Utf8LiteralCompiledEngineRuntime Create(Utf8PreparedRegex plan, string pattern, bool reverse) =>
         Utf8LiteralCompiledEngineRuntime.Create(Utf8CompiledEngineSelector.Select(plan), plan,
-            reverse ? RegexOptions.RightToLeft : RegexOptions.None);
+            reverse ? RegexOptions.RightToLeft : RegexOptions.None, pattern, 0);
     private static readonly string[] Patterns = ["abc", "café", "", "foo|bar", "zoo|apple|cat", "a|z", "ab|ac",
         "aaaaa|bbbbb|ccccc", "abc|def|ghi|jkl", "中文词|日本人|韩国人", "中文|日本", "中|日", "😀|😃", "éé|öü",
         "foo(?=bar)", "中(?=文)", @"\b(?:foo|bar)\b", "foo|foobar", "a0x|a1y|b0x|b1y"];
@@ -50,7 +50,7 @@ public sealed class Utf8LiteralRuntimeAdmissionTests
     {
         var plan = Plan(pattern);
         using var owner = new Utf8ConstructionScope(ulong.MaxValue, ulong.MaxValue, ulong.MaxValue);
-        var runtime = Create(plan, reverse);
+        var runtime = Create(plan, pattern, reverse);
         var candidates = plan.SearchPlan.AlternateLiteralsUtf8;
         var eligible = !reverse && plan.ExecutionKind == NativeExecutionKind.ExactUtf8Literals &&
             !plan.SearchPlan.HasBoundaryRequirements && !plan.SearchPlan.HasTrailingLiteralRequirement &&
@@ -82,7 +82,7 @@ public sealed class Utf8LiteralRuntimeAdmissionTests
         // every byte cutoff; separate emission tests sweep instruction slots.
         using (var funded = new Utf8ConstructionScope(ulong.MaxValue, ulong.MaxValue, ulong.MaxValue))
         {
-            _ = funded.Budget.AllocateObject(17, static value => new Box(value)); _ = Create(plan, false);
+            _ = funded.Budget.AllocateObject(17, static value => new Box(value)); _ = Create(plan, pattern, false);
             peak = funded.Budget.PeakBytes - 128; loan = funded.Budget.ReservedBytes;
             slots = funded.Budget.Reserved;
         }
@@ -92,7 +92,7 @@ public sealed class Utf8LiteralRuntimeAdmissionTests
             using var owner = new Utf8ConstructionScope(ulong.MaxValue, 128 + allowance,
                 ulong.MaxValue);
             var parent = owner.Budget.AllocateObject(17, static value => new Box(value)); var checkpoint = owner.Budget.ReservedBytes;
-            var error = Record.Exception(() => _ = Create(plan, false));
+            var error = Record.Exception(() => _ = Create(plan, pattern, false));
             if (error is null) { successes++; Assert.Equal(loan, owner.Budget.ReservedBytes); }
             else
             {
@@ -115,10 +115,10 @@ public sealed class Utf8LiteralRuntimeAdmissionTests
     {
         var plan = Plan(pattern); ulong required;
         using (var funded = new Utf8ConstructionScope(ulong.MaxValue, ulong.MaxValue, ulong.MaxValue))
-        { _ = Create(plan, false); required = funded.Budget.PeakDepth; }
+        { _ = Create(plan, pattern, false); required = funded.Budget.PeakDepth; }
         using var owner = new Utf8ConstructionScope(ulong.MaxValue, ulong.MaxValue, (ulong)depth);
         var parent = owner.Budget.AllocateObject(17, static value => new Box(value)); var checkpoint = owner.Budget.ReservedBytes;
-        var error = Record.Exception(() => _ = Create(plan, false));
+        var error = Record.Exception(() => _ = Create(plan, pattern, false));
         if ((ulong)depth < required)
         {
             Assert.Equal(Utf8ResourceLimitKind.ConstructionDepth, Assert.IsType<Utf8ResourceLimitExceededException>(error).ResourceKind);

@@ -174,10 +174,9 @@ public sealed class AsciiSimplePatternTests
     public void VectorizedFixedWidthCountMatchesDotNet(string pattern, string input)
     {
 
-        var analysis = Utf8FrontEnd.Compile(pattern, RegexOptions.CultureInvariant);
         var inputBytes = System.Text.Encoding.UTF8.GetBytes(input);
 
-        var actual = new Utf8Regex(analysis.SemanticRegex.Pattern, options: analysis.SemanticRegex.Options).Count(inputBytes);
+        var actual = new Utf8Regex(pattern, options: RegexOptions.CultureInvariant).Count(inputBytes);
         Assert.Equal(Regex.Count(input, pattern, RegexOptions.CultureInvariant), actual);
     }
 
@@ -196,7 +195,6 @@ public sealed class AsciiSimplePatternTests
         var random = new Random(1729);
         foreach (var patternCase in patterns)
         {
-            var analysis = Utf8FrontEnd.Compile(patternCase.Pattern, RegexOptions.CultureInvariant);
             for (var length = 35; length <= 257; length++)
             {
                 var chars = new char[length];
@@ -208,7 +206,7 @@ public sealed class AsciiSimplePatternTests
 
                 var input = new string(chars);
                 var inputBytes = System.Text.Encoding.UTF8.GetBytes(input);
-                var actual = new Utf8Regex(analysis.SemanticRegex.Pattern, options: analysis.SemanticRegex.Options).Count(inputBytes);
+                var actual = new Utf8Regex(patternCase.Pattern, options: RegexOptions.CultureInvariant).Count(inputBytes);
                 Assert.Equal(Regex.Count(input, patternCase.Pattern, RegexOptions.CultureInvariant), actual);
             }
         }
@@ -222,7 +220,6 @@ public sealed class AsciiSimplePatternTests
         {
             var prefix = new string('a', width - 2);
             var pattern = prefix + "[0-9]b";
-            var analysis = Utf8FrontEnd.Compile(pattern, RegexOptions.CultureInvariant);
             var corpus = string.Concat(Enumerable.Repeat(prefix + "1b-" + prefix + "Xb-", 16));
             for (var length = width + 31; length <= width + 95; length++)
             {
@@ -232,7 +229,7 @@ public sealed class AsciiSimplePatternTests
                 {
                     var storage = Enumerable.Repeat((byte)'x', offset + length + 33).ToArray();
                     bytes.CopyTo(storage.AsSpan(offset));
-                    var actual = new Utf8Regex(analysis.SemanticRegex.Pattern, options: analysis.SemanticRegex.Options).Count(storage.AsSpan(offset, length));
+                    var actual = new Utf8Regex(pattern, options: RegexOptions.CultureInvariant).Count(storage.AsSpan(offset, length));
                     Assert.Equal(expected, actual);
                 }
             }
@@ -248,10 +245,9 @@ public sealed class AsciiSimplePatternTests
             "ab1d-ab2d-ab3d-ab4d-",
             new string('x', 512),
             "-ab7d");
-        var analysis = Utf8FrontEnd.Compile(pattern, RegexOptions.CultureInvariant);
         var inputBytes = System.Text.Encoding.UTF8.GetBytes(input);
 
-        var actual = new Utf8Regex(analysis.SemanticRegex.Pattern, options: analysis.SemanticRegex.Options).Count(inputBytes);
+        var actual = new Utf8Regex(pattern, options: RegexOptions.CultureInvariant).Count(inputBytes);
         Assert.Equal(Regex.Count(input, pattern, RegexOptions.CultureInvariant), actual);
     }
 
@@ -2770,7 +2766,7 @@ public sealed class AsciiSimplePatternTests
         Assert.True(matchRegex.Inspection.PreparedRegex.ScalarProgram is not null);
         if (!compiled)
         {
-            Assert.True(ReferenceEquals(matchRegex.Inspection.PreparedRegex.SemanticRegex.CaptureCatalog, matchRegex.Inspection.PreparedRegex.ScalarProgram!.CaptureCatalog));
+            Assert.True(ReferenceEquals(matchRegex.Inspection.CaptureCatalog, matchRegex.Inspection.PreparedRegex.ScalarProgram!.CaptureCatalog));
         }
         var detailedRegex = new Utf8Regex(pattern, options: options);
         var expectedDetailed = oracle.Match(text);
@@ -3907,7 +3903,7 @@ public sealed class AsciiSimplePatternTests
         Assert.True(matchRegex.Inspection.PreparedRegex.ScalarProgram is not null);
         if (!compiled)
         {
-            Assert.True(ReferenceEquals(matchRegex.Inspection.PreparedRegex.SemanticRegex.CaptureCatalog, matchRegex.Inspection.PreparedRegex.ScalarProgram!.CaptureCatalog));
+            Assert.True(ReferenceEquals(matchRegex.Inspection.CaptureCatalog, matchRegex.Inspection.PreparedRegex.ScalarProgram!.CaptureCatalog));
         }
         var detailedRegex = new Utf8Regex(pattern, options: options);
         var expectedDetailed = oracle.Match(text);
