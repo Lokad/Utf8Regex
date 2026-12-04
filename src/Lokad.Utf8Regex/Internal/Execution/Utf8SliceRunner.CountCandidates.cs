@@ -2346,10 +2346,36 @@ internal static partial class Utf8SliceRunner
                 return true;
             }
         }
-        return TryFindPreparedLiteralContinuation(program, input, ref position, search, screenedLiteral,
+        if (TryFindPreparedLiteralContinuation(program, input, ref position, search, screenedLiteral,
             continuation, ref invocation, out outcome, existenceOnly: false,
             terminalSuffix: terminalSuffix, optionalLiteralRun: optionalLiteralRun,
-            checkedBySeek: seek && search.Length == 1 && invocation.CheckpointHook is null);
+            checkedBySeek: seek && search.Length == 1 && invocation.CheckpointHook is null))
+            return true;
+
+        if (optionalLiteralRun == 0 || classWindow || capturedWindow || position <= screenedLiteral) return false;
+
+        // The rejected hit advanced the floor. Use the same admitted scan as
+        // Count for the rest, stopping before a possible earlier match.
+        var end = position;
+        var scan = ScanPreparedLiteralRanges(program, input, search.Needle, default,
+            ref end, ref screenedLiteral, ref invocation, stopAtFirst: true);
+        if (scan.Breach != Utf8ExecutionLimitKind.None)
+        {
+            outcome = new(false, -1, -1, scan.Breach);
+            return true;
+        }
+        if (scan.Count != 0)
+        {
+            outcome = new(true, screenedLiteral, end, Utf8ExecutionLimitKind.None);
+            return true;
+        }
+        if (screenedLiteral >= 0)
+        {
+            position = screenedLiteral;
+            return false;
+        }
+        outcome = new(false, -1, -1, Utf8ExecutionLimitKind.None);
+        return true;
     }
 
     private static int MatchPreparedLiteralTail(Utf8SliceProgram program, ReadOnlySpan<byte> input,
@@ -2373,9 +2399,9 @@ internal static partial class Utf8SliceRunner
         return input[end..].StartsWith(suffix) ? end + suffix.Length : BranchedPrefixRejected;
     }
 
-    internal static Utf8SliceCountOutcome CountPreparedLiteralRanges(Utf8SliceProgram program,
+    internal static Utf8SliceCountOutcome ScanPreparedLiteralRanges(Utf8SliceProgram program,
         ReadOnlySpan<byte> input, ReadOnlySpan<byte> prefix, ReadOnlySpan<byte> suffix,
-        ref int position, ref int screenedLiteral, ref Utf8SliceInvocation invocation)
+        ref int position, ref int screenedLiteral, ref Utf8SliceInvocation invocation, bool stopAtFirst = false)
     {
         var count = 0;
         var branched = suffix.IsEmpty;
@@ -2424,6 +2450,12 @@ internal static partial class Utf8SliceRunner
                     break;
                 }
                 count++;
+                if (stopAtFirst)
+                {
+                    screenedLiteral = position;
+                    position = end;
+                    break;
+                }
                 position = end;
             }
             if (screenedLiteral >= 0) break;

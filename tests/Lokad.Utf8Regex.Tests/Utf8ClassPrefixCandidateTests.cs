@@ -624,11 +624,14 @@ public sealed class Utf8ClassPrefixCandidateTests
         Assert.Equal(found ? new Utf8CaptureRange(0, input.Length) : default, regex.Match(input));
     }
 
-    [Fact]
-    public void PreparedNegatedRunsKeepGreedyEndpointsAndWideFallback()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void PreparedNegatedRunsKeepGreedyEndpointsAndWideFallback(bool longFirstPath)
     {
         const string pattern = @"https?://[^\s/?#]+[^\s?#]*(?:\?[^\s#]*)?";
-        var text = new string(' ', 260) + "http://?missing https://host/path?first?second#stop " +
+        var firstPath = longFirstPath ? new string('v', 150) : "path";
+        var text = new string(' ', 260) + "http://?missing https://host/" + firstPath + "?first?second#stop " +
             "https://😀.test/path https://a/" + new string('v', 130) + "#tail";
         var input = Encoding.UTF8.GetBytes(text);
         var expected = new Regex(pattern).Matches(text);
@@ -672,6 +675,35 @@ public sealed class Utf8ClassPrefixCandidateTests
         Assert.Equal(4, regex.RequiredLiteralContinuation);
         Assert.Equal(3, Regex.Count(text, pattern));
         Assert.Equal(3, regex.Count(input, token.Token));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void OptionalLiteralMatchChecksInterruptionAfterRejectedCandidates(bool expire)
+    {
+        var reads = 0;
+        var stopAt = int.MaxValue;
+        using var source = new CancellationTokenSource();
+        using var clock = Utf8ExecutionDeadline.UseClockForDiagnostics(() =>
+        {
+            if (++reads != stopAt) return 0;
+            if (expire) return 50;
+            source.Cancel();
+            return 0;
+        });
+        using var regex = new Utf8Regex(@"https?://[^\s/?#]+[^\s?#]*(?:\?[^\s#]*)?", RegexOptions.CultureInvariant,
+            new() { MatchTimeout = TimeSpan.FromMilliseconds(20), ResourcePolicy = Funded });
+        var input = Encoding.UTF8.GetBytes(string.Concat(Enumerable.Repeat("http:///? httpss://bad http:// # ", 140)));
+        reads = 0;
+        Assert.False(regex.Match(input, cancellationToken: source.Token).Success);
+        stopAt = reads;
+        Assert.True(stopAt > 1);
+        reads = 0;
+
+        var failure = Record.Exception(() => regex.Match(input, cancellationToken: source.Token));
+        if (expire) Assert.IsType<RegexMatchTimeoutException>(failure);
+        else Assert.Equal(source.Token, Assert.IsType<OperationCanceledException>(failure).CancellationToken);
     }
 
     [Theory]

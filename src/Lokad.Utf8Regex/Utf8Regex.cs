@@ -706,7 +706,7 @@ public sealed partial class Utf8Regex : IDisposable
                 invocation.Budget.Limits.MaxDepth is 0 or >= Utf8SliceRunner.BranchedPrefixInstructionLimit &&
                 Utf8BytePosition.IsScalarBoundary(input, startByte))
             {
-                var proved = Utf8SliceRunner.CountPreparedLiteralRanges(program, input, prefix.Needle,
+                var proved = Utf8SliceRunner.ScanPreparedLiteralRanges(program, input, prefix.Needle,
                     suffix, ref startByte, ref screenedLiteral, ref invocation);
                 if (proved.Breach != Utf8ExecutionLimitKind.None) throw invocation.Budget.CreateResourceFailure();
                 countedPrefix += proved.Count;
