@@ -654,7 +654,7 @@ internal sealed class Utf8SliceProgram
         string[] groupNames,
         bool requiresUnicodeWordBoundary,
         bool requiresUnicodeShorthand,
-        bool isRoot, Utf8BoundedProgramEmitter.Compilation proofCompilation, bool terminalSuffixAlternatives,
+        bool isRoot, Utf8BoundedProgramEmitter.Compilation proofCompilation, Utf8SliceTerminalRootKind knownTerminalRoot,
         (int Start, int TrailingBoundary, byte[]? Bytes) terminalDotTail)
     {
         Instructions = instructions;
@@ -726,9 +726,9 @@ internal sealed class Utf8SliceProgram
 
         // Instructions and flags are complete before publishing the program.
         // Keep this bounded, allocation-free proof off repeated match attempts.
-        TerminalRoot = terminalSuffixAlternatives
-            ? Utf8SliceTerminalRootKind.AsciiSuffixAlternatives
-            : Utf8SliceRunner.ClassifyTerminalRoot(this);
+        TerminalRoot = knownTerminalRoot == Utf8SliceTerminalRootKind.None
+            ? Utf8SliceRunner.ClassifyTerminalRoot(this)
+            : knownTerminalRoot;
         HasSingleCapturePerGroup = hasSingleCapturePerGroup;
         if (decimalChain)
         {
@@ -962,7 +962,24 @@ internal sealed class Utf8SliceProgram
         ulong closedCaptureSlots = 0;
         var lastCaptureMarker = -1;
         budget.Checkpoint();
-        for (var pc = 0; pc < instructions.Length; pc++)
+        var knownTerminalRoot = terminalSuffixAlternatives ? Utf8SliceTerminalRootKind.AsciiSuffixAlternatives :
+            Utf8SliceTerminalRootKind.None;
+        var firstUnpreparedInstruction = 0;
+        if (instructions.Length == 11 && isRoot && forwardBacktracking && groupCount == 0 &&
+            Utf8SliceRunner.HasTerminalDecimalWithOptionalFraction(instructions))
+        {
+            knownTerminalRoot = Utf8SliceTerminalRootKind.DecimalWithOptionalFraction;
+            if (!budget.HasActiveCheckpoint && !hasEpsilonAncestors)
+            {
+                // The exact shape proves both single-atom bodies. The first
+                // repeat can skip the fraction and the second ends at Accept.
+                PrepareTerminalDecimalRepeat(instructions, 0, 3);
+                PrepareTerminalDecimalRepeat(instructions, 6, 9);
+                requiresUnicodeShorthand = hasUnicodePatternAtoms = true;
+                firstUnpreparedInstruction = instructions.Length;
+            }
+        }
+        for (var pc = firstUnpreparedInstruction; pc < instructions.Length; pc++)
         {
             ref readonly var instruction = ref instructions[pc];
             var kind = instruction.Kind;
@@ -1167,7 +1184,15 @@ internal sealed class Utf8SliceProgram
             groupNames,
             requiresUnicodeWordBoundary,
             requiresUnicodeShorthand,
-            isRoot, proofCompilation, terminalSuffixAlternatives, terminalDotTail);
+            isRoot, proofCompilation, knownTerminalRoot, terminalDotTail);
+    }
+
+    private static void PrepareTerminalDecimalRepeat(Span<Utf8SliceInstruction> code, int header, int exit)
+    {
+        code[header] = code[header] with { HasSingleAtomBody = true };
+        var instruction = code[exit];
+        code[exit] = new(instruction.Kind, instruction.A, instruction.B,
+            instruction.C | Utf8SliceInstruction.RepeatExitAcceptsEmptyTailFlag, instruction.D);
     }
 
     internal Utf8SliceInstruction[] Instructions { get; }

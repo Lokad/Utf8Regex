@@ -80,7 +80,11 @@ internal static partial class Utf8SliceRunner
                 { Kind: Utf8SliceInstructionKind.Accept }
             ])
             return Utf8SliceTerminalRootKind.LazyDotLiteral;
-        if (program.GroupCount == 0 && program.Instructions is
+        return CanRunTerminalClassRepeat(program) ? Utf8SliceTerminalRootKind.ClassRepeat : Utf8SliceTerminalRootKind.None;
+    }
+
+    internal static bool HasTerminalDecimalWithOptionalFraction(ReadOnlySpan<Utf8SliceInstruction> code)
+        => code is
             [
                 { Kind: Utf8SliceInstructionKind.RepeatGreedy, A: 3, B: 0, RepeatMinimum: 1, RepeatMaximum: long.MaxValue },
                 { IsDecimalDigitSet: true },
@@ -93,10 +97,7 @@ internal static partial class Utf8SliceRunner
                 { Kind: Utf8SliceInstructionKind.RepeatEnd, A: 6 },
                 { Kind: Utf8SliceInstructionKind.RepeatExit, A: 1 },
                 { Kind: Utf8SliceInstructionKind.Accept }
-            ])
-            return Utf8SliceTerminalRootKind.DecimalWithOptionalFraction;
-        return CanRunTerminalClassRepeat(program) ? Utf8SliceTerminalRootKind.ClassRepeat : Utf8SliceTerminalRootKind.None;
-    }
+            ];
 
     internal static bool HasTerminalAsciiSuffixAlternatives(ReadOnlySpan<Utf8SliceInstruction> code)
     {
