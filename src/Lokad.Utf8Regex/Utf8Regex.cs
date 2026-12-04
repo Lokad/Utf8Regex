@@ -100,7 +100,7 @@ public sealed partial class Utf8Regex : IDisposable
                     matchTimeout == Regex.InfiniteMatchTimeout, out var root, out var hasScalarBoundaryLiterals, proofTier);
             var preparedRegex = _preparedRegex;
             _asciiLiteralCountAnchorOffset = -1;
-            if (!preparedRegex.Features.HasUnboundedRepeat)
+            if (!preparedRegex.Features.HasUnboundedRepeat && preparedRegex.SearchPlan.PackedBoundaryVerifier is null)
             {
                 if (matchTimeout == Regex.InfiniteMatchTimeout &&
                     IsPlainAsciiLiteral(pattern, preparedRegex, options) && preparedRegex.LiteralUtf8 is { } asciiLiteral)

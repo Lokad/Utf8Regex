@@ -25,14 +25,17 @@ internal readonly struct Utf8SearchPlan
         var requiredPrefilterLiteralUtf8 = NullIfEmpty(facts.RequiredPrefilterLiteralUtf8);
         var requiredPrefilterAlternateLiteralsUtf8 = NullIfEmpty(facts.RequiredPrefilterAlternateLiteralsUtf8);
         var trailingLiteralUtf8 = NullIfEmpty(facts.TrailingLiteralUtf8);
-        var minRequiredLength = facts.MinRequiredLength;
-        var exactRequiredLength = facts.ExactRequiredLength;
-        var maxPossibleLength = facts.MaxPossibleLength;
         var leadingBoundary = facts.LeadingBoundary;
         var trailingBoundary = facts.TrailingBoundary;
         Kind = kind;
         LiteralUtf8 = literalUtf8;
         CanGuideFallbackStarts = canGuideFallbackStarts;
+        TrailingLiteralUtf8 = trailingLiteralUtf8;
+        MinRequiredLength = facts.MinRequiredLength;
+        ExactRequiredLength = facts.ExactRequiredLength;
+        MaxPossibleLength = facts.MaxPossibleLength;
+        LeadingBoundary = leadingBoundary;
+        TrailingBoundary = trailingBoundary;
         PreparedSubstringSearch? literalSearch = literalUtf8 is not null
             ? new PreparedSubstringSearch(literalUtf8, kind == Utf8SearchKind.AsciiFoldedByteLiteral)
             : null;
@@ -58,6 +61,11 @@ internal readonly struct Utf8SearchPlan
         var packedBoundaryOnly = BoundaryFamilyCounter is not null && executionKind == NativeExecutionKind.ExactUtf8Literals &&
             scalarProgram is { RightToLeft: false, IsNonBacktracking: false, GroupCount: 0, IgnoreCase: false,
                 HasContiguousAnchor: false, SawLookaround: false, CanMatchEmpty: false, HasConditionalTest: false };
+        if (packedBoundaryOnly && requiredPrefilterLiteralUtf8 is null && requiredPrefilterAlternateLiteralsUtf8 is null)
+        {
+            PortfolioKind = Utf8SearchPortfolioKind.ExactDirectFamily;
+            return;
+        }
         PreparedSearcher = kind switch
         {
             Utf8SearchKind.ExactAsciiLiteral or Utf8SearchKind.FixedDistanceAsciiLiteral when literalSearch is { } exact
@@ -91,12 +99,6 @@ internal readonly struct Utf8SearchPlan
         if (scalarProgram is not null && Utf8SliceRunner.PrepareAlignedDelimiterAlternatives(
             scalarProgram, RequiredPrefilterAlternatives, budget))
             AlignedClassDelimiterProgram = scalarProgram;
-        TrailingLiteralUtf8 = trailingLiteralUtf8;
-        MinRequiredLength = minRequiredLength;
-        ExactRequiredLength = exactRequiredLength;
-        MaxPossibleLength = maxPossibleLength;
-        LeadingBoundary = leadingBoundary;
-        TrailingBoundary = trailingBoundary;
     }
 
     public static Utf8SearchPlan Prepare(in Utf8SearchFacts facts, Utf8SliceProgram? scalarProgram = null,

@@ -11,6 +11,7 @@ internal static class Utf8CompiledEngineSelector
 {
     public static Utf8CompiledEngineKind Select(Utf8PreparedRegex plan)
     {
+        if (!plan.HasLiteralPlan) return Utf8CompiledEngineKind.FallbackRegex;
         ref readonly var searchPlan = ref plan.SearchPlan;
         var single = plan.ExecutionKind is NativeExecutionKind.ExactAsciiLiteral or NativeExecutionKind.ExactUtf8Literal or NativeExecutionKind.AsciiLiteralIgnoreCase;
         // Empty literals have no search candidate; the scalar cursor owns progress.

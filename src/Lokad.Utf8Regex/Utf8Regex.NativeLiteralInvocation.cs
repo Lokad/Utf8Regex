@@ -75,8 +75,7 @@ public sealed partial class Utf8Regex
     {
         ref readonly var searchPlan = ref prepared.SearchPlan;
         return (options & RegexOptions.ECMAScript) == 0 &&
-            searchPlan is { HasBoundaryRequirements: true, HasTrailingLiteralRequirement: false } &&
-            searchPlan.SearchOperation.Confirmation.Kind == Utf8ConfirmationKind.BoundaryRequirements &&
+            searchPlan is { HasPreparedSearcher: true, HasBoundaryRequirements: true, HasTrailingLiteralRequirement: false } &&
             CanUseNativeLiteralSearch(prepared, program, maximumAlternatives: 8, allowBoundaries: true);
     }
 
