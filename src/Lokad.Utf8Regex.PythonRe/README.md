@@ -105,126 +105,126 @@ Tables rank the paired `PythonRe / CPython re` ratio from highest to lowest with
 
 FindAllStrings, FindAllUtf8 and FindAllStringsFromOffset rows are historical measurements of the removed FindAllToUtf8 API. They are no longer refreshed and do not qualify current cursor materialization. Structural rows compose the retained cursor in benchmark host code.
 
-Snapshot SHA-256: `502CB62DDB16FB931689A1FD71D8BD9548F654E191917E254C575AF280F91E83`. Catalog SHA-256: `F6BD468373285EBCF911F7BC6EC28FEC18721E9397A5B4C544F3DDCA579BF38F`.
+Snapshot SHA-256: `5CDBBE4B9D2C65FC41D50DAD0BA8012A340377617C879E06AA80A15C1765F522`. Catalog SHA-256: `F6BD468373285EBCF911F7BC6EC28FEC18721E9397A5B4C544F3DDCA579BF38F`.
 
-Public Status: `66` managed faster, `0` equivalent, `0` CPython faster, `7` inconclusive, `3` unqualified.
+Public Status: `64` managed faster, `0` equivalent, `0` CPython faster, `9` inconclusive, `3` unqualified.
 
-Measured source `0c364d11ec19`: .NET 11.0.0; CPython 3.13.2. Selective refreshes retain each row's recorded identity.
+Measured source `9d58b1404fe9`: .NET 11.0.0; CPython 3.13.2. Selective refreshes retain each row's recorded identity.
 
 ### Direct matching
 
 | Case | Operation | PythonRe elapsed | CPython re elapsed | Status | Ratio (lower is better) |
 | --- | --- | ---: | ---: | --- | ---: |
-| `multiline/search-miss` | `Search` | 0.234 us | 0.287 us | Managed faster | 0.81x |
-| `verbose/fullmatch-hit` | `FullMatch` | 0.338 us | 0.418 us | Managed faster | 0.81x |
-| `common/date-miss` | `IsMatch` | 0.661 us | 0.850 us | Managed faster | 0.78x |
-| `reluctant/search-hit` | `Search` | 0.313 us | 0.476 us | Managed faster | 0.65x |
-| `backreference/fullmatch-hit` | `FullMatch` | 0.223 us | 0.369 us | Managed faster | 0.61x |
-| `atomic/search-hit` | `Search` | 0.256 us | 0.431 us | Managed faster | 0.59x |
-| `lookahead/search-miss` | `Search` | 0.127 us | 0.223 us | Managed faster | 0.57x |
-| `common/ip-match` | `IsMatch` | 0.173 us | 0.318 us | Managed faster | 0.55x |
-| `dotall/fullmatch-hit` | `FullMatch` | 0.228 us | 0.418 us | Managed faster | 0.54x |
-| `scoped-inline/search-hit` | `Search` | 0.222 us | 0.412 us | Managed faster | 0.54x |
-| `possessive/search-hit` | `Search` | 0.228 us | 0.431 us | Managed faster | 0.53x |
-| `prefix/match` | `Match` | 0.184 us | 0.373 us | Managed faster | 0.49x |
-| `unicode-category/search-miss` | `Search` | 0.111 us | 0.236 us | Managed faster | 0.47x |
-| `multiline/search-hit` | `Search` | 0.206 us | 0.441 us | Managed faster | 0.47x |
-| `lookbehind/search-hit` | `Search` | 0.206 us | 0.450 us | Managed faster | 0.46x |
-| `leading-inline/search-hit` | `Search` | 0.209 us | 0.462 us | Managed faster | 0.46x |
-| `ignorecase/search-hit` | `Search` | 0.215 us | 0.478 us | Managed faster | 0.45x |
-| `alternation/search-miss` | `Search` | 0.111 us | 0.260 us | Managed faster | 0.42x |
-| `ignorecase/search-miss` | `Search` | 0.125 us | 0.312 us | Managed faster | 0.40x |
-| `search-offset/literal-hit` | `SearchFromOffset` | 0.110 us | 0.319 us | Managed faster | 0.34x |
-| `greedy/search-miss` | `Search` | 0.082 us | 0.245 us | Managed faster | 0.33x |
-| `unicode-option/search-hit` | `Search` | 0.210 us | 0.640 us | Managed faster | 0.33x |
-| `possessive/search-miss` | `Search` | 0.072 us | 0.234 us | Managed faster | 0.31x |
-| `ascii-option/search-hit` | `Search` | 0.130 us | 0.424 us | Managed faster | 0.31x |
-| `lookahead/search-hit` | `Search` | 0.117 us | 0.409 us | Managed faster | 0.29x |
-| `atomic/search-miss` | `Search` | 0.082 us | 0.288 us | Managed faster | 0.28x |
-| `unicode-literal/search-miss` | `Search` | 0.080 us | 0.314 us | Managed faster | 0.26x |
-| `literal/search-early` | `Search` | 0.075 us | 0.329 us | Managed faster | 0.23x |
-| `literal/fullmatch` | `FullMatch` | 0.062 us | 0.451 us | Managed faster | 0.14x |
-| `unicode/fullmatch` | `FullMatch` | 3.346 us | 26.066 us | Managed faster | 0.13x |
-| `unicode-literal/search-hit` | `Search` | 0.078 us | 0.643 us | Managed faster | 0.12x |
-| `supplementary/fullmatch-hit` | `FullMatch` | 0.063 us | 0.599 us | Managed faster | 0.11x |
-| `literal/search-miss` | `Search` | 1.062 us | 22.055 us | Managed faster | 0.05x |
-| `literal/search` | `Search` | 1.068 us | 22.323 us | Managed faster | 0.05x |
-| `literal/ismatch` | `IsMatch` | 1.056 us | 22.182 us | Managed faster | 0.05x |
-| `anchor/fullmatch-miss` | `FullMatch` | 0.195 us | 0.208 us | Unqualified | — |
-| `backreference/named-fullmatch-miss` | `FullMatch` | 0.220 us | 0.224 us | Unqualified | — |
-| `lookbehind/search-miss` | `Search` | 0.208 us | 0.242 us | Unqualified | — |
+| `multiline/search-miss` | `Search` | 0.235 us | 0.288 us | Managed faster | 0.81x |
+| `common/date-miss` | `IsMatch` | 0.670 us | 0.842 us | Managed faster | 0.80x |
+| `verbose/fullmatch-hit` | `FullMatch` | 0.328 us | 0.415 us | Managed faster | 0.79x |
+| `reluctant/search-hit` | `Search` | 0.309 us | 0.471 us | Managed faster | 0.65x |
+| `atomic/search-hit` | `Search` | 0.271 us | 0.433 us | Managed faster | 0.63x |
+| `backreference/fullmatch-hit` | `FullMatch` | 0.219 us | 0.365 us | Managed faster | 0.60x |
+| `common/ip-match` | `IsMatch` | 0.180 us | 0.317 us | Managed faster | 0.57x |
+| `lookahead/search-miss` | `Search` | 0.125 us | 0.223 us | Managed faster | 0.56x |
+| `possessive/search-hit` | `Search` | 0.242 us | 0.431 us | Managed faster | 0.56x |
+| `scoped-inline/search-hit` | `Search` | 0.232 us | 0.419 us | Managed faster | 0.55x |
+| `dotall/fullmatch-hit` | `FullMatch` | 0.225 us | 0.413 us | Managed faster | 0.55x |
+| `prefix/match` | `Match` | 0.191 us | 0.370 us | Managed faster | 0.52x |
+| `lookbehind/search-hit` | `Search` | 0.220 us | 0.443 us | Managed faster | 0.50x |
+| `leading-inline/search-hit` | `Search` | 0.219 us | 0.444 us | Managed faster | 0.49x |
+| `unicode-category/search-miss` | `Search` | 0.113 us | 0.238 us | Managed faster | 0.48x |
+| `ignorecase/search-hit` | `Search` | 0.211 us | 0.464 us | Managed faster | 0.46x |
+| `multiline/search-hit` | `Search` | 0.203 us | 0.446 us | Managed faster | 0.45x |
+| `alternation/search-miss` | `Search` | 0.114 us | 0.261 us | Managed faster | 0.44x |
+| `ignorecase/search-miss` | `Search` | 0.122 us | 0.311 us | Managed faster | 0.39x |
+| `greedy/search-miss` | `Search` | 0.083 us | 0.246 us | Managed faster | 0.34x |
+| `search-offset/literal-hit` | `SearchFromOffset` | 0.109 us | 0.322 us | Managed faster | 0.34x |
+| `unicode-option/search-hit` | `Search` | 0.207 us | 0.640 us | Managed faster | 0.32x |
+| `ascii-option/search-hit` | `Search` | 0.130 us | 0.410 us | Managed faster | 0.32x |
+| `possessive/search-miss` | `Search` | 0.074 us | 0.234 us | Managed faster | 0.32x |
+| `atomic/search-miss` | `Search` | 0.083 us | 0.284 us | Managed faster | 0.29x |
+| `lookahead/search-hit` | `Search` | 0.116 us | 0.407 us | Managed faster | 0.28x |
+| `unicode-literal/search-miss` | `Search` | 0.082 us | 0.313 us | Managed faster | 0.26x |
+| `literal/search-early` | `Search` | 0.078 us | 0.318 us | Managed faster | 0.25x |
+| `unicode/fullmatch` | `FullMatch` | 3.747 us | 24.618 us | Managed faster | 0.15x |
+| `literal/fullmatch` | `FullMatch` | 0.065 us | 0.463 us | Managed faster | 0.14x |
+| `unicode-literal/search-hit` | `Search` | 0.077 us | 0.637 us | Managed faster | 0.12x |
+| `supplementary/fullmatch-hit` | `FullMatch` | 0.067 us | 0.602 us | Managed faster | 0.11x |
+| `literal/search` | `Search` | 1.080 us | 22.214 us | Managed faster | 0.05x |
+| `literal/search-miss` | `Search` | 1.057 us | 21.867 us | Managed faster | 0.05x |
+| `literal/ismatch` | `IsMatch` | 1.053 us | 22.070 us | Managed faster | 0.05x |
+| `anchor/fullmatch-miss` | `FullMatch` | 0.192 us | 0.206 us | Unqualified | — |
+| `backreference/named-fullmatch-miss` | `FullMatch` | 0.221 us | 0.225 us | Unqualified | — |
+| `lookbehind/search-miss` | `Search` | 0.224 us | 0.244 us | Unqualified | — |
 
 ### Detailed and scalar projections
 
 | Case | Operation | PythonRe elapsed | CPython re elapsed | Status | Ratio (lower is better) |
 | --- | --- | ---: | ---: | --- | ---: |
-| `capture/search-detailed` | `SearchDetailed` | 0.605 us | 1.703 us | Managed faster | 0.36x |
+| `capture/search-detailed` | `SearchDetailed` | 0.614 us | 1.677 us | Inconclusive | 0.36x |
 
 ### Count, FindAll, and FindIter
 
 | Case | Operation | PythonRe elapsed | CPython re elapsed | Status | Ratio (lower is better) |
 | --- | --- | ---: | ---: | --- | ---: |
-| `count/from-offset` | `CountFromOffset` | 20.685 us | 49.701 us | Managed faster | 0.41x |
-| `findall/structural-many` | `FindAllStructural` | 87.125 us | 218.173 us | Managed faster | 0.40x |
-| `zero-width/count` | `Count` | 389.221 us | 1,088.674 us | Managed faster | 0.36x |
-| `count/empty-progression` | `Count` | 102.100 us | 363.862 us | Managed faster | 0.28x |
-| `family/count` | `Count` | 469.551 us | 2,478.711 us | Managed faster | 0.19x |
-| `iteration/finditer-detailed` | `FindIterDetailed` | 114.976 us | 630.111 us | Managed faster | 0.18x |
-| `unicode/count` | `Count` | 47.650 us | 427.028 us | Managed faster | 0.11x |
-| `class-run/count` | `Count` | 259.834 us | 2,539.282 us | Managed faster | 0.10x |
-| `count/one` | `Count` | 0.188 us | 1.942 us | Managed faster | 0.10x |
-| `count/zero` | `Count` | 0.207 us | 89.427 us | Managed faster | 0.00x |
-| `finditer/zero-detailed` | `FindIterDetailed` | 0.242 us | 141.989 us | Managed faster | 0.00x |
+| `count/from-offset` | `CountFromOffset` | 20.657 us | 48.559 us | Managed faster | 0.43x |
+| `findall/structural-many` | `FindAllStructural` | 87.467 us | 217.341 us | Managed faster | 0.40x |
+| `zero-width/count` | `Count` | 352.547 us | 1,061.783 us | Managed faster | 0.33x |
+| `count/empty-progression` | `Count` | 101.568 us | 360.478 us | Managed faster | 0.28x |
+| `family/count` | `Count` | 507.321 us | 2,464.776 us | Managed faster | 0.21x |
+| `iteration/finditer-detailed` | `FindIterDetailed` | 116.306 us | 639.509 us | Managed faster | 0.18x |
+| `unicode/count` | `Count` | 47.922 us | 423.763 us | Managed faster | 0.11x |
+| `class-run/count` | `Count` | 257.717 us | 2,692.437 us | Managed faster | 0.10x |
+| `count/one` | `Count` | 0.175 us | 1.960 us | Managed faster | 0.09x |
+| `count/zero` | `Count` | 0.226 us | 88.445 us | Managed faster | 0.00x |
+| `finditer/zero-detailed` | `FindIterDetailed` | 0.243 us | 141.156 us | Managed faster | 0.00x |
 
 ### Replace and Subn
 
 | Case | Operation | PythonRe elapsed | CPython re elapsed | Status | Ratio (lower is better) |
 | --- | --- | ---: | ---: | --- | ---: |
-| `replacement/limited-string` | `ReplaceStringLimited` | 0.940 us | 0.464 us | Inconclusive | 2.01x |
-| `replacement/empty-progression-string` | `ReplaceString` | 20.411 us | 23.303 us | Managed faster | 0.88x |
-| `replacement/fixed-string` | `ReplaceString` | 140.820 us | 173.327 us | Managed faster | 0.81x |
-| `replacement/unmatched-template-string` | `ReplaceString` | 37.578 us | 46.412 us | Managed faster | 0.81x |
-| `replacement/subn-string` | `SubnString` | 71.177 us | 89.448 us | Managed faster | 0.79x |
-| `replacement/evaluator-replace-string` | `ReplaceEvaluatorString` | 48.145 us | 62.249 us | Managed faster | 0.77x |
-| `replacement/named-template-string` | `ReplaceString` | 0.725 us | 0.941 us | Managed faster | 0.77x |
-| `replacement/fixed-utf8` | `ReplaceUtf8` | 132.067 us | 174.263 us | Managed faster | 0.76x |
-| `replacement/subn-utf8` | `SubnUtf8` | 65.328 us | 88.486 us | Managed faster | 0.74x |
-| `replacement/evaluator-string` | `SubnEvaluatorString` | 190.322 us | 272.317 us | Managed faster | 0.70x |
-| `replacement/evaluator-utf8` | `SubnEvaluatorUtf8` | 189.630 us | 274.008 us | Managed faster | 0.69x |
-| `replacement/no-match-string` | `ReplaceString` | 1.614 us | 2.356 us | Inconclusive | 0.68x |
-| `replacement/one-template-string` | `ReplaceString` | 1.654 us | 16,023.384 us | Inconclusive | 0.00x |
+| `replacement/limited-string` | `ReplaceStringLimited` | 0.924 us | 0.445 us | Inconclusive | 2.11x |
+| `replacement/empty-progression-string` | `ReplaceString` | 20.293 us | 23.263 us | Managed faster | 0.87x |
+| `replacement/named-template-string` | `ReplaceString` | 0.728 us | 0.894 us | Managed faster | 0.81x |
+| `replacement/unmatched-template-string` | `ReplaceString` | 38.138 us | 46.992 us | Managed faster | 0.81x |
+| `replacement/fixed-string` | `ReplaceString` | 140.321 us | 173.624 us | Managed faster | 0.81x |
+| `replacement/subn-string` | `SubnString` | 70.721 us | 88.736 us | Managed faster | 0.79x |
+| `replacement/fixed-utf8` | `ReplaceUtf8` | 131.796 us | 174.420 us | Managed faster | 0.75x |
+| `replacement/subn-utf8` | `SubnUtf8` | 65.726 us | 89.358 us | Managed faster | 0.74x |
+| `replacement/evaluator-string` | `SubnEvaluatorString` | 184.475 us | 266.707 us | Managed faster | 0.69x |
+| `replacement/evaluator-utf8` | `SubnEvaluatorUtf8` | 180.776 us | 267.228 us | Managed faster | 0.68x |
+| `replacement/evaluator-replace-string` | `ReplaceEvaluatorString` | 46.564 us | 69.370 us | Managed faster | 0.67x |
+| `replacement/no-match-string` | `ReplaceString` | 1.575 us | 2.369 us | Inconclusive | 0.66x |
+| `replacement/one-template-string` | `ReplaceString` | 1.715 us | 16,041.449 us | Inconclusive | 0.00x |
 
 ### Split
 
 | Case | Operation | PythonRe elapsed | CPython re elapsed | Status | Ratio (lower is better) |
 | --- | --- | ---: | ---: | --- | ---: |
-| `split/limited` | `SplitStringsLimited` | 0.618 us | 0.557 us | Inconclusive | 1.11x |
-| `split/captures` | `SplitStrings` | 256.591 us | 259.528 us | Inconclusive | 0.98x |
-| `split/unicode` | `SplitStrings` | 37.426 us | 38.924 us | Managed faster | 0.96x |
-| `split/zero-width` | `SplitStrings` | 66.823 us | 75.644 us | Managed faster | 0.89x |
-| `split/optional-capture` | `SplitStrings` | 52.165 us | 82.463 us | Managed faster | 0.63x |
-| `split/detailed` | `SplitDetailed` | 60.305 us | 133.050 us | Managed faster | 0.45x |
-| `split/no-captures` | `SplitStrings` | 104.027 us | 229.772 us | Managed faster | 0.45x |
-| `split/one-separator` | `SplitStrings` | 0.605 us | 11.794 us | Inconclusive | 0.05x |
-| `split/no-separator` | `SplitStrings` | 0.786 us | 24.474 us | Inconclusive | 0.03x |
+| `split/limited` | `SplitStringsLimited` | 0.655 us | 0.519 us | Inconclusive | 1.26x |
+| `split/captures` | `SplitStrings` | 257.884 us | 261.190 us | Inconclusive | 0.99x |
+| `split/zero-width` | `SplitStrings` | 64.996 us | 66.031 us | Inconclusive | 0.99x |
+| `split/unicode` | `SplitStrings` | 36.710 us | 44.485 us | Managed faster | 0.82x |
+| `split/optional-capture` | `SplitStrings` | 54.274 us | 81.180 us | Managed faster | 0.67x |
+| `split/no-captures` | `SplitStrings` | 104.693 us | 222.100 us | Managed faster | 0.47x |
+| `split/detailed` | `SplitDetailed` | 59.898 us | 133.496 us | Managed faster | 0.45x |
+| `split/one-separator` | `SplitStrings` | 0.581 us | 11.708 us | Inconclusive | 0.05x |
+| `split/no-separator` | `SplitStrings` | 0.799 us | 24.705 us | Inconclusive | 0.03x |
 
 ### Real-corpus workloads
 
 | Case | Operation | PythonRe elapsed | CPython re elapsed | Status | Ratio (lower is better) |
 | --- | --- | ---: | ---: | --- | ---: |
-| `corpus/sherlock-ru` | `Count` | 68.210 us | 391.227 us | Managed faster | 0.17x |
-| `corpus/code-declarations` | `Count` | 77.327 us | 616.274 us | Managed faster | 0.13x |
-| `corpus/code-log-methods` | `Count` | 33.124 us | 570.769 us | Managed faster | 0.06x |
-| `corpus/mail-email-count` | `Count` | 951.213 us | 348,448.773 us | Managed faster | 0.00x |
+| `corpus/sherlock-ru` | `Count` | 70.622 us | 391.243 us | Managed faster | 0.18x |
+| `corpus/code-declarations` | `Count` | 74.492 us | 617.006 us | Managed faster | 0.12x |
+| `corpus/code-log-methods` | `Count` | 33.902 us | 576.985 us | Managed faster | 0.06x |
+| `corpus/mail-email-count` | `Count` | 937.133 us | 352,497.956 us | Managed faster | 0.00x |
 
 <details>
 <summary>Qualification, allocations and lifecycle evidence</summary>
 
 The full snapshot retains per-row confidence intervals, exclusion reasons, exact input/source/binary identities, allocation probes, CPython operation owners and managed routes. Finite limits and retained-output costs are separate from these ordinary rows.
 
-- `anchor/fullmatch-miss`: Removable harness floors are 0.22 %/16.40 % of the lanes.
-- `backreference/named-fullmatch-miss`: Removable harness floors are 0.18 %/15.14 % of the lanes.
-- `lookbehind/search-miss`: Removable harness floors are 0.21 %/13.51 % of the lanes.
+- `anchor/fullmatch-miss`: Removable harness floors are 0.22 %/16.33 % of the lanes.
+- `backreference/named-fullmatch-miss`: Removable harness floors are 0.19 %/15.01 % of the lanes.
+- `lookbehind/search-miss`: Removable harness floors are 0.22 %/13.85 % of the lanes.
 
 ### Construction and first call
 
@@ -233,10 +233,10 @@ These recorded construction-only rows include former metadata-array copies and P
 
 | Family | PythonRe construction | CPython compile | PythonRe first search | CPython first search |
 | --- | ---: | ---: | ---: | ---: |
-| `captured` | 74.091 us / 18,961 B | 58.958 us | 76.047 us / 18,993 B | 57.053 us |
-| `fallback` | 99.994 us / 24,617 B | 40.775 us | 99.347 us / 24,617 B | 41.026 us |
-| `literal` | 43.978 us / 7,921 B | 24.440 us | 40.903 us / 7,921 B | 24.359 us |
-| `unicode` | 32.572 us / 10,505 B | 35.079 us | 16.722 us / 10,505 B | 36.089 us |
+| `captured` | 73.819 us / 16,881 B | 60.427 us | 74.966 us / 16,913 B | 60.582 us |
+| `fallback` | 161.144 us / 21,297 B | 42.270 us | 100.078 us / 21,297 B | 42.178 us |
+| `literal` | 36.794 us / 7,553 B | 23.979 us | 32.681 us / 7,553 B | 24.610 us |
+| `unicode` | 15.628 us / 9,929 B | 36.637 us | 14.438 us / 9,929 B | 36.719 us |
 
 ### Scaling evidence
 
@@ -244,12 +244,12 @@ Bounded families vary one dimension with equivalent results. Fit gates describe 
 
 | Family | Dimension | Points | Fit gate |
 | --- | --- | ---: | --- |
-| `candidate-position` | candidate byte position | 4 | Pass |
+| `candidate-position` | candidate byte position | 4 | Reject |
 | `capture-count` | capture group count | 4 | Reject |
 | `input-length` | UTF-8 input bytes | 4 | Reject |
-| `match-count` | discovered match count | 4 | Pass |
-| `output-growth` | replacement output UTF-8 bytes | 4 | Pass |
-| `unicode-coordinate-density` | UTF-8 bytes per scalar | 4 | Pass |
+| `match-count` | discovered match count | 4 | Reject |
+| `output-growth` | replacement output UTF-8 bytes | 4 | Reject |
+| `unicode-coordinate-density` | UTF-8 bytes per scalar | 4 | Reject |
 | `zero-width-progression` | zero-width-aware result count | 4 | Reject |
 
 Regenerate these tables with `--rewrite-pythonre-benchmark-markdown`; validate with `--verify-pythonre-benchmark-markdown`. Use `--verify-pythonre-scaling` for full scaling evidence and `--emit-pythonre-priority-report` for gap details through the repository benchmark script.
