@@ -103,6 +103,24 @@ public sealed class Utf8ClassFamilyQualificationTests
     }
 
     [Theory]
+    [InlineData(false, RegexOptions.None)]
+    [InlineData(true, RegexOptions.Compiled)]
+    public void DelimitedRepeatTextOutputsUseTheWholeUtf8Range(bool utf8, RegexOptions options)
+    {
+        const string pattern = "x[^!\\n]*!";
+        const string text = "éxmiss\n😀x! xé😀!tail";
+        var input = Encoding.UTF8.GetBytes(text);
+        using var regex = utf8 ? Utf8Regex.Compile("x[^!\\n]*!"u8, options) : new Utf8Regex(pattern, options);
+        var reference = new Regex(pattern, options);
+        Assert.Equal(reference.Replace(text, "<$&>"), Encoding.UTF8.GetString(regex.Replace(input, "<$&>"u8)));
+
+        var segments = new List<string>();
+        foreach (var segment in regex.EnumerateSplits(input))
+            segments.Add(Encoding.UTF8.GetString(segment.GetValueBytes()));
+        Assert.Equal(reference.Split(text), segments);
+    }
+
+    [Theory]
     [InlineData(false, false)]
     [InlineData(true, false)]
     [InlineData(false, true)]
