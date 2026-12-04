@@ -663,6 +663,21 @@ public sealed partial class Utf8Regex : IDisposable
         }
         if (RejectMissingRequiredInput(input, program, ref invocation, out var screenedLiteral)) return countedPrefix;
         if (_preparedRegex.SearchPlan.RequiredLiteralSearcher.Kind != PreparedSearcherKind.ExactLiteral) screenedLiteral = -1;
+        // Short subjects can finish from the same complete repeat-prefix
+        // proof as Match. Leave the first unproved hit for the normal count.
+        if (input.Length - startByte < 256 && _preparedRegex.SearchPlan.HasTerminalRepeatPrefix)
+        {
+            while (Utf8SliceRunner.TryFindTerminalRepeatPrefix(program, input, _preparedRegex.SearchPlan,
+                startByte, ref screenedLiteral, ref invocation, out var range))
+            {
+                if (range.Breach != Utf8ExecutionLimitKind.None) throw invocation.Budget.CreateResourceFailure();
+                if (!range.Found) return countedPrefix;
+                countedPrefix++;
+                startByte = range.EndByte;
+                if (startByte == input.Length) return countedPrefix;
+                screenedLiteral = -1;
+            }
+        }
         var classWindow = program.LeadingClassWindowProof;
         if (screenedLiteral >= 0 &&
             classWindow.Completion is Utf8SliceClassWindowCompletion.TerminalRuns or
