@@ -14,7 +14,7 @@ public sealed class Utf8ClassPrefixCandidateTests
     [InlineData(@"(?:Sherlock\s+Holmes|Holmes)")]
     public void MixedAlternationKeepsBothSourceArms(string pattern)
     {
-        const string text = "é Watson; Sherlock\u2003Holmes; Watson! Holmes";
+        const string text = "é SherlockWatson; Sherlock\u0085Holmes; Sherlock\u00a0Holmes; Sherlock\u2003Holmes; Watson! Holmes";
         var input = Encoding.UTF8.GetBytes(text);
         var expected = new Regex(pattern, RegexOptions.CultureInvariant).Matches(text);
         using var tested = new Utf8Regex(pattern, RegexOptions.CultureInvariant);

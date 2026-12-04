@@ -67,6 +67,93 @@ internal static partial class Utf8SliceRunner
         return true;
     }
 
+    internal static (int SuffixStart, int SuffixLength, byte SequenceHead) PrepareWhitespaceAlternative(
+        Utf8SliceProgram program, byte[][] prefixes)
+    {
+        var code = program.Instructions.AsSpan();
+        if (program is { GroupCount: not 0 } or { RightToLeft: true } or { IsNonBacktracking: true } or { IgnoreCase: true } ||
+            code[0] is not { Kind: Utf8SliceInstructionKind.Fork } fork || prefixes[0][0] == prefixes[1][0])
+            return default;
+        Span<int> continuations = stackalloc int[2];
+        if (!TryFindExactFamilyContinuations(code, prefixes, continuations, out _)) return default;
+
+        var accept = code.Length - 1;
+        if (code[accept].Kind != Utf8SliceInstructionKind.Accept) return default;
+        var sequence = continuations[0] == accept ? 1 : 0;
+        if (continuations[1 - sequence] != accept) return default;
+
+        var repeatIndex = continuations[sequence];
+        if (!IsSingleClassRepeat(code, repeatIndex) ||
+            code[repeatIndex] is not { RepeatMinimum: 1, RepeatMaximum: long.MaxValue } repeat)
+            return default;
+        var whitespace = code[repeatIndex + 1];
+        if (!IsUnicodeSpace(program, whitespace) || whitespace.Kind == Utf8SliceInstructionKind.Hybrid &&
+            program.ReadAsciiSetMask(whitespace) is not { Low: Utf8AsciiBytePredicates.WhitespaceMask, High: 0 })
+            return default;
+
+        var suffix = repeat.A + 1;
+        var end = sequence == 0 ? fork.A - 1 : accept;
+        if (end - suffix is < 1 or > 16 || sequence == 0 &&
+            code[end] is not { Kind: Utf8SliceInstructionKind.Jump, B: 0, C: 0, D: 0 })
+            return default;
+        if (sequence == 0 && code[end].A != accept) return default;
+        foreach (var literal in code[suffix..end])
+            if (literal is not { Kind: Utf8SliceInstructionKind.Literal, B: 0, A: >= 0 and < 128 }) return default;
+        if (Utf8AsciiBytePredicates.IsSixByteWhitespace((byte)code[suffix].A)) return default;
+
+        // The nonspace suffix forces the only viable end of the whitespace run.
+        return (suffix, end - suffix, prefixes[sequence][0]);
+    }
+
+    internal static int ScanWhitespaceAlternative(Utf8SliceProgram program, ReadOnlySpan<byte> input,
+        in Utf8SearchPlan plan, (int SuffixStart, int SuffixLength, byte SequenceHead) proof,
+        bool firstOnly, out Utf8CaptureRange first)
+    {
+        // The caller admits short, unmetered scans. An ASCII hit gives a
+        // scalar boundary, including the byte after a rejected first byte.
+        first = default;
+        var count = 0;
+        var floor = 0;
+        while (plan.AlternateLiteralSearch.TryFindFirstMatchWithLength(input[floor..], out var relative, out var length))
+        {
+            var start = floor + relative;
+            var end = start + length;
+            if (input[start] == proof.SequenceHead)
+            {
+                var beforeWhitespace = end;
+                while (end < input.Length)
+                {
+                    var value = input[end];
+                    if (value < 128)
+                    {
+                        if (!Utf8AsciiBytePredicates.IsSixByteWhitespace(value)) break;
+                        end++;
+                    }
+                    else
+                    {
+                        if (!TryReadScalar(input, end, false, out var scalar, out var width) || !Rune.IsWhiteSpace(scalar)) break;
+                        end += width;
+                    }
+                }
+                if (end == beforeWhitespace || !MatchesStraightAsciiPrefix(program, input, end, proof.SuffixStart,
+                    proof.SuffixLength, out var verified, out _) || verified != proof.SuffixLength)
+                {
+                    floor = start + 1;
+                    continue;
+                }
+                end += proof.SuffixLength;
+            }
+            if (firstOnly)
+            {
+                first = new(start, end);
+                return 1;
+            }
+            count++;
+            floor = end;
+        }
+        return count;
+    }
+
     private static (Utf8SearchAsciiSet Repeated, Utf8SearchAsciiSet Follower, int Minimum) GetExactPrefixRepeatHead(
         Utf8SliceProgram program, int index)
     {

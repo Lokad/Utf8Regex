@@ -662,6 +662,9 @@ public sealed partial class Utf8Regex : IDisposable
             }
         }
         ref readonly var plan = ref _preparedRegex.SearchPlan;
+        if (CanScanWhitespaceAlternative(program, input.Length, startByte, ref invocation))
+            return countedPrefix + Utf8SliceRunner.ScanWhitespaceAlternative(program, input, plan,
+                _preparedRegex.WhitespaceAlternative, firstOnly: false, out _);
         if (startByte == 0 && input.Length < 256 &&
             plan is { LeadingBoundary: Utf8BoundaryRequirement.Boundary, TrailingBoundary: Utf8BoundaryRequirement.Boundary } &&
             invocation.IsUnmetered && invocation.CheckpointHook is null &&
@@ -870,6 +873,12 @@ public sealed partial class Utf8Regex : IDisposable
                 throw new InvalidOperationException("Native literal match breached the invocation budget.");
             return found ? Utf8SliceBufferWork.CreateMatchRange(selected.Index, (selected.Index) + (selected.Length), ref invocation) : default(Utf8CaptureRange);
         }
+        if (CanScanWhitespaceAlternative(program, input.Length, startByte, ref invocation))
+        {
+            Utf8SliceRunner.ScanWhitespaceAlternative(program, input, _preparedRegex.SearchPlan,
+                _preparedRegex.WhitespaceAlternative, firstOnly: true, out var matched);
+            return matched.Success ? Utf8SliceBufferWork.CreateMatchRange(matched.StartOffsetInBytes, matched.EndOffsetInBytes, ref invocation) : default;
+        }
         var outcome = FindOwnedSliceValue(program, input, startByte, ref invocation, _preparedRegex.SearchPlan);
         if (outcome.Breach != Utf8ExecutionLimitKind.None)
             throw new InvalidOperationException("Owned slice execution breached the invocation budget.");
@@ -878,6 +887,10 @@ public sealed partial class Utf8Regex : IDisposable
         invocation.Budget.ThrowIfCancellationRequested();
         return default;
     }
+
+    private bool CanScanWhitespaceAlternative(Utf8SliceProgram program, int inputLength, int startByte, ref Utf8SliceInvocation invocation) =>
+        _preparedRegex.WhitespaceAlternative.SuffixStart != 0 && startByte == 0 && inputLength < 256 &&
+        ReferenceEquals(program, _ownedSliceProgram) && invocation.IsUnmetered && invocation.CheckpointHook is null;
 
     /// <summary>Enumerates non-overlapping matches in the well-formed UTF-8 input.</summary>
     private Utf8ValueMatchEnumerator EnumerateMatchesWithoutToken(ReadOnlySpan<byte> input)

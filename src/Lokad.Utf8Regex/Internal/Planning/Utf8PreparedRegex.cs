@@ -25,7 +25,7 @@ internal sealed class Utf8PreparedRegex
         Utf8RegexFeatures features,
         NativeExecutionKind executionKind, Utf8SliceProgram scalarProgram, byte[]? literalUtf8,
         bool requiredLiteralProvesMatch, int requiredLiteralContinuation, byte[]? requiredLiteralTerminalSuffix,
-        int requiredLiteralOptionalRun)
+        int requiredLiteralOptionalRun, (int SuffixStart, int SuffixLength, byte SequenceHead) whitespaceAlternative)
     {
         _anchoredLiteral = anchoredLiteral;
         _searchPlan = searchPlan;
@@ -37,6 +37,7 @@ internal sealed class Utf8PreparedRegex
         RequiredLiteralContinuation = requiredLiteralContinuation;
         RequiredLiteralTerminalSuffix = requiredLiteralTerminalSuffix;
         RequiredLiteralOptionalRun = requiredLiteralOptionalRun;
+        WhitespaceAlternative = whitespaceAlternative;
     }
 
     internal static Utf8PreparedRegex Create(
@@ -70,10 +71,13 @@ internal sealed class Utf8PreparedRegex
             }
         }
         budget.ReserveBytes(ObjectBytes);
+        var whitespaceAlternative = searchPlan is { Kind: Utf8SearchKind.ExactAsciiLiterals, CanGuideFallbackStarts: true,
+            AlternateLiteralsUtf8: [ { Length: > 0 }, { Length: > 0 } ] and var prefixes }
+            ? Utf8SliceRunner.PrepareWhitespaceAlternative(scalarProgram, prefixes) : default;
         return new Utf8PreparedRegex(
             anchoredLiteral, searchPlan, features,
             executionKind, scalarProgram, literalUtf8, requiredLiteralProvesMatch,
-            requiredLiteralContinuation, requiredLiteralTerminalSuffix, requiredLiteralOptionalRun);
+            requiredLiteralContinuation, requiredLiteralTerminalSuffix, requiredLiteralOptionalRun, whitespaceAlternative);
     }
 
     public Utf8RegexFeatures Features { get; }
@@ -87,6 +91,7 @@ internal sealed class Utf8PreparedRegex
     internal int RequiredLiteralContinuation { get; }
     internal byte[]? RequiredLiteralTerminalSuffix { get; }
     internal int RequiredLiteralOptionalRun { get; }
+    internal (int SuffixStart, int SuffixLength, byte SequenceHead) WhitespaceAlternative { get; }
 
     public Utf8SliceProgram ScalarProgram { get; }
 
