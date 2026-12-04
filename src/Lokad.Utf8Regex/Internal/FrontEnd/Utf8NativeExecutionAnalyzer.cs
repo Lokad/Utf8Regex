@@ -83,14 +83,14 @@ internal static class Utf8NativeExecutionAnalyzer
             return false;
         }
 
-        // An unfolded leading class or boundary requires regex syntax.
-        // Boundary wrapping takes at most three terms. A longer sequence
-        // can only enter this literal lane with a tail assertion.
+        // A three-term boundary wrapper must start with a boundary.
+        // A leading unfolded class needs the tail-assertion route when
+        // there are three terms or more.
         if ((executionOptions & RegexOptions.IgnoreCase) == 0 &&
-            body is { Kind: Utf8TreeNodeKind.Concatenate, ChildCount: >= 4 } &&
-            body.Child(0) is { MatchCaseInsensitive: false, Kind: Utf8TreeNodeKind.Set or
-                Utf8TreeNodeKind.Setloop or Utf8TreeNodeKind.Setlazy or
-                Utf8TreeNodeKind.Boundary or Utf8TreeNodeKind.NonBoundary } &&
+            body is { Kind: Utf8TreeNodeKind.Concatenate, ChildCount: >= 3 } &&
+            body.Child(0) is { MatchCaseInsensitive: false } first &&
+            (first.Kind is Utf8TreeNodeKind.Set or Utf8TreeNodeKind.Setloop or Utf8TreeNodeKind.Setlazy ||
+                body.ChildCount >= 4 && first.Kind is Utf8TreeNodeKind.Boundary or Utf8TreeNodeKind.NonBoundary) &&
             body.Child(body.ChildCount - 1).Kind != Utf8TreeNodeKind.PositiveLookaround)
         {
             owner.Checkpoint();
