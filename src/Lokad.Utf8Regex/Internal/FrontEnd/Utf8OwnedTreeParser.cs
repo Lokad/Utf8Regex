@@ -16,6 +16,77 @@ internal static class Utf8OwnedTreeParser
     private const int Infinite = 2147483647;
     private const int AsciiLiteralRunLength = 64;
 
+    internal readonly record struct SettledClassWindow(int LiteralOffset, int LiteralLength, int Minimum, int Maximum,
+        bool Captures, int FirstLow, int FirstEnd, int SecondLow, int SecondEnd)
+    {
+        internal Utf8ScalarClass CreateClass() => CreatePlainAsciiClass(false, FirstLow, FirstEnd, SecondLow, SecondEnd);
+    }
+
+    internal static SettledClassWindow ReadSettledClassWindow(in Utf8ConstructionPattern pattern)
+    {
+        var text = pattern.Text.AsSpan();
+        if (text.Length is < 11 or > AsciiLiteralRunLength + 24 ||
+            !text.StartsWith(@"\s", StringComparison.Ordinal) || !text.EndsWith(@"\s", StringComparison.Ordinal))
+            return default;
+
+        var captures = text[2] == '(';
+        var position = captures ? 3 : 2;
+        if (text[position++] != '[' || !TryReadPlainAsciiInterval(pattern, position, out var firstLow, out var firstEnd))
+            return default;
+        position += 3;
+        var secondLow = 0;
+        var secondEnd = 0;
+        if (text[position] != ']')
+        {
+            if (!TryReadPlainAsciiInterval(pattern, position, out secondLow, out secondEnd)) return default;
+            position += 3;
+        }
+        if (text[position++] != ']' || position >= text.Length || text[position] != '{' ||
+            !ReadBrace(pattern, ref position, out var minimum, out var maximum, out _, out _) ||
+            maximum <= minimum || maximum is < 2 or > 64)
+            return default;
+
+        var literalEnd = text.Length - (captures ? 3 : 2);
+        if (position > literalEnd - 2 || captures && text[literalEnd] != ')') return default;
+        var literal = text[position..literalEnd];
+        if (literal.Length > AsciiLiteralRunLength || !IsAsciiAlphanumeric(literal)) return default;
+
+        return new(position, literal.Length, minimum, maximum, captures, firstLow, firstEnd, secondLow, secondEnd);
+    }
+
+    private static bool TryReadPlainAsciiInterval(in Utf8ConstructionPattern pattern, int start, out int low, out int end)
+    {
+        low = end = 0;
+        if (pattern.Length - start < 4 || pattern[start + 1] != '-') return false;
+        low = pattern[start];
+        var high = pattern[start + 2];
+        if (!IsPlainAsciiInterval(low, high)) return false;
+        end = high + 1;
+        return true;
+    }
+
+    private static bool IsPlainAsciiInterval(int low, int high) => low <= high && high < 128 &&
+        IsPlainClassEndpoint(low) && IsPlainClassEndpoint(high);
+
+    private static bool IsPlainClassEndpoint(int value) => value is not ('[' or ']' or '\\' or '-' or '^');
+
+    private static Utf8ScalarClass CreatePlainAsciiClass(bool negated, int firstLow, int firstEnd,
+        int secondLow = 0, int secondEnd = 0)
+    {
+        Utf8ConstructionScope.Checkpoint();
+        var flag = negated ? 1 : 0;
+        if (secondEnd == 0) return Utf8ScalarClass.Create([flag, 2, 0, firstLow, firstEnd]);
+        if (secondLow < firstLow)
+        {
+            (firstLow, secondLow) = (secondLow, firstLow);
+            (firstEnd, secondEnd) = (secondEnd, firstEnd);
+        }
+        // Keep adjacent intervals separate, as in the general class builder.
+        return secondLow < firstEnd
+            ? Utf8ScalarClass.Create([flag, 2, 0, firstLow, Math.Max(firstEnd, secondEnd)])
+            : Utf8ScalarClass.Create([flag, 4, 0, firstLow, firstEnd, secondLow, secondEnd]);
+    }
+
     internal readonly record struct SettledRootSequence(int LeadingLength, int TrailingOffset, bool WordBoundaries,
         Utf8ScalarAsciiProjector.Shorthand First, Utf8ScalarAsciiProjector.Shorthand Second,
         Utf8ScalarAsciiProjector.Shorthand Third, Utf8ScalarAsciiProjector.Shorthand Fourth)
@@ -37,7 +108,7 @@ internal static class Utf8OwnedTreeParser
         var leadingLength = body.IndexOf('\\');
         if (leadingLength is < 0 or 1 or > AsciiLiteralRunLength ||
             boundaries && leadingLength != 0 ||
-            !IsAlphanumeric(body[..leadingLength]))
+            !IsAsciiAlphanumeric(body[..leadingLength]))
             return default;
 
         var offset = leadingLength;
@@ -47,7 +118,7 @@ internal static class Utf8OwnedTreeParser
         var third = second == Utf8ScalarAsciiProjector.Shorthand.None ? second : ReadRepeat(body, ref offset);
         var fourth = third == Utf8ScalarAsciiProjector.Shorthand.None ? third : ReadRepeat(body, ref offset);
         var trailing = body[offset..];
-        if (trailing.Length is < 2 or > AsciiLiteralRunLength || !IsAlphanumeric(trailing)) return default;
+        if (trailing.Length is < 2 or > AsciiLiteralRunLength || !IsAsciiAlphanumeric(trailing)) return default;
         return new(leadingLength, boundaries ? offset + 2 : offset, boundaries, first, second, third, fourth);
 
         static Utf8ScalarAsciiProjector.Shorthand ReadRepeat(ReadOnlySpan<char> body, ref int offset)
@@ -60,13 +131,63 @@ internal static class Utf8OwnedTreeParser
             offset += 3;
             return scalar.CanonicalPositiveShorthand;
         }
+    }
 
-        static bool IsAlphanumeric(ReadOnlySpan<char> literal)
+    private static bool IsAsciiAlphanumeric(ReadOnlySpan<char> literal)
+    {
+        foreach (var character in literal)
+            if (!char.IsAsciiLetterOrDigit(character)) return false;
+        return true;
+    }
+
+    private static bool ReadBrace(in Utf8ConstructionPattern pattern, ref int position,
+        out int minimum, out int maximum, out bool maximumInfinite, out bool invalid)
+    {
+        minimum = maximum = 0;
+        maximumInfinite = invalid = false;
+        var literalEnd = ++position;
+        var overflow = false;
+        if (TryReadRepeatBound(pattern, ref position, out var minimumValue, ref overflow))
         {
-            foreach (var character in literal)
-                if (!char.IsAsciiLetterOrDigit(character)) return false;
-            return true;
+            var maximumValue = minimumValue;
+            var hasBounds = true;
+            if (position < pattern.Length && pattern[position] == ',')
+            {
+                position++;
+                maximumInfinite = position < pattern.Length && pattern[position] == '}';
+                hasBounds = maximumInfinite || TryReadRepeatBound(pattern, ref position, out maximumValue, ref overflow);
+            }
+
+            if (hasBounds && position < pattern.Length && pattern[position] == '}')
+            {
+                invalid = overflow || maximumValue < minimumValue;
+                if (invalid) return false;
+                minimum = minimumValue;
+                maximum = maximumInfinite ? Infinite : maximumValue;
+                position++;
+                return true;
+            }
         }
+
+        position = literalEnd;
+        return false;
+    }
+
+    private static bool TryReadRepeatBound(in Utf8ConstructionPattern pattern, ref int position, out int value, ref bool overflow)
+    {
+        value = 0;
+        var start = position;
+        while (position < pattern.Length)
+        {
+            var digit = pattern[position] - '0';
+            if ((uint)digit > 9) break;
+            Utf8ConstructionScope.Checkpoint();
+            var next = value * 10L + digit;
+            if (next > Infinite) overflow = true;
+            else value = (int)next;
+            position++;
+        }
+        return position != start;
     }
 
     public static Utf8OwnedRegexTree? TryParse(string pattern, RegexOptions options)
@@ -1230,20 +1351,12 @@ internal static class Utf8OwnedTreeParser
                 var negated = start < state.PatternLength && state.Pattern[start] == '^';
                 if (negated) start++;
                 var end = start;
-                var firstLow = 0;
-                var firstEnd = 0;
-                if (state.PatternLength - start >= 4 && state.Pattern[start + 1] == '-' &&
-                    IsPlainAsciiInterval(state.Pattern[start], state.Pattern[start + 2]))
-                {
-                    firstLow = state.Pattern[start];
-                    firstEnd = state.Pattern[start + 2] + 1;
+                if (TryReadPlainAsciiInterval(state.Pattern, start, out var firstLow, out var firstEnd))
                     end += 3;
-                }
                 Utf8ScalarClass? definition;
                 if (firstEnd != 0 && state.Pattern[end] == ']')
                 {
-                    Utf8ConstructionScope.Checkpoint();
-                    definition = Utf8ScalarClass.Create([negated ? 1 : 0, 2, 0, firstLow, firstEnd]);
+                    definition = CreatePlainAsciiClass(negated, firstLow, firstEnd);
                 }
                 else if (previous.Length != 0 && (state.Options & RegexOptions.ECMAScript) == 0 &&
                     HasSameSpelling(state.Pattern, previous.Start, state.Position, previous.Length))
@@ -1308,11 +1421,6 @@ internal static class Utf8OwnedTreeParser
                     ? pattern.Utf8.Slice(prior, length).SequenceEqual(pattern.Utf8.Slice(current, length))
                     : pattern.Text.AsSpan(prior, length).SequenceEqual(pattern.Text.AsSpan(current, length)));
 
-            static bool IsPlainAsciiInterval(int low, int high) => low <= high && high < 128 &&
-                IsPlainClassEndpoint(low) && IsPlainClassEndpoint(high);
-
-            static bool IsPlainClassEndpoint(int value) => value is not ('[' or ']' or '\\' or '-' or '^');
-
             static Utf8ScalarClass? TryReadShortAsciiClass(in ParserState state,
                 int firstLow, int firstEnd, bool negated, ref int end)
             {
@@ -1322,26 +1430,11 @@ internal static class Utf8OwnedTreeParser
                 const int rangeLimit = rangeStart + maxMembers * 2;
                 var pattern = state.Pattern;
                 var sourceLength = state.PatternLength;
-                if (firstEnd != 0 && sourceLength - end >= 4 && pattern[end + 1] == '-' && pattern[end + 3] == ']')
+                if (firstEnd != 0 && sourceLength - end >= 4 && pattern[end + 3] == ']' &&
+                    TryReadPlainAsciiInterval(pattern, end, out var secondLow, out var secondEnd))
                 {
-                    int secondLow = pattern[end];
-                    int secondHigh = pattern[end + 2];
-                    if (IsPlainAsciiInterval(secondLow, secondHigh))
-                    {
-                        var secondEnd = secondHigh + 1;
-                        if (secondLow < firstLow)
-                        {
-                            (firstLow, secondLow) = (secondLow, firstLow);
-                            (firstEnd, secondEnd) = (secondEnd, firstEnd);
-                        }
-                        Utf8ConstructionScope.Checkpoint();
-                        end += 3;
-                        var flag = negated ? 1 : 0;
-                        // Keep adjacent intervals separate, as in the general class builder.
-                        return secondLow < firstEnd
-                            ? Utf8ScalarClass.Create([flag, 2, 0, firstLow, Math.Max(firstEnd, secondEnd)])
-                            : Utf8ScalarClass.Create([flag, 4, 0, firstLow, firstEnd, secondLow, secondEnd]);
-                    }
+                    end += 3;
+                    return CreatePlainAsciiClass(negated, firstLow, firstEnd, secondLow, secondEnd);
                 }
                 Span<int> data = stackalloc int[rangeLimit + maxPredicates];
                 ReadOnlySpan<int> predicates = default;
@@ -3722,54 +3815,10 @@ internal static class Utf8OwnedTreeParser
         // (reversed bounds, numeric overflow) rejects.
         static bool ParseBrace(ref ParserState state, out int minimum, out int maximum, out bool maximumInfinite, out bool decayToLiteral)
         {
-            minimum = 0;
-            maximum = 0;
-            maximumInfinite = false;
-            decayToLiteral = false;
-            var literalEnd = ++state.Position;
-            var overflow = false;
-            if (TryReadRepeatBound(ref state, out var minimumValue, ref overflow))
-            {
-                var maximumValue = minimumValue;
-                var hasBounds = true;
-                if (!state.AtEnd && state.Pattern[state.Position] == ',')
-                {
-                    state.Position++;
-                    maximumInfinite = !state.AtEnd && state.Pattern[state.Position] == '}';
-                    hasBounds = maximumInfinite || TryReadRepeatBound(ref state, out maximumValue, ref overflow);
-                }
-
-                if (hasBounds && !state.AtEnd && state.Pattern[state.Position] == '}')
-                {
-                    if (overflow || maximumValue < minimumValue)
-                        return state.Fail(Utf8PatternError.InvalidQuantifier);
-                    minimum = minimumValue;
-                    maximum = maximumInfinite ? Infinite : maximumValue;
-                    state.Position++;
-                    return true;
-                }
-            }
-
-            state.Position = literalEnd;
-            decayToLiteral = true;
-            return false;
-        }
-
-        static bool TryReadRepeatBound(ref ParserState state, out int value, ref bool overflow)
-        {
-            value = 0;
-            var start = state.Position;
-            while (!state.AtEnd)
-            {
-                var digit = state.Pattern[state.Position] - '0';
-                if ((uint)digit > 9) break;
-                Utf8ConstructionScope.Checkpoint();
-                var next = value * 10L + digit;
-                if (next > Infinite) overflow = true;
-                else value = (int)next;
-                state.Position++;
-            }
-            return state.Position != start;
+            var complete = ReadBrace(state.Pattern, ref state.Position, out minimum, out maximum, out maximumInfinite,
+                out var invalid);
+            decayToLiteral = !complete && !invalid;
+            return invalid ? state.Fail(Utf8PatternError.InvalidQuantifier) : complete;
         }
 
         static Utf8TreeNode Quantify(Utf8TreeNode atom, RegexOptions siteOptions, int minimum, int maximum, bool lazy)

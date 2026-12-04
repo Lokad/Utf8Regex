@@ -1718,6 +1718,23 @@ internal static class Utf8SliceLowerer
         }
     }
 
+    internal static Utf8SliceProgram LowerSettledClassWindow(Utf8OwnedTreeParser.SettledClassWindow root,
+        ReadOnlySpan<char> literal, Utf8BoundedProgramEmitter.Compilation proofCompilation, Utf8ConstructionBudget budget)
+    {
+        var catalog = Utf8CaptureCatalog.BorrowSmallUnnamed(root.Captures ? 1 : 0, budget)!;
+        var lowerer = new Lowering(catalog.GroupNames, false, false, false, Utf8ScalarCaseBehavior.Invariant, false, budget)
+        {
+            CaptureCatalog = catalog,
+        };
+        try
+        {
+            lowerer.EnsureCapacity(literal.Length + (root.Captures ? 9 : 7), exact: true);
+            lowerer.EmitSettledClassWindow(root, literal);
+            return FinishLowering(lowerer, false, true, false, false, true, proofCompilation);
+        }
+        finally { lowerer.ReleaseConstructionStorage(); }
+    }
+
     private readonly record struct EmissionRequest(Utf8SliceNode Node, bool Program, bool RightToLeft, bool? LookaheadPositive = null);
 
     private struct EmissionFrame(Utf8SliceNode root, bool program, bool rightToLeft, Lowering? owner, bool? lookaheadPositive)
@@ -2196,6 +2213,29 @@ internal static class Utf8SliceLowerer
             BinaryPrimitives.WriteUInt64LittleEndian(mask, ascii.LowMask);
             BinaryPrimitives.WriteUInt64LittleEndian(mask.AsSpan(8), ascii.HighMask);
             return mask;
+        }
+
+        internal void EmitSettledClassWindow(Utf8OwnedTreeParser.SettledClassWindow root, ReadOnlySpan<char> literal)
+        {
+            using var arena = Utf8ConstructionArena.Create(Budget);
+            Budget.EnterDepth();
+            try
+            {
+                var space = Utf8OwnedTreeSliceLowerer.GetCanonicalUnicodeShorthand(
+                    Utf8ScalarAsciiProjector.Shorthand.Whitespace, false);
+                var mask = PrepareOwnedAsciiMask(root.CreateClass(), arena, out var range);
+                if (mask is null || !EmitBoundedNode(space))
+                    throw new InvalidOperationException("The settled class window could not be emitted.");
+                if (root.Captures) EmitCaptureStart(0, 0);
+                if (!EmitOwnedCounterRepeat(root.Minimum, root.Maximum, false, null, mask, false, range))
+                    throw new InvalidOperationException("The settled class repeat could not be emitted.");
+                EmitUnfoldedAsciiRun(literal);
+                if (root.Captures) EmitCaptureEnd(0, 0);
+                if (!EmitBoundedNode(space))
+                    throw new InvalidOperationException("The settled class window could not be emitted.");
+                arena.Complete();
+            }
+            finally { Budget.LeaveDepth(); }
         }
 
         private byte[]? GetLastSetMask() => _setMasks switch

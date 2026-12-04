@@ -37,6 +37,18 @@ internal static class Utf8FrontEnd
             owner?.Complete();
             return prepared;
         }
+        if (!pattern.IsUtf8 && pattern.Text.Length >= 11 && pattern.Text[0] == '\\' && pattern.Text[1] == 's' &&
+            options == RegexOptions.CultureInvariant && scalarOptions == options && !budget.HasActiveCheckpoint &&
+            !budget.HasMemoryAllowance && budget.Maximum == Utf8ConstructionScope.DefaultInstructionCapacity &&
+            budget.MaximumBytes == Utf8ConstructionScope.DefaultBufferBytes && budget.MaximumDepth == Utf8ConstructionScope.DefaultDepth &&
+            Utf8OwnedTreeParser.ReadSettledClassWindow(pattern) is { LiteralLength: > 0 } settledWindow)
+        {
+            root = null;
+            executionPatternOffset = 0;
+            var prepared = Utf8RegexPreparer.PrepareSettledClassWindow(pattern.Text, settledWindow, proofCompilation, budget);
+            owner?.Complete();
+            return prepared;
+        }
         var analysis = Analyze(pattern, options, budget, deferFallbackSearch: true);
         var result = Utf8RegexPreparer.Prepare(analysis, scalarOptions, proofCompilation, budget);
         // The caller may read the root while deriving literal capture facts.
