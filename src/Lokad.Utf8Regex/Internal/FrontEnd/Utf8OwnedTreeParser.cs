@@ -174,15 +174,26 @@ internal static class Utf8OwnedTreeParser
                 return null;
             }
 
-            var finalization = new FinalizationFrames(budget);
             Utf8RegexFeatures features;
             (bool HasImpossibleAtom, bool SupportsFiniteLiteral) literalEligibility;
-            try
+            if (root.IsLiteralClassRepeatSequence && root.Child(1).IsUnboundedRepeat && !budget.HasActiveCheckpoint)
             {
-                finalization.Push(root);
-                (root, features, literalEligibility) = FinalizeTree(storage, root, pattern.IsUtf8, ref finalization);
+                // Parsing already published these three terminal children.
+                // Neither literal can set capture or anchor facts, and the
+                // unbounded repeat rules out finite literal plans.
+                features = new(false, false, HasUnboundedRepeat: true);
+                literalEligibility = default;
             }
-            finally { finalization.Dispose(); }
+            else
+            {
+                var finalization = new FinalizationFrames(budget);
+                try
+                {
+                    finalization.Push(root);
+                    (root, features, literalEligibility) = FinalizeTree(storage, root, pattern.IsUtf8, ref finalization);
+                }
+                finally { finalization.Dispose(); }
+            }
             var culture = state.ConstructionCulture;
             var result = Utf8OwnedRegexTree.Create(root, treeOptions, culture, captureCatalog,
                 state.UsesLiteralClassBracketSyntax, state.UsesIgnoreCase, features, literalEligibility);
