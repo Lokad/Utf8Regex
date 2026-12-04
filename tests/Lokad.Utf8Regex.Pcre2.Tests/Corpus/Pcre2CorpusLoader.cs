@@ -6,10 +6,13 @@ namespace Lokad.Utf8Regex.Pcre2.Tests.Corpus;
 public static class Pcre2CorpusLoader
 {
     private static readonly JsonSerializerOptions s_jsonOptions = CreateOptions();
+    private static readonly Lazy<IReadOnlyList<Pcre2CorpusCase>> s_cases = new(ReadCases);
     private const string SharedPatternsFileName = "shared-patterns.json";
     private const string CorpusFilePattern = "ported-*.json";
 
-    public static IReadOnlyList<Pcre2CorpusCase> LoadAll()
+    public static IReadOnlyList<Pcre2CorpusCase> LoadAll() => s_cases.Value;
+
+    private static IReadOnlyList<Pcre2CorpusCase> ReadCases()
     {
         var corpusDirectory = ResolveCorpusDirectory();
         var files = Directory.GetFiles(corpusDirectory, CorpusFilePattern, SearchOption.TopDirectoryOnly);
@@ -25,7 +28,7 @@ public static class Pcre2CorpusLoader
             cases.AddRange(loaded.Select(c => ResolveSharedPattern(c, sharedPatterns)));
         }
 
-        return cases;
+        return cases.AsReadOnly();
     }
 
     public static IReadOnlyList<Pcre2CorpusCase> LoadByStatus(Pcre2CorpusCaseStatus status)

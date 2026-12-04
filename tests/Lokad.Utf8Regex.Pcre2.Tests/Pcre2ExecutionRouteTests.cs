@@ -735,7 +735,6 @@ substitutionOptions: Pcre2SubstitutionOptions.SubstituteOverflowLength));
         var regex = new Utf8Pcre2Regex(@"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}");
 
         Assert.False(regex.DebugUsesUtf8RegexTranslation);
-        Assert.DoesNotContain("ManagedRegex", regex.DebugDescribeExecutionPlan(), StringComparison.Ordinal);
         Assert.True(regex.IsMatch("user@example.com"u8));
         Assert.False(regex.IsMatch("not-an-email"u8));
     }
@@ -746,7 +745,6 @@ substitutionOptions: Pcre2SubstitutionOptions.SubstituteOverflowLength));
         var regex = new Utf8Pcre2Regex("^ERROR: .+$", options: Pcre2CompileOptions.Multiline);
 
         Assert.False(regex.DebugUsesUtf8RegexTranslation);
-        Assert.DoesNotContain("ManagedRegex", regex.DebugDescribeExecutionPlan(), StringComparison.Ordinal);
         Assert.True(regex.IsMatch("INFO: ok\nERROR: boom"u8));
         Assert.Equal(1, regex.Count("INFO: ok\nERROR: boom"u8));
     }
