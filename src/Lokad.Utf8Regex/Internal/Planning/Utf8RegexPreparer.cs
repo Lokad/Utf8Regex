@@ -12,19 +12,24 @@ internal static class Utf8RegexPreparer
         try
         {
             var leading = pattern.AsSpan(0, root.LeadingLength);
-            var trailing = pattern.AsSpan(root.TrailingOffset);
-            var program = Utf8SliceLowerer.LowerSettledRoot(leading, root.Class, trailing, proofCompilation, budget);
+            var trailing = pattern.AsSpan(root.TrailingOffset, pattern.Length - root.TrailingOffset - (root.WordBoundaries ? 2 : 0));
+            var program = Utf8SliceLowerer.LowerSettledRoot(leading, root, trailing, proofCompilation, budget);
 
-            // The unbounded class ends the fixed prefix. Both literal runs
-            // are mandatory and the longest supplies the required needle.
-            var leadingBytes = budget.EncodeUtf8(leading, leading.Length);
-            var required = trailing.Length > leading.Length
-                ? budget.EncodeUtf8(trailing, trailing.Length) : leadingBytes;
-            var searchPlan = Utf8SearchPlan.Prepare(new(Utf8SearchKind.FixedDistanceAsciiLiteral)
+            // A class-led sequence uses the final literal for both searches.
+            // A fixed prefix stays the candidate; the longest literal is required.
+            var required = trailing.Length > leading.Length ? budget.EncodeUtf8(trailing, trailing.Length) :
+                budget.EncodeUtf8(leading, leading.Length);
+            var candidate = leading.IsEmpty || leading.Length >= trailing.Length
+                ? required : budget.EncodeUtf8(leading, leading.Length);
+            var kind = leading.IsEmpty ? Utf8SearchKind.ExactAsciiLiteral : Utf8SearchKind.FixedDistanceAsciiLiteral;
+            var boundary = root.WordBoundaries ? Utf8BoundaryRequirement.Boundary : Utf8BoundaryRequirement.None;
+            var searchPlan = Utf8SearchPlan.Prepare(new(kind)
             {
-                LiteralUtf8 = leadingBytes,
+                LiteralUtf8 = candidate,
                 RequiredPrefilterLiteralUtf8 = required,
-                MinRequiredLength = leading.Length + 1 + trailing.Length,
+                MinRequiredLength = leading.Length + root.RepeatCount + trailing.Length,
+                LeadingBoundary = boundary,
+                TrailingBoundary = boundary,
             }, program, budget);
             return Utf8PreparedRegex.Create(new(false, false, HasUnboundedRepeat: true),
                 NativeExecutionKind.FallbackRegex, program, searchPlan, null, default, budget);

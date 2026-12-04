@@ -24,7 +24,8 @@ internal static class Utf8FrontEnd
         budget ??= owner!.Budget;
         if (!pattern.IsUtf8 && options == RegexOptions.CultureInvariant && scalarOptions == options &&
             !budget.HasActiveCheckpoint &&
-            Utf8OwnedTreeParser.ReadSettledRoot(pattern.Text) is { LeadingLength: > 0 } settledRoot &&
+            Utf8OwnedTreeParser.ReadSettledRoot(pattern.Text) is
+                { First: not Utf8ScalarAsciiProjector.Shorthand.None } settledRoot &&
             !budget.HasMemoryAllowance &&
             budget.Maximum == Utf8ConstructionScope.DefaultInstructionCapacity &&
             budget.MaximumBytes == Utf8ConstructionScope.DefaultBufferBytes &&

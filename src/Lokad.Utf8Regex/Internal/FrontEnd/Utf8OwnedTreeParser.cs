@@ -16,26 +16,50 @@ internal static class Utf8OwnedTreeParser
     private const int Infinite = 2147483647;
     private const int AsciiLiteralRunLength = 64;
 
-    internal readonly record struct SettledRootSequence(int LeadingLength, int TrailingOffset,
-        Utf8ScalarAsciiProjector.Shorthand Class);
+    internal readonly record struct SettledRootSequence(int LeadingLength, int TrailingOffset, bool WordBoundaries,
+        Utf8ScalarAsciiProjector.Shorthand First, Utf8ScalarAsciiProjector.Shorthand Second,
+        Utf8ScalarAsciiProjector.Shorthand Third, Utf8ScalarAsciiProjector.Shorthand Fourth)
+    {
+        internal int RepeatCount => Fourth != Utf8ScalarAsciiProjector.Shorthand.None ? 4 :
+            Third != Utf8ScalarAsciiProjector.Shorthand.None ? 3 :
+            Second != Utf8ScalarAsciiProjector.Shorthand.None ? 2 : 1;
+    }
 
     internal static SettledRootSequence ReadSettledRoot(ReadOnlySpan<char> pattern)
     {
-        // The entire root must consist of two completed ASCII literal runs
-        // around one canonical shorthand with a greedy plus.
-        if (pattern.Length is < 7 or > 2 * AsciiLiteralRunLength + 3) return default;
-        var leadingLength = pattern.IndexOf('\\');
-        var trailingOffset = leadingLength + 3;
-        var trailingLength = pattern.Length - trailingOffset;
-        if (leadingLength is < 2 or > AsciiLiteralRunLength ||
-            trailingLength is < 2 or > AsciiLiteralRunLength ||
-            pattern[leadingLength + 2] != '+' ||
-            Utf8ScalarClass.GetUnicodeShorthand(pattern[leadingLength + 1]) is not { } scalar ||
-            scalar.CanonicalPositiveShorthand == Utf8ScalarAsciiProjector.Shorthand.None ||
-            !IsAlphanumeric(pattern[trailingOffset..]) || !IsAlphanumeric(pattern[..leadingLength]))
+        // A settled root has up to four canonical greedy-plus terms and a
+        // final alphanumeric run. An initial run fixes the candidate origin.
+        // A class-led sequence can carry positive Unicode word boundaries.
+        if (pattern.Length is < 5 or > 2 * AsciiLiteralRunLength + 16) return default;
+        var boundaries = pattern.StartsWith(@"\b", StringComparison.Ordinal) &&
+            pattern.EndsWith(@"\b", StringComparison.Ordinal);
+        var body = boundaries ? pattern[2..^2] : pattern;
+        var leadingLength = body.IndexOf('\\');
+        if (leadingLength is < 0 or 1 or > AsciiLiteralRunLength ||
+            boundaries && leadingLength != 0 ||
+            !IsAlphanumeric(body[..leadingLength]))
             return default;
 
-        return new(leadingLength, trailingOffset, scalar.CanonicalPositiveShorthand);
+        var offset = leadingLength;
+        var first = ReadRepeat(body, ref offset);
+        if (first == Utf8ScalarAsciiProjector.Shorthand.None) return default;
+        var second = ReadRepeat(body, ref offset);
+        var third = second == Utf8ScalarAsciiProjector.Shorthand.None ? second : ReadRepeat(body, ref offset);
+        var fourth = third == Utf8ScalarAsciiProjector.Shorthand.None ? third : ReadRepeat(body, ref offset);
+        var trailing = body[offset..];
+        if (trailing.Length is < 2 or > AsciiLiteralRunLength || !IsAlphanumeric(trailing)) return default;
+        return new(leadingLength, boundaries ? offset + 2 : offset, boundaries, first, second, third, fourth);
+
+        static Utf8ScalarAsciiProjector.Shorthand ReadRepeat(ReadOnlySpan<char> body, ref int offset)
+        {
+            if (body.Length - offset < 3 || body[offset] != '\\' || body[offset + 2] != '+' ||
+                Utf8ScalarClass.GetUnicodeShorthand(body[offset + 1]) is not { } scalar ||
+                scalar.CanonicalPositiveShorthand == Utf8ScalarAsciiProjector.Shorthand.None)
+                return Utf8ScalarAsciiProjector.Shorthand.None;
+
+            offset += 3;
+            return scalar.CanonicalPositiveShorthand;
+        }
 
         static bool IsAlphanumeric(ReadOnlySpan<char> literal)
         {

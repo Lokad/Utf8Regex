@@ -1681,7 +1681,7 @@ internal static class Utf8SliceLowerer
     }
 
     internal static Utf8SliceProgram LowerSettledRoot(ReadOnlySpan<char> leading,
-        Utf8ScalarAsciiProjector.Shorthand shorthand, ReadOnlySpan<char> trailing,
+        Utf8OwnedTreeParser.SettledRootSequence root, ReadOnlySpan<char> trailing,
         Utf8BoundedProgramEmitter.Compilation proofCompilation, Utf8ConstructionBudget budget)
     {
         var catalog = Utf8CaptureCatalog.BorrowSmallUnnamed(0, budget)!;
@@ -1691,21 +1691,31 @@ internal static class Utf8SliceLowerer
         };
         try
         {
-            // Two runs, four counter instructions and a final Accept.
-            lowerer.EnsureCapacity(leading.Length + trailing.Length + 5, exact: true);
+            var boundaries = root.WordBoundaries ? 2 : 0;
+            lowerer.EnsureCapacity(leading.Length + trailing.Length + 4 * root.RepeatCount + boundaries + 1, exact: true);
             budget.EnterDepth();
             try
             {
-                lowerer.EmitUnfoldedAsciiRun(leading);
-                var atom = Utf8OwnedTreeSliceLowerer.GetCanonicalUnicodeShorthand(shorthand, false);
-                if (!lowerer.EmitOwnedCounterRepeat(1, long.MaxValue, false, atom))
-                    throw new InvalidOperationException("The settled shorthand could not be emitted.");
+                if (!leading.IsEmpty) lowerer.EmitUnfoldedAsciiRun(leading);
+                if (root.WordBoundaries) lowerer.EmitOwnedBoundary(true, Utf8SliceWordKind.Unicode);
+                EmitRepeat(lowerer, root.First);
+                if (root.Second != Utf8ScalarAsciiProjector.Shorthand.None) EmitRepeat(lowerer, root.Second);
+                if (root.Third != Utf8ScalarAsciiProjector.Shorthand.None) EmitRepeat(lowerer, root.Third);
+                if (root.Fourth != Utf8ScalarAsciiProjector.Shorthand.None) EmitRepeat(lowerer, root.Fourth);
                 lowerer.EmitUnfoldedAsciiRun(trailing);
+                if (root.WordBoundaries) lowerer.EmitOwnedBoundary(true, Utf8SliceWordKind.Unicode);
             }
             finally { budget.LeaveDepth(); }
             return FinishLowering(lowerer, false, true, false, false, true, proofCompilation);
         }
         finally { lowerer.ReleaseConstructionStorage(); }
+
+        static void EmitRepeat(Lowering lowerer, Utf8ScalarAsciiProjector.Shorthand shorthand)
+        {
+            var atom = Utf8OwnedTreeSliceLowerer.GetCanonicalUnicodeShorthand(shorthand, false);
+            if (!lowerer.EmitOwnedCounterRepeat(1, long.MaxValue, false, atom))
+                throw new InvalidOperationException("The settled shorthand could not be emitted.");
+        }
     }
 
     private readonly record struct EmissionRequest(Utf8SliceNode Node, bool Program, bool RightToLeft, bool? LookaheadPositive = null);
@@ -2500,11 +2510,10 @@ internal static class Utf8SliceLowerer
                 Utf8TreeNodeKind.ECMABoundary or Utf8TreeNodeKind.NonECMABoundary)
             {
                 // A boundary writes one instruction without a nested emission frame.
-                Budget.Checkpoint();
                 var positive = term.Kind is Utf8TreeNodeKind.Boundary or Utf8TreeNodeKind.ECMABoundary;
                 var wordKind = term.Kind is Utf8TreeNodeKind.Boundary or Utf8TreeNodeKind.NonBoundary
                     ? Utf8SliceWordKind.Unicode : Utf8SliceWordKind.Ecma;
-                Emit(new Utf8SliceInstruction(Utf8SliceInstructionKind.Boundary, positive ? 1 : 0, (int)wordKind, 0, 0));
+                EmitOwnedBoundary(positive, wordKind);
                 canMatchEmpty = true;
                 return !Failed;
             }
@@ -2555,6 +2564,12 @@ internal static class Utf8SliceLowerer
                 return true;
             }
             return EmitBoundedNode(node);
+        }
+
+        internal void EmitOwnedBoundary(bool positive, Utf8SliceWordKind wordKind)
+        {
+            Budget.Checkpoint();
+            Emit(new(Utf8SliceInstructionKind.Boundary, positive ? 1 : 0, (int)wordKind, 0, 0));
         }
 
         private bool TryEmitSharedSpaceAssertion(Utf8TreeNode term)
