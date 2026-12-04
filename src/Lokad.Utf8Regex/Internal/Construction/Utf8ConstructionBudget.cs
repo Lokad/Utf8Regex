@@ -95,7 +95,7 @@ internal sealed class Utf8ConstructionBudget
         var depth = Depth;
         if (depth >= MaximumDepth) ThrowDepthAdmission(depth);
         Depth = ++depth;
-        PeakDepth = Math.Max(PeakDepth, depth);
+        if (depth > PeakDepth) PeakDepth = depth;
     }
 
     [DoesNotReturn, MethodImpl(MethodImplOptions.NoInlining)]
