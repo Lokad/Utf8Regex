@@ -1733,20 +1733,34 @@ internal static partial class Utf8SliceRunner
               next is { Kind: Utf8SliceInstructionKind.RepeatGreedy or Utf8SliceInstructionKind.RepeatLazy, RepeatMinimum: > 0 }))
             return;
 
-        // A single-atom follower adds one visit for its repeat entry. A fork
-        // shares a bounded allowance among its arms.
-        var work = next.Kind switch
-        {
-            Utf8SliceInstructionKind.Fork => 12,
-            Utf8SliceInstructionKind.RepeatGreedy or Utf8SliceInstructionKind.RepeatLazy => 2,
-            _ => 1,
-        };
         budget.Checkpoint();
-        var consumed = optionalAsciiLiteral ? default(Utf8SearchAsciiSet).With((byte)atom.A) : ReadAsciiSet(setMasks[atom.A]);
-        if (atom is { Kind: Utf8SliceInstructionKind.Set, B: not 0 })
-            consumed = Utf8SearchAsciiSet.FromMasks(~consumed.Low, ~consumed.High);
-        if (ExcludesShorterRepeatEnds(code, setMasks, continuation, consumed,
-            optionalAsciiLiteral || atom is { Kind: Utf8SliceInstructionKind.Set, B: 0, C: 0 }, ref work))
+        var negatedSet = atom is { Kind: Utf8SliceInstructionKind.Set, B: not 0 };
+        bool excludes;
+        if (next is { Kind: Utf8SliceInstructionKind.Literal, B: 0, A: >= 0 and < 128 })
+        {
+            // The one-byte tail tests only the corresponding bit in the class.
+            var value = next.A;
+            var contains = optionalAsciiLiteral ? value == atom.A :
+                (setMasks[atom.A][value >> 3] & (1 << (value & 7))) != 0;
+            excludes = contains == negatedSet;
+        }
+        else
+        {
+            // A single-atom follower adds a repeat visit. A fork shares a
+            // bounded allowance among its arms.
+            var work = next.Kind switch
+            {
+                Utf8SliceInstructionKind.Fork => 12,
+                Utf8SliceInstructionKind.RepeatGreedy or Utf8SliceInstructionKind.RepeatLazy => 2,
+                _ => 1,
+            };
+            var consumed = optionalAsciiLiteral ? default(Utf8SearchAsciiSet).With((byte)atom.A) : ReadAsciiSet(setMasks[atom.A]);
+            if (negatedSet)
+                consumed = Utf8SearchAsciiSet.FromMasks(~consumed.Low, ~consumed.High);
+            excludes = ExcludesShorterRepeatEnds(code, setMasks, continuation, consumed,
+                optionalAsciiLiteral || atom is { Kind: Utf8SliceInstructionKind.Set, B: 0, C: 0 }, ref work);
+        }
+        if (excludes)
         {
             code[repeat.A] = new(exit.Kind, exit.A, exit.B, exit.C | Utf8SliceInstruction.RepeatExitRejectsShorterFlag, exit.D);
             if (atom is { Kind: Utf8SliceInstructionKind.Set, B: 0, C: 0 } or
