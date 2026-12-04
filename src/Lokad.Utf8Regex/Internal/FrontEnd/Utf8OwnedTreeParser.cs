@@ -2695,7 +2695,22 @@ internal static class Utf8OwnedTreeParser
                     var child = current.Child(childIndex);
                     if (child.Children is not null)
                     {
-                        frames.Push(child);
+                        if (child is { Kind: Utf8TreeNodeKind.Capture, Children: Utf8TreeNode { Children: null } atom } &&
+                            !budget.HasActiveCheckpoint && !IsDiscardedLoop(atom))
+                        {
+                            // This capture and its terminal need no rewrite.
+                            // Observe each node at its original live depth.
+                            budget.EnterDepth();
+                            try
+                            {
+                                Observe(child);
+                                budget.EnterDepth();
+                                try { Observe(atom); }
+                                finally { budget.LeaveDepth(); }
+                            }
+                            finally { budget.LeaveDepth(); }
+                        }
+                        else frames.Push(child);
                         continue;
                     }
 
