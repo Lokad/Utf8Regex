@@ -1039,7 +1039,12 @@ internal static partial class Utf8SliceRunner
             !seekLiteral && !seekBeginning && !program.RightToLeft &&
             !program.IgnoreCase && !program.HasContiguousAnchor &&
             (wideInput || exactNeedle is { Length: > 0 } ||
-                candidatePlan.RequiredPrefilterAlternatives is not null))
+                candidatePlan.RequiredPrefilterAlternatives is not null ||
+                // A complete whitespace window can use the required needle
+                // even when short range search has no separate starter.
+                program.LeadingClassWindowProof.CanFinishWhitespace && !existenceOnly &&
+                !collectHistory && captureStarts.IsEmpty && captureEnds.IsEmpty &&
+                invocation.Budget.Limits.MaxDepth is 0 or >= BranchedPrefixInstructionLimit))
         {
             var (literal, windowClass, literalIndex, gapMaximum, direct) = classDelimiter;
             leadingClass = windowClass;

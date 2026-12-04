@@ -1074,11 +1074,10 @@ public sealed class Utf8ClassPrefixCandidateTests
 
         Assert.Equal(1, regex.Count(input));
         if (regex.Inspection.AvailableOwnedSliceProgram.GroupCount == 0)
-        {
             Assert.True(regex.IsMatch(input));
-            Assert.Equal(new Utf8CaptureRange(prefix.Length, input.Length), regex.Match(input, 0));
-            Assert.False(regex.Match(input, 0, endOffsetInBytes: input.Length - 1).Success);
-        }
+        Assert.Equal(new Utf8CaptureRange(prefix.Length, input.Length), regex.Match(input));
+        Assert.Equal(new Utf8CaptureRange(prefix.Length, input.Length), regex.Match(input, 0));
+        Assert.False(regex.Match(input, 0, endOffsetInBytes: input.Length - 1).Success);
     }
 
     [Theory]
