@@ -233,6 +233,14 @@ internal static class Utf8OwnedTreeParser
     internal readonly record struct SettledCapturePair(Utf8ScalarAsciiProjector.Shorthand First,
         Utf8ScalarAsciiProjector.Shorthand Second);
 
+    internal static Utf8ScalarAsciiProjector.Shorthand ReadSettledCapturedScalarReference(ReadOnlySpan<char> text)
+    {
+        // The entire pattern declares just slot one and then reads it.
+        if (text is not ['(', '\\', var shorthand, ')', '\\', '1']) return Utf8ScalarAsciiProjector.Shorthand.None;
+        return Utf8ScalarClass.GetUnicodeShorthand(shorthand)?.CanonicalPositiveShorthand
+            ?? Utf8ScalarAsciiProjector.Shorthand.None;
+    }
+
     internal readonly record struct SettledDelimitedClasses(int PrefixLength, int SeparatorLength,
         Utf8ScalarClass First, Utf8ScalarClass Second, Utf8ScalarClass Query);
 

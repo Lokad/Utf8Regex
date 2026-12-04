@@ -123,6 +123,20 @@ internal static class Utf8RegexPreparer
         finally { budget.LeaveDepth(); }
     }
 
+    internal static Utf8PreparedRegex PrepareSettledCapturedScalarReference(Utf8ScalarAsciiProjector.Shorthand shorthand,
+        Utf8BoundedProgramEmitter.Compilation proofCompilation, Utf8ConstructionBudget budget)
+    {
+        budget.EnterDepth();
+        try
+        {
+            var program = Utf8SliceLowerer.LowerSettledCapturedScalarReference(shorthand, proofCompilation, budget);
+            var searchPlan = Utf8SearchPlan.Prepare(new Utf8SearchFacts { MinRequiredLength = 1 }, program, budget);
+            return Utf8PreparedRegex.Create(new(false, true), NativeExecutionKind.FallbackRegex,
+                program, searchPlan, null, default, budget);
+        }
+        finally { budget.LeaveDepth(); }
+    }
+
     internal static Utf8PreparedRegex Prepare(in Utf8RegexAnalysis analyzedRegex, RegexOptions scalarOptions,
         Utf8BoundedProgramEmitter.Compilation proofCompilation = default, Utf8ConstructionBudget? budget = null)
     {

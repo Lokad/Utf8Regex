@@ -31,9 +31,11 @@ public sealed class Utf8OrdinalBackreferenceTests
         Assert.False(cursor.MoveNext(out _));
         Assert.True(retained.GetGroupMemory(1).Span.SequenceEqual("世"u8));
 
-        var word = new Utf8Regex(@"(\w)\1");
+        using var word = new Utf8Regex(@"(\w)\1", RegexOptions.CultureInvariant);
         Assert.False(word.IsMatch("!! 😀😀 éc"u8));
         Assert.Equal(1, word.Count("!! 😀😀 éé"u8));
+        Assert.Equal(new Utf8CaptureRange(0, 8), word.Match("𐐀𐐀"u8, 0, slots));
+        Assert.Equal(new Utf8CaptureRange(0, 4), slots[1]);
         var folded = new Utf8Regex(@"(.)\1", options: RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
         Assert.True(folded.IsMatch("kK"u8));
     }

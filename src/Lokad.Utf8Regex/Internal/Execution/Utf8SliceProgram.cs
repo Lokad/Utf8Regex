@@ -1760,6 +1760,19 @@ internal static class Utf8SliceLowerer
         finally { lowerer.ReleaseConstructionStorage(); }
     }
 
+    internal static Utf8SliceProgram LowerSettledCapturedScalarReference(Utf8ScalarAsciiProjector.Shorthand shorthand,
+        Utf8BoundedProgramEmitter.Compilation proofCompilation, Utf8ConstructionBudget budget)
+    {
+        var lowerer = CreateSettledLowering(1, budget);
+        try
+        {
+            lowerer.EnsureCapacity(5, exact: true);
+            lowerer.EmitSettledCapturedScalarReference(shorthand);
+            return FinishLowering(lowerer, false, true, false, false, true, proofCompilation);
+        }
+        finally { lowerer.ReleaseConstructionStorage(); }
+    }
+
     private static Lowering CreateSettledLowering(int captures, Utf8ConstructionBudget budget)
     {
         var catalog = Utf8CaptureCatalog.BorrowSmallUnnamed(captures, budget)!;
@@ -2350,6 +2363,20 @@ internal static class Utf8SliceLowerer
             }
         }
 
+        internal void EmitSettledCapturedScalarReference(Utf8ScalarAsciiProjector.Shorthand shorthand)
+        {
+            Budget.EnterDepth();
+            try
+            {
+                EmitCaptureStart(0, 0);
+                var atom = Utf8OwnedTreeSliceLowerer.GetCanonicalUnicodeShorthand(shorthand, false);
+                if (!EmitBoundedNode(atom)) throw new InvalidOperationException("The settled captured scalar could not be emitted.");
+                EmitCaptureEnd(0, 0);
+                EmitOwnedBackreference(0, false, false);
+            }
+            finally { Budget.LeaveDepth(); }
+        }
+
         private byte[]? GetLastSetMask() => _setMasks switch
         {
             byte[] first => first,
@@ -2681,8 +2708,7 @@ internal static class Utf8SliceLowerer
             {
                 Budget.Checkpoint();
                 var allowUnmatched = (term.Options & RegexOptions.ECMAScript) != 0;
-                Emit(new Utf8SliceInstruction(Utf8SliceInstructionKind.Backref, ordinal - 1,
-                    term.MatchCaseInsensitive ? 1 : 0, allowUnmatched ? 1 : 0, 0));
+                EmitOwnedBackreference(ordinal - 1, term.MatchCaseInsensitive, allowUnmatched);
                 canMatchEmpty = true;
                 return !Failed;
             }
@@ -3521,6 +3547,9 @@ internal static class Utf8SliceLowerer
 
         private void EmitCaptureEnd(int slot, int opening) =>
             Emit(new(Utf8SliceInstructionKind.CaptureEnd, slot, opening, 0, 0));
+
+        private void EmitOwnedBackreference(int slot, bool foldCase, bool allowUnmatched) =>
+            Emit(new(Utf8SliceInstructionKind.Backref, slot, foldCase ? 1 : 0, allowUnmatched ? 1 : 0, 0));
 
         private static void ValidateRepeatBounds(long minimum, long maximum)
         {

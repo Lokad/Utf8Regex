@@ -50,10 +50,15 @@ internal static class Utf8FrontEnd
         var text = pattern.Text;
         if (text.Length < 5) return null;
         if (text[0] == '(')
+        {
+            if (text.Length == 6 && Utf8OwnedTreeParser.ReadSettledCapturedScalarReference(text) is
+                not Utf8ScalarAsciiProjector.Shorthand.None and var shorthand)
+                return Utf8RegexPreparer.PrepareSettledCapturedScalarReference(shorthand, proofCompilation, budget);
             return Utf8OwnedTreeParser.ReadSettledCapturePair(text) is
                 { First: not Utf8ScalarAsciiProjector.Shorthand.None } pair
                 ? Utf8RegexPreparer.PrepareSettledCapturePair(text, pair, proofCompilation, budget)
                 : null;
+        }
         if (text[0] == '\\' && text[1] == 's' && text[2] is '[' or '(')
             return Utf8OwnedTreeParser.ReadSettledClassWindow(pattern) is { LiteralLength: > 0 } classWindow
                 ? Utf8RegexPreparer.PrepareSettledClassWindow(text, classWindow, proofCompilation, budget)
