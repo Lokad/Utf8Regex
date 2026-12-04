@@ -158,6 +158,9 @@ try {
         throw "The candidate feed must contain exactly the selected packages and their symbols."
     }
 
+    # These restores all use the same immutable feed. Share one cache within
+    # this attempt and still verify the bytes each detached test project loads.
+    $cache = (New-Item -ItemType Directory -Path (Join-Path $attemptRoot "cache")).FullName
     $consumerRecords = [Collections.Generic.List[object]]::new()
     foreach ($testProjectName in $testProjects) {
         foreach ($framework in $frameworks) {
@@ -172,7 +175,6 @@ try {
             $consumerName += "/$framework"
             $consumerRoot = (New-Item -ItemType Directory -Path (Join-Path $attemptRoot "consumers/$consumerName")).FullName
             $testDirectory = (New-Item -ItemType Directory -Path (Join-Path $consumerRoot "tests")).FullName
-            $cache = (New-Item -ItemType Directory -Path (Join-Path $consumerRoot "cache")).FullName
             $packageIds = @("Lokad.Utf8Regex")
             if ($testProjectName -eq "Lokad.Utf8Regex.PythonRe.Tests") {
                 $packageIds += "Lokad.Utf8Regex.PythonRe"
