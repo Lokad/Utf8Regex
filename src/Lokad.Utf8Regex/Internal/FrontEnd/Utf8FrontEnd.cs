@@ -68,6 +68,9 @@ internal static class Utf8FrontEnd
             return Utf8OwnedTreeParser.ReadSettledDecimalChain(pattern) is { Copies: > 0 } chain
                 ? Utf8RegexPreparer.PrepareSettledDecimalChain(chain, proofCompilation, budget)
                 : null;
+        if (text[0] == '\\' && text[1] == 'd' && text[^1] == '?' &&
+            Utf8OwnedTreeParser.ReadSettledOptionalDecimalSeparator(text) is not '\0' and var decimalSeparator)
+            return Utf8RegexPreparer.PrepareSettledOptionalDecimalTail(decimalSeparator, proofCompilation, budget);
         if (char.IsAsciiLetterOrDigit(text[0]) && text.AsSpan().EndsWith("]*)?", StringComparison.Ordinal))
             return Utf8OwnedTreeParser.ReadSettledDelimitedClasses(pattern) is { PrefixLength: > 0 } classes
                 ? Utf8RegexPreparer.PrepareSettledDelimitedClasses(text, classes, proofCompilation, budget)

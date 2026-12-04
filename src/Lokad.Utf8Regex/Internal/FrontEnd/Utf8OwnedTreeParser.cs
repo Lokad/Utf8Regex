@@ -233,6 +233,21 @@ internal static class Utf8OwnedTreeParser
     internal readonly record struct SettledCapturePair(Utf8ScalarAsciiProjector.Shorthand First,
         Utf8ScalarAsciiProjector.Shorthand Second);
 
+    internal static char ReadSettledOptionalDecimalSeparator(ReadOnlySpan<char> text)
+    {
+        const string prefix = @"\d+(?:";
+        const string suffix = @"\d+)?";
+        if (text.Length is not (12 or 13) || !text.StartsWith(prefix, StringComparison.Ordinal) ||
+            !text.EndsWith(suffix, StringComparison.Ordinal)) return '\0';
+
+        return text[prefix.Length..^suffix.Length] switch
+        {
+            ['\\', '.'] => '.',
+            [>= ' ' and <= '~' and var separator] when !char.IsAsciiDigit(separator) && IsLiteralChar(separator) => separator,
+            _ => '\0',
+        };
+    }
+
     internal readonly record struct SettledCapturedAlternatives(int FirstOffset, int FirstLength);
 
     internal static SettledCapturedAlternatives ReadSettledCapturedAlternatives(ReadOnlySpan<char> text)

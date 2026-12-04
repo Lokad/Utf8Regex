@@ -1746,6 +1746,19 @@ internal static class Utf8SliceLowerer
         finally { lowerer.ReleaseConstructionStorage(); }
     }
 
+    internal static Utf8SliceProgram LowerSettledOptionalDecimalTail(char separator,
+        Utf8BoundedProgramEmitter.Compilation proofCompilation, Utf8ConstructionBudget budget)
+    {
+        var lowerer = CreateSettledLowering(0, budget);
+        try
+        {
+            lowerer.EnsureCapacity(11, exact: true);
+            lowerer.EmitSettledOptionalDecimalTail(separator);
+            return FinishLowering(lowerer, false, true, false, false, true, proofCompilation);
+        }
+        finally { lowerer.ReleaseConstructionStorage(); }
+    }
+
     internal static Utf8SliceProgram LowerSettledDecimalChain(Utf8OwnedTreeParser.SettledDecimalChain root,
         Utf8BoundedProgramEmitter.Compilation proofCompilation, Utf8ConstructionBudget budget)
     {
@@ -2343,6 +2356,20 @@ internal static class Utf8SliceLowerer
                 EmitUnfoldedAsciiRun(second);
                 FinishAlternation(jump);
                 EmitCaptureEnd(1, 0);
+            }
+            finally { Budget.LeaveDepth(); }
+        }
+
+        internal void EmitSettledOptionalDecimalTail(char separator)
+        {
+            Budget.EnterDepth();
+            try
+            {
+                EmitSettledRepeat(Utf8ScalarAsciiProjector.Shorthand.Decimal);
+                var exit = StartOptionalBranch(false);
+                EmitLiteral(separator, false);
+                EmitSettledRepeat(Utf8ScalarAsciiProjector.Shorthand.Decimal);
+                Patch(exit, Count);
             }
             finally { Budget.LeaveDepth(); }
         }

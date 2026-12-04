@@ -7,6 +7,18 @@ namespace Lokad.Utf8Regex.Tests;
 
 public sealed class Utf8OptionalRepeatTests
 {
+    [Theory]
+    [InlineData(@"\d+(?:\.\d+)?", "١٢.٣٤!", "١٢.٣٤")]
+    [InlineData(@"\d+(?:,\d+)?", "١٢,٣٤!", "١٢,٣٤")]
+    [InlineData(@"\d+(?:x\d+)?", "١٢x!", "١٢")]
+    public void OptionalDecimalTailKeepsTheGreedyScalarRange(string pattern, string text, string expected)
+    {
+        using var tested = new Utf8Regex(pattern, RegexOptions.CultureInvariant);
+        var input = Encoding.UTF8.GetBytes(text);
+        Assert.Equal(1, tested.Count(input));
+        Assert.Equal(new Utf8CaptureRange(0, Encoding.UTF8.GetByteCount(expected)), tested.Match(input));
+    }
+
     public static IEnumerable<object[]> Cases()
     {
         foreach (var pattern in new[]
