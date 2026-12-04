@@ -438,6 +438,15 @@ internal static partial class Utf8SliceRunner
     private static Utf8SliceCountOutcome CountProvedOrderedClassFamily(Utf8SliceProgram program,
         ReadOnlySpan<byte> input, int fromByte, in Utf8SearchPlan candidatePlan, ref Utf8SliceInvocation invocation)
     {
+        var proved = ScanProvedOrderedClassFamily(program, input, ref fromByte, candidatePlan, ref invocation);
+        if (proved.Breach != Utf8ExecutionLimitKind.None || fromByte == input.Length) return proved;
+        var tail = CountOrderedRegular(program, input, fromByte, ref invocation);
+        return new(proved.Count + tail.Count, tail.Breach);
+    }
+
+    internal static Utf8SliceCountOutcome ScanProvedOrderedClassFamily(Utf8SliceProgram program,
+        ReadOnlySpan<byte> input, ref int fromByte, in Utf8SearchPlan candidatePlan, ref Utf8SliceInvocation invocation)
+    {
         var count = 0;
         if (invocation.Ledger.ReservedBytes != 0)
         {
@@ -449,14 +458,15 @@ internal static partial class Utf8SliceRunner
             var position = fromByte;
             var breach = TrySeedOrderedClassFamily(program, input, candidatePlan, ref position, ref invocation,
                 out var end, out _);
-            if (breach != Utf8ExecutionLimitKind.None || position < 0) return new(count, breach);
-            if (end < 0)
+            if (breach != Utf8ExecutionLimitKind.None) return new(count, breach);
+            if (position < 0)
             {
-                // The first unproved candidate can overlap later hits. Finish
-                // the unresolved suffix once, starting at its original floor.
-                var tail = CountOrderedRegular(program, input, fromByte, ref invocation);
-                return new(count + tail.Count, tail.Breach);
+                fromByte = input.Length;
+                return new(count, breach);
             }
+            // An unproved candidate can overlap later hits. Leave the floor at
+            // the last completed match so the caller can verify that suffix.
+            if (end < 0) return new(count, breach);
             count++;
             fromByte = end;
         }

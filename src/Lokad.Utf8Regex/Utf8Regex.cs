@@ -668,6 +668,14 @@ public sealed partial class Utf8Regex : IDisposable
             Utf8SliceRunner.TryCountShortAsciiWordSuffix(program, input, plan, out var wordCount))
             return countedPrefix + wordCount;
 
+        if (Utf8SliceRunner.CanScanShortOrderedClassFamily(program, input.Length, startByte, plan, ref invocation))
+        {
+            var proved = Utf8SliceRunner.ScanProvedOrderedClassFamily(program, input, ref startByte, plan, ref invocation);
+            if (proved.Breach != Utf8ExecutionLimitKind.None) throw invocation.Budget.CreateResourceFailure();
+            countedPrefix += proved.Count;
+            if (startByte == input.Length) return countedPrefix;
+        }
+
         if (RejectMissingRequiredInput(input, program, ref invocation, out var screenedLiteral)) return countedPrefix;
         if (_preparedRegex.SearchPlan.RequiredLiteralSearcher.Kind != PreparedSearcherKind.ExactLiteral) screenedLiteral = -1;
         // Short subjects can finish from the same complete repeat-prefix

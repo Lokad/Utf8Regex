@@ -186,6 +186,26 @@ public sealed class Utf8ClassPrefixCandidateTests
     }
 
     [Theory]
+    [InlineData(" Jane Holmes! Watson then John Watson; no other ")]
+    [InlineData("😀éΩHolmes! Watson then JohnWatson; no other")]
+    [InlineData("Watson! \u200dé\u2003Holmes; \u0301Watson! Bo Watson")]
+    public void ShortAlignedFamilyKeepsFirstRangeAndNonoverlappingCount(string text)
+    {
+        const string pattern = @"(\w+)\s+(Holmes|Watson)";
+        var input = Encoding.UTF8.GetBytes(text);
+        var expected = new Regex(pattern, RegexOptions.CultureInvariant).Matches(text);
+        using var tested = new Utf8Regex(pattern, RegexOptions.CultureInvariant);
+        var first = tested.Match(input);
+        Assert.Equal(expected.Count, tested.Count(input));
+        Assert.Equal(expected.Count != 0, first.Success);
+        if (expected.Count != 0)
+        {
+            var start = Encoding.UTF8.GetByteCount(text.AsSpan(0, expected[0].Index));
+            Assert.Equal(new Utf8CaptureRange(start, start + Encoding.UTF8.GetByteCount(expected[0].ValueSpan)), first);
+        }
+    }
+
+    [Theory]
     [InlineData("Holmes")]
     [InlineData("Holmesx")]
     [InlineData("Watson")]

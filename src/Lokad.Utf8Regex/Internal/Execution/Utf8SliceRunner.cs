@@ -495,6 +495,19 @@ internal static partial class Utf8SliceRunner
                 ref invocation, out var terminalPrefix))
             return terminalPrefix;
 
+        // A complete aligned family can resolve a short range before ordered
+        // rows or a scalar attempt are needed. Keep the original floor on an
+        // unresolved hit so captures and candidate priority remain unchanged.
+        if (!existenceOnly && !collectHistory && captureStarts.IsEmpty && captureEnds.IsEmpty &&
+            CanScanShortOrderedClassFamily(program, input.Length, fromByte, candidatePlan, ref invocation))
+        {
+            var start = fromByte;
+            var breach = TrySeedOrderedClassFamily(program, input, candidatePlan,
+                ref start, ref invocation, out var end, out _);
+            if (breach != Utf8ExecutionLimitKind.None || start < 0) return new(false, -1, -1, breach);
+            if (end >= 0) return new(true, start, end, Utf8ExecutionLimitKind.None);
+        }
+
         // The prepared forward proof needs no attempt workspace at byte zero.
         if (fromByte == 0 && program.TerminalRoot == Utf8SliceTerminalRootKind.AsciiSetThenRepeat &&
             TryFindFirstShortAsciiRepeat(program, input, fromByte, candidatePlan.MinRequiredLength,
