@@ -633,10 +633,13 @@ public sealed class Utf8ClassPrefixCandidateTests
         var input = Encoding.UTF8.GetBytes(text);
         var expected = new Regex(pattern).Matches(text);
         using var source = new CancellationTokenSource();
+        using var uncompiled = new Utf8Regex(pattern, RegexOptions.CultureInvariant);
         using var regex = new Utf8Regex(pattern, policy: new() { ResourcePolicy = Funded });
         Span<Utf8CaptureRange> slots = stackalloc Utf8CaptureRange[1];
 
         Assert.Equal(3, expected.Count);
+        Assert.Equal(expected.Count, uncompiled.Count(input));
+        Utf8MatchSequence.AssertRange(uncompiled.Match(input), text, expected[0].Index, expected[0].Length);
         Assert.Equal(expected.Count, regex.Count(input, source.Token));
         var first = regex.Match(input, 0, slots, source.Token);
         Utf8MatchSequence.AssertRange(first, text, expected[0].Index, expected[0].Length);

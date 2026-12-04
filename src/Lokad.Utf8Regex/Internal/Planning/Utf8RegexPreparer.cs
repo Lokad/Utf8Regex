@@ -100,6 +100,29 @@ internal static class Utf8RegexPreparer
         finally { budget.LeaveDepth(); }
     }
 
+    internal static Utf8PreparedRegex PrepareSettledDelimitedClasses(string pattern, Utf8OwnedTreeParser.SettledDelimitedClasses root,
+        Utf8BoundedProgramEmitter.Compilation proofCompilation, Utf8ConstructionBudget budget)
+    {
+        budget.EnterDepth();
+        try
+        {
+            var prefix = pattern.AsSpan(0, root.PrefixLength);
+            var separator = pattern.AsSpan(root.PrefixLength + 2, root.SeparatorLength);
+            var program = Utf8SliceLowerer.LowerSettledDelimitedClasses(prefix, pattern[root.PrefixLength], separator,
+                root, proofCompilation, budget);
+            var required = budget.EncodeUtf8(prefix, prefix.Length);
+            var searchPlan = Utf8SearchPlan.Prepare(new(Utf8SearchKind.FixedDistanceAsciiLiteral)
+            {
+                LiteralUtf8 = required,
+                RequiredPrefilterLiteralUtf8 = required,
+                MinRequiredLength = prefix.Length + separator.Length + 1,
+            }, program, budget);
+            return Utf8PreparedRegex.Create(new(false, false, HasUnboundedRepeat: true), NativeExecutionKind.FallbackRegex,
+                program, searchPlan, null, default, budget);
+        }
+        finally { budget.LeaveDepth(); }
+    }
+
     internal static Utf8PreparedRegex Prepare(in Utf8RegexAnalysis analyzedRegex, RegexOptions scalarOptions,
         Utf8BoundedProgramEmitter.Compilation proofCompilation = default, Utf8ConstructionBudget? budget = null)
     {

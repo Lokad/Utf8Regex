@@ -1746,6 +1746,20 @@ internal static class Utf8SliceLowerer
         finally { lowerer.ReleaseConstructionStorage(); }
     }
 
+    internal static Utf8SliceProgram LowerSettledDelimitedClasses(ReadOnlySpan<char> prefix, char optional,
+        ReadOnlySpan<char> separator, Utf8OwnedTreeParser.SettledDelimitedClasses root,
+        Utf8BoundedProgramEmitter.Compilation proofCompilation, Utf8ConstructionBudget budget)
+    {
+        var lowerer = CreateSettledLowering(0, budget);
+        try
+        {
+            lowerer.EnsureCapacity(prefix.Length + separator.Length + 19, exact: true);
+            lowerer.EmitSettledDelimitedClasses(prefix, optional, separator, root);
+            return FinishLowering(lowerer, false, true, false, false, true, proofCompilation);
+        }
+        finally { lowerer.ReleaseConstructionStorage(); }
+    }
+
     private static Lowering CreateSettledLowering(int captures, Utf8ConstructionBudget budget)
     {
         var catalog = Utf8CaptureCatalog.BorrowSmallUnnamed(captures, budget)!;
@@ -2304,6 +2318,36 @@ internal static class Utf8SliceLowerer
                 EmitOwnedBoundary(true, Utf8SliceWordKind.Unicode);
             }
             finally { Budget.LeaveDepth(); }
+        }
+
+        internal void EmitSettledDelimitedClasses(ReadOnlySpan<char> prefix, char optional,
+            ReadOnlySpan<char> separator, Utf8OwnedTreeParser.SettledDelimitedClasses root)
+        {
+            using var arena = Utf8ConstructionArena.Create(Budget);
+            Budget.EnterDepth();
+            try
+            {
+                EmitUnfoldedAsciiRun(prefix);
+                if (!EmitOwnedCounterRepeat(0, 1, false, new Utf8SliceNode.LiteralNode(optional, false)))
+                    throw new InvalidOperationException("The settled optional literal could not be emitted.");
+                EmitUnfoldedAsciiRun(separator);
+                EmitClass(root.First, 1, arena);
+                EmitClass(root.Second, 0, arena);
+                var exit = StartOptionalBranch(false);
+                EmitLiteral('?', false);
+                EmitClass(root.Query, 0, arena);
+                Patch(exit, Count);
+                arena.Complete();
+            }
+            finally { Budget.LeaveDepth(); }
+
+            void EmitClass(Utf8ScalarClass scalar, int minimum, Utf8ConstructionArena owner)
+            {
+                var atom = Utf8OwnedTreeSliceLowerer.GetUnicodeShorthand(scalar.Data, false, owner,
+                    GetLastSetMask(), out var mask);
+                if (atom is null || !EmitOwnedCounterRepeat(minimum, long.MaxValue, false, atom, mask))
+                    throw new InvalidOperationException("The settled delimited class could not be emitted.");
+            }
         }
 
         private byte[]? GetLastSetMask() => _setMasks switch

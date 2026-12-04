@@ -62,6 +62,10 @@ internal static class Utf8FrontEnd
             return Utf8OwnedTreeParser.ReadSettledDecimalChain(pattern) is { Copies: > 0 } chain
                 ? Utf8RegexPreparer.PrepareSettledDecimalChain(chain, proofCompilation, budget)
                 : null;
+        if (char.IsAsciiLetterOrDigit(text[0]) && text.AsSpan().EndsWith("]*)?", StringComparison.Ordinal))
+            return Utf8OwnedTreeParser.ReadSettledDelimitedClasses(pattern) is { PrefixLength: > 0 } classes
+                ? Utf8RegexPreparer.PrepareSettledDelimitedClasses(text, classes, proofCompilation, budget)
+                : null;
         return Utf8OwnedTreeParser.ReadSettledRoot(text) is
             { First: not Utf8ScalarAsciiProjector.Shorthand.None } sequence
             ? Utf8RegexPreparer.PrepareSettledRoot(text, sequence, proofCompilation, budget)

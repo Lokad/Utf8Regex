@@ -233,6 +233,62 @@ internal static class Utf8OwnedTreeParser
     internal readonly record struct SettledCapturePair(Utf8ScalarAsciiProjector.Shorthand First,
         Utf8ScalarAsciiProjector.Shorthand Second);
 
+    internal readonly record struct SettledDelimitedClasses(int PrefixLength, int SeparatorLength,
+        Utf8ScalarClass First, Utf8ScalarClass Second, Utf8ScalarClass Query);
+
+    internal static SettledDelimitedClasses ReadSettledDelimitedClasses(in Utf8ConstructionPattern pattern)
+    {
+        var text = pattern.Text.AsSpan();
+        if (text.Length is < 24 or > 96 || !text.EndsWith("]*)?", StringComparison.Ordinal)) return default;
+
+        var optional = text.IndexOf('?');
+        var firstStart = text.IndexOf('[');
+        if (optional is < 3 or > 33 || firstStart <= optional + 2 || !IsAsciiAlphanumeric(text[..optional]))
+            return default;
+        var prefixLength = optional - 1;
+        var separator = text[(optional + 1)..firstStart];
+        // The longer fixed prefix remains the required needle. A distinct
+        // separator head also leaves the optional atom's continuation intact.
+        if (separator.Length >= prefixLength || text[prefixLength] == separator[0]) return default;
+        foreach (var character in separator)
+            if (!char.IsAscii(character) || !IsLiteralChar(character)) return default;
+
+        var firstEnd = ReadClassEnd(text, firstStart);
+        if (firstEnd < 0 || firstEnd >= text.Length || text[firstEnd] != '+') return default;
+        var secondStart = firstEnd + 1;
+        var secondEnd = ReadClassEnd(text, secondStart);
+        if (secondEnd < 0 || !text[secondEnd..].StartsWith(@"*(?:\?", StringComparison.Ordinal)) return default;
+        var queryStart = secondEnd + 6;
+        var queryEnd = ReadClassEnd(text, queryStart);
+        if (queryEnd < 0 || !text[queryEnd..].SequenceEqual("*)?")) return default;
+
+        // The complete spelling is settled before acquiring class payloads.
+        return new(prefixLength, separator.Length, ReadClass(pattern, firstStart),
+            ReadClass(pattern, secondStart), ReadClass(pattern, queryStart));
+
+        static int ReadClassEnd(ReadOnlySpan<char> source, int start)
+        {
+            if (!source[start..].StartsWith(@"[^\s", StringComparison.Ordinal)) return -1;
+            var first = start + 4;
+            for (var index = first; index < source.Length; index++)
+            {
+                var character = source[index];
+                if (character == ']') return index == first ? -1 : index + 1;
+                if (index - first == 8 || character is < '!' or > '~' || char.IsAsciiLetterOrDigit(character) ||
+                    !IsPlainClassEndpoint(character))
+                    break;
+            }
+            return -1;
+        }
+
+        static Utf8ScalarClass ReadClass(in Utf8ConstructionPattern pattern, int start)
+        {
+            var end = start + 2;
+            return TryReadShortAsciiClass(pattern, RegexOptions.CultureInvariant, 0, 0, true, ref end)
+                ?? throw new InvalidOperationException("The settled short class could not be read.");
+        }
+    }
+
     internal readonly record struct SettledDecimalChain(int Copies, int Minimum, int Maximum, int LastMinimum, int LastMaximum);
 
     internal static SettledDecimalChain ReadSettledDecimalChain(in Utf8ConstructionPattern pattern)
