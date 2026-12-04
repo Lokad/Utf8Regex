@@ -98,17 +98,8 @@ try {
         Invoke-RefreshStep tests { & ./tools/test.ps1 -Configuration Release -SkipBuild }
         foreach ($framework in @('net10.0', 'net11.0')) {
             Invoke-RefreshStep "disabled-dynamic-$framework" {
-                $path = Join-Path $repoRoot "tests/Lokad.Utf8Regex.Tests/bin/Release/$framework/Lokad.Utf8Regex.Tests.runtimeconfig.json"
-                $original = [IO.File]::ReadAllBytes($path)
-                try {
-                    $runtime = Get-Content -LiteralPath $path -Raw | ConvertFrom-Json -AsHashtable
-                    $runtime.runtimeOptions.configProperties['System.Runtime.CompilerServices.RuntimeFeature.IsDynamicCodeSupported'] = $false
-                    $runtime.runtimeOptions.configProperties['System.Runtime.CompilerServices.RuntimeFeature.IsDynamicCodeCompiled'] = $false
-                    $runtime | ConvertTo-Json -Depth 12 | Set-Content -LiteralPath $path
-                    & ./tools/test.ps1 -Configuration Release -Framework $framework -SkipBuild `
-                        -Project tests/Lokad.Utf8Regex.Tests/Lokad.Utf8Regex.Tests.csproj -Filter 'FullyQualifiedName~Utf8DynamicCodeCapabilityTests'
-                }
-                finally { [IO.File]::WriteAllBytes($path, $original) }
+                & ./tools/test.ps1 -Configuration Release -Framework $framework -SkipBuild -DisableDynamicCode `
+                    -Project tests/Lokad.Utf8Regex.Tests/Lokad.Utf8Regex.Tests.csproj -Filter 'FullyQualifiedName~Utf8DynamicCodeCapabilityTests'
             }
         }
     }

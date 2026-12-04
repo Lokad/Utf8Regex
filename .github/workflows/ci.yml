@@ -42,16 +42,10 @@ jobs:
         run: |
           # Reuse the same binaries in a fresh host; restore its generated config.
           foreach ($framework in @('net10.0', 'net11.0')) {
-            $config = Join-Path $PWD "tests/Lokad.Utf8Regex.Tests/bin/Release/$framework/Lokad.Utf8Regex.Tests.runtimeconfig.json"
-            $original = [IO.File]::ReadAllBytes($config)
-            try {
-              $runtime = Get-Content -Raw -LiteralPath $config | ConvertFrom-Json -AsHashtable
-              $runtime.runtimeOptions.configProperties['System.Runtime.CompilerServices.RuntimeFeature.IsDynamicCodeSupported'] = $false
-              $runtime.runtimeOptions.configProperties['System.Runtime.CompilerServices.RuntimeFeature.IsDynamicCodeCompiled'] = $false
-              $runtime | ConvertTo-Json -Depth 12 | Set-Content -LiteralPath $config
-              dotnet test tests/Lokad.Utf8Regex.Tests/Lokad.Utf8Regex.Tests.csproj -c Release -f $framework --no-build --no-restore --tl:off --nologo -v minimal --filter 'FullyQualifiedName~Utf8DynamicCodeCapabilityTests' -- RunConfiguration.TreatNoTestsAsError=true 2>&1 | Tee-Object -FilePath "dynamic-code-$framework.log"
-              if ($LASTEXITCODE -ne 0) { exit 1 }
-            } finally { [IO.File]::WriteAllBytes($config, $original) }
+            & ./tools/test.ps1 -Configuration Release -Framework $framework -SkipBuild -DisableDynamicCode `
+              -Project tests/Lokad.Utf8Regex.Tests/Lokad.Utf8Regex.Tests.csproj -Filter 'FullyQualifiedName~Utf8DynamicCodeCapabilityTests' *>&1 |
+              Tee-Object -FilePath "dynamic-code-$framework.log"
+            if ($LASTEXITCODE -ne 0) { exit 1 }
           }
       - name: Publish test log
         if: always()

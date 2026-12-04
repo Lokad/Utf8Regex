@@ -3,12 +3,14 @@
 Build and run selected tests with serialized project/target hosts.
 .DESCRIPTION
 Resolves repository-relative projects, supports matching-binary reuse, and recovers only observed checkout-owned stale hosts.
+Can disable dynamic code for one project and runtime, restoring its generated configuration after the test host exits.
 #>
 param(
     [string]$Configuration = "Debug",
     [ValidateSet("net10.0", "net11.0")]
     [string]$Framework,
     [switch]$SkipBuild,
+    [switch]$DisableDynamicCode,
     [string]$Filter,
     [string]$Project = "Lokad.Utf8Regex.slnx",
     [int]$RetryCount = 3
@@ -83,6 +85,9 @@ function Invoke-DotNetWithRetry {
 if (-not (Test-Path -LiteralPath $Project -PathType Leaf)) {
     throw "Test project or solution does not exist: $Project"
 }
+if ($DisableDynamicCode -and (!$Framework -or [IO.Path]::GetExtension($Project) -ne ".csproj")) {
+    throw "DisableDynamicCode requires a test project and one target framework."
+}
 
 if (-not $SkipBuild) {
     $buildArguments = @(
@@ -123,5 +128,24 @@ if ($Filter) {
 
 # A stale filter must not report successful validation without running tests.
 $testArguments += @("--", "RunConfiguration.TreatNoTestsAsError=true")
-$testExitCode = Invoke-DotNetWithRetry -Arguments $testArguments -MaxAttempts $RetryCount
-exit $testExitCode
+if (!$DisableDynamicCode) {
+    exit (Invoke-DotNetWithRetry -Arguments $testArguments -MaxAttempts $RetryCount)
+}
+
+$projectFile = Get-Item -LiteralPath $Project
+$runtimeConfig = Join-Path $projectFile.DirectoryName "bin/$Configuration/$Framework/$($projectFile.BaseName).runtimeconfig.json"
+$originalConfig = [IO.File]::ReadAllBytes($runtimeConfig)
+$originalExpectation = $env:UTF8REGEX_TEST_EXPECT_DYNAMIC_CODE_DISABLED
+try {
+    $runtime = Get-Content -Raw -LiteralPath $runtimeConfig | ConvertFrom-Json -AsHashtable
+    $runtime.runtimeOptions.configProperties ??= @{}
+    $runtime.runtimeOptions.configProperties["System.Runtime.CompilerServices.RuntimeFeature.IsDynamicCodeSupported"] = $false
+    $runtime.runtimeOptions.configProperties["System.Runtime.CompilerServices.RuntimeFeature.IsDynamicCodeCompiled"] = $false
+    $runtime | ConvertTo-Json -Depth 12 | Set-Content -LiteralPath $runtimeConfig
+    $env:UTF8REGEX_TEST_EXPECT_DYNAMIC_CODE_DISABLED = "1"
+    exit (Invoke-DotNetWithRetry -Arguments $testArguments -MaxAttempts $RetryCount)
+}
+finally {
+    $env:UTF8REGEX_TEST_EXPECT_DYNAMIC_CODE_DISABLED = $originalExpectation
+    [IO.File]::WriteAllBytes($runtimeConfig, $originalConfig)
+}

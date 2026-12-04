@@ -10,6 +10,16 @@ namespace Lokad.Utf8Regex.Tests;
 // runtimeconfig. No alternate library build or execution mode is required.
 public sealed class Utf8DynamicCodeCapabilityTests
 {
+    [Fact]
+    public void TestHostHonorsTheDisabledDynamicCodeRequest()
+    {
+        if (Environment.GetEnvironmentVariable("UTF8REGEX_TEST_EXPECT_DYNAMIC_CODE_DISABLED") == "1")
+        {
+            Assert.False(RuntimeFeature.IsDynamicCodeSupported);
+            Assert.False(RuntimeFeature.IsDynamicCodeCompiled);
+        }
+    }
+
     [Theory]
     [InlineData(@"\G[=+^]+", "😀x+=^é", 5, 8)]
     [InlineData(@"\G-?[0-9]+(\.[0-9]+)?(e[+-]?[0-9]+)?", "😀x-12.34e-5!", 5, 14)]
