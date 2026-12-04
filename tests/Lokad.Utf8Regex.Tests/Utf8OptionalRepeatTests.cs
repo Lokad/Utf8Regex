@@ -14,9 +14,20 @@ public sealed class Utf8OptionalRepeatTests
     public void OptionalDecimalTailKeepsTheGreedyScalarRange(string pattern, string text, string expected)
     {
         using var tested = new Utf8Regex(pattern, RegexOptions.CultureInvariant);
+        using var native = Utf8Regex.Compile(Encoding.UTF8.GetBytes(pattern), RegexOptions.CultureInvariant);
         var input = Encoding.UTF8.GetBytes(text);
         Assert.Equal(1, tested.Count(input));
         Assert.Equal(new Utf8CaptureRange(0, Encoding.UTF8.GetByteCount(expected)), tested.Match(input));
+        Assert.Equal(tested.Count(input), native.Count(input));
+        Assert.Equal(tested.Match(input), native.Match(input));
+    }
+
+    [Fact]
+    public void SettledDecimalTailRejectsMalformedUtf8InTheSeparator()
+    {
+        var pattern = @"\d+(?:,\d+)?"u8.ToArray();
+        pattern[6] = 0xff;
+        Assert.Throws<ArgumentException>(() => Utf8Regex.Compile(pattern, RegexOptions.CultureInvariant));
     }
 
     public static IEnumerable<object[]> Cases()

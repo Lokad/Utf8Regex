@@ -1692,16 +1692,23 @@ internal static class Utf8SliceLowerer
             budget.EnterDepth();
             try
             {
-                if (!leading.IsEmpty) lowerer.EmitUnfoldedAsciiRun(leading);
-                if (root.WordBoundaries) lowerer.EmitOwnedBoundary(true, Utf8SliceWordKind.Unicode);
-                lowerer.EmitSettledRepeat(root.First);
-                if (root.Second != Utf8ScalarAsciiProjector.Shorthand.None) lowerer.EmitSettledRepeat(root.Second);
-                if (root.Third != Utf8ScalarAsciiProjector.Shorthand.None) lowerer.EmitSettledRepeat(root.Third);
-                if (root.Fourth != Utf8ScalarAsciiProjector.Shorthand.None) lowerer.EmitSettledRepeat(root.Fourth);
-                lowerer.EmitUnfoldedAsciiRun(trailing);
-                if (root.WordBoundaries) lowerer.EmitOwnedBoundary(true, Utf8SliceWordKind.Unicode);
+                lowerer.EmitSettledSequence(leading, root, trailing);
             }
             finally { budget.LeaveDepth(); }
+            return FinishLowering(lowerer, false, true, false, false, true, proofCompilation);
+        }
+        finally { lowerer.ReleaseConstructionStorage(); }
+    }
+
+    internal static Utf8SliceProgram LowerSettledMixedAlternation(ReadOnlySpan<char> leading,
+        Utf8OwnedTreeParser.SettledMixedAlternation root, ReadOnlySpan<char> trailing, ReadOnlySpan<char> literal,
+        Utf8BoundedProgramEmitter.Compilation proofCompilation, Utf8ConstructionBudget budget)
+    {
+        var lowerer = CreateSettledLowering(0, budget);
+        try
+        {
+            lowerer.EnsureCapacity(leading.Length + trailing.Length + literal.Length + 4 * root.Sequence.RepeatCount + 3, exact: true);
+            lowerer.EmitSettledMixedAlternation(leading, root, trailing, literal);
             return FinishLowering(lowerer, false, true, false, false, true, proofCompilation);
         }
         finally { lowerer.ReleaseConstructionStorage(); }
@@ -2320,6 +2327,38 @@ internal static class Utf8SliceLowerer
             var atom = Utf8OwnedTreeSliceLowerer.GetCanonicalUnicodeShorthand(shorthand, false);
             if (!EmitOwnedCounterRepeat(1, long.MaxValue, false, atom))
                 throw new InvalidOperationException("The settled shorthand could not be emitted.");
+        }
+
+        internal void EmitSettledSequence(ReadOnlySpan<char> leading, Utf8OwnedTreeParser.SettledRootSequence root,
+            ReadOnlySpan<char> trailing)
+        {
+            if (!leading.IsEmpty) EmitUnfoldedAsciiRun(leading);
+            if (root.WordBoundaries) EmitOwnedBoundary(true, Utf8SliceWordKind.Unicode);
+            EmitSettledRepeat(root.First);
+            if (root.Second != Utf8ScalarAsciiProjector.Shorthand.None) EmitSettledRepeat(root.Second);
+            if (root.Third != Utf8ScalarAsciiProjector.Shorthand.None) EmitSettledRepeat(root.Third);
+            if (root.Fourth != Utf8ScalarAsciiProjector.Shorthand.None) EmitSettledRepeat(root.Fourth);
+            EmitUnfoldedAsciiRun(trailing);
+            if (root.WordBoundaries) EmitOwnedBoundary(true, Utf8SliceWordKind.Unicode);
+        }
+
+        internal void EmitSettledMixedAlternation(ReadOnlySpan<char> leading, Utf8OwnedTreeParser.SettledMixedAlternation root,
+            ReadOnlySpan<char> trailing, ReadOnlySpan<char> literal)
+        {
+            Budget.EnterDepth();
+            try
+            {
+                HasAlternation = true;
+                var fork = StartBranch(hasNext: true);
+                if (root.SequenceFirst) EmitSettledSequence(leading, root.Sequence, trailing);
+                else EmitUnfoldedAsciiRun(literal);
+                var jump = 0;
+                CloseBranch(fork, ref jump);
+                if (root.SequenceFirst) EmitUnfoldedAsciiRun(literal);
+                else EmitSettledSequence(leading, root.Sequence, trailing);
+                FinishAlternation(jump);
+            }
+            finally { Budget.LeaveDepth(); }
         }
 
         internal void EmitSettledCapturePair(Utf8OwnedTreeParser.SettledCapturePair root, ReadOnlySpan<char> separator)

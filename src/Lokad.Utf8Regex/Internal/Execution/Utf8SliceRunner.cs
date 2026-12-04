@@ -606,7 +606,8 @@ internal static partial class Utf8SliceRunner
             !collectHistory && captureStarts.IsEmpty && captureEnds.IsEmpty &&
             invocation.Budget.Limits.MaxDepth is 0 or >= BranchedPrefixInstructionLimit)
             return root == Utf8SliceTerminalRootKind.DecimalWithOptionalFraction
-                ? FindTerminalDecimalWithOptionalFraction(input, fromByte, ref invocation, existenceOnly, admitCursorRange)
+                ? FindTerminalDecimalWithOptionalFraction(input, fromByte, (byte)program.Instructions[5].A,
+                    ref invocation, existenceOnly, admitCursorRange)
                 : FindMultilineSeparatedClasses(program, input, fromByte, ref invocation);
         if (requiredLiteralContinuation > 0 && !existenceOnly && !collectHistory &&
             TryFindPreparedLiteralRange(program, input, ref fromByte, candidatePlan.RequiredLiteralSearcher.LiteralSearch,

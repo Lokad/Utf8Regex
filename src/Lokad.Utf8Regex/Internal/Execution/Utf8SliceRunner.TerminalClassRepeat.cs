@@ -91,13 +91,13 @@ internal static partial class Utf8SliceRunner
                 { Kind: Utf8SliceInstructionKind.RepeatEnd, A: 0 },
                 { Kind: Utf8SliceInstructionKind.RepeatExit, A: 0 },
                 { Kind: Utf8SliceInstructionKind.Fork, A: 10, B: 0, C: 0, D: 0 },
-                { Kind: Utf8SliceInstructionKind.Literal, A: '.', B: 0 },
+                { Kind: Utf8SliceInstructionKind.Literal, A: >= 0 and < 128 and var separator, B: 0 },
                 { Kind: Utf8SliceInstructionKind.RepeatGreedy, A: 9, B: 1, RepeatMinimum: 1, RepeatMaximum: long.MaxValue },
                 { IsDecimalDigitSet: true },
                 { Kind: Utf8SliceInstructionKind.RepeatEnd, A: 6 },
                 { Kind: Utf8SliceInstructionKind.RepeatExit, A: 1 },
                 { Kind: Utf8SliceInstructionKind.Accept }
-            ];
+            ] && !Utf8AsciiBytePredicates.IsDigit((byte)separator);
 
     internal static bool HasTerminalAsciiSuffixAlternatives(ReadOnlySpan<Utf8SliceInstruction> code)
     {
@@ -240,7 +240,7 @@ internal static partial class Utf8SliceRunner
     }
 
     private static Utf8SliceSearchOutcome FindTerminalDecimalWithOptionalFraction(ReadOnlySpan<byte> input,
-        int start, ref Utf8SliceInvocation invocation, bool existenceOnly, bool admitCursorRange)
+        int start, byte separator, ref Utf8SliceInvocation invocation, bool existenceOnly, bool admitCursorRange)
     {
         var breach = TrySeekDecimalStart(input, ref start, ref invocation);
         if (breach != Utf8ExecutionLimitKind.None) return new(false, -1, -1, breach);
@@ -255,7 +255,7 @@ internal static partial class Utf8SliceRunner
             }
             else
             {
-                var number = RunDecimalWithOptionalFraction(input, start, ref invocation);
+                var number = RunDecimalWithOptionalFraction(input, start, separator, ref invocation);
                 if (number.Breach != Utf8ExecutionLimitKind.None) return new(false, -1, -1, number.Breach);
                 end = number.EndIndex;
             }
@@ -271,19 +271,19 @@ internal static partial class Utf8SliceRunner
     }
 
     private static (int EndIndex, Utf8ExecutionLimitKind Breach) RunDecimalWithOptionalFraction(
-        ReadOnlySpan<byte> input, int start, ref Utf8SliceInvocation invocation)
+        ReadOnlySpan<byte> input, int start, byte separator, ref Utf8SliceInvocation invocation)
     {
         var whole = RunUnboundedDecimalDigits(input, start, ref invocation, checkExitDeadline: false);
-        if (whole.Breach != Utf8ExecutionLimitKind.None || whole.EndIndex >= input.Length - 1 || input[whole.EndIndex] != '.')
+        if (whole.Breach != Utf8ExecutionLimitKind.None || whole.EndIndex >= input.Length - 1 || input[whole.EndIndex] != separator)
             return whole;
 
         var fractionStart = whole.EndIndex + 1;
         var fraction = RunUnboundedDecimalDigits(input, fractionStart, ref invocation, checkExitDeadline: false);
-        // A dot with no digits after it belongs outside the match.
+        // A separator with no digits after it belongs outside the match.
         return fraction.Breach != Utf8ExecutionLimitKind.None || fraction.EndIndex > fractionStart ? fraction : whole;
     }
 
-    private static Utf8SliceCountOutcome CountDecimalsWithOptionalFractions(ReadOnlySpan<byte> input, int position,
+    private static Utf8SliceCountOutcome CountDecimalsWithOptionalFractions(ReadOnlySpan<byte> input, int position, byte separator,
         ref Utf8SliceInvocation invocation)
     {
         var count = 0;
@@ -292,7 +292,7 @@ internal static partial class Utf8SliceRunner
         {
             breach = TrySeekDecimalStart(input, ref position, ref invocation);
             if (breach != Utf8ExecutionLimitKind.None || position < 0) break;
-            var number = RunDecimalWithOptionalFraction(input, position, ref invocation);
+            var number = RunDecimalWithOptionalFraction(input, position, separator, ref invocation);
             breach = number.Breach;
             if (breach != Utf8ExecutionLimitKind.None) break;
             count++;
@@ -739,7 +739,8 @@ internal static partial class Utf8SliceRunner
             invocation.AnchorOriginByte = start;
             outcome = root switch
             {
-                Utf8SliceTerminalRootKind.DecimalWithOptionalFraction => CountDecimalsWithOptionalFractions(input, start, ref invocation),
+                Utf8SliceTerminalRootKind.DecimalWithOptionalFraction => CountDecimalsWithOptionalFractions(input, start,
+                    (byte)program.Instructions[5].A, ref invocation),
                 Utf8SliceTerminalRootKind.LazyDotLiteral => ScanTerminalLazyDotLiteral(program, input, start, existenceOnly: false, ref invocation),
                 Utf8SliceTerminalRootKind.DelimitedClassRepeat => ScanDelimitedClassRepeat(program, input, start,
                     firstOnly: false, ref invocation, out _),

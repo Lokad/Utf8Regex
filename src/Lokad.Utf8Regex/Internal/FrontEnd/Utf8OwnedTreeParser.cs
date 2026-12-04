@@ -233,19 +233,40 @@ internal static class Utf8OwnedTreeParser
     internal readonly record struct SettledCapturePair(Utf8ScalarAsciiProjector.Shorthand First,
         Utf8ScalarAsciiProjector.Shorthand Second);
 
-    internal static char ReadSettledOptionalDecimalSeparator(ReadOnlySpan<char> text)
+    internal readonly record struct SettledMixedAlternation(int Split, bool SequenceFirst, SettledRootSequence Sequence);
+
+    internal static SettledMixedAlternation ReadSettledMixedAlternation(ReadOnlySpan<char> arms)
+    {
+        if (arms.Length is < 9 or > 3 * AsciiLiteralRunLength + 4) return default;
+        var split = arms.IndexOf('|');
+        if (split < 2 || split >= arms.Length - 2) return default;
+
+        var left = arms[..split];
+        var right = arms[(split + 1)..];
+        var literalFirst = IsAsciiAlphanumeric(left);
+        var literal = literalFirst ? left : right;
+        var sequence = literalFirst ? right : left;
+        if (literal.Length > AsciiLiteralRunLength || !literalFirst && !IsAsciiAlphanumeric(literal)) return default;
+        var proof = ReadSettledRoot(sequence);
+        // Distinct heads preserve the branch order. The whitespace stops
+        // the sequence's leading needle, and the arms share no required literal.
+        if (proof is not { LeadingLength: > 1, First: Utf8ScalarAsciiProjector.Shorthand.Whitespace, RepeatCount: 1 } ||
+            literal[0] == sequence[0] || literal.SequenceEqual(sequence[proof.TrailingOffset..])) return default;
+        return new(split, !literalFirst, proof);
+    }
+
+    internal static char ReadSettledOptionalDecimalSeparator(in Utf8ConstructionPattern pattern)
     {
         const string prefix = @"\d+(?:";
         const string suffix = @"\d+)?";
-        if (text.Length is not (12 or 13) || !text.StartsWith(prefix, StringComparison.Ordinal) ||
-            !text.EndsWith(suffix, StringComparison.Ordinal)) return '\0';
+        var length = pattern.Length;
+        if (length is not (12 or 13) || !pattern.StartsWithAscii(0, prefix) ||
+            !pattern.StartsWithAscii(length - suffix.Length, suffix)) return '\0';
 
-        return text[prefix.Length..^suffix.Length] switch
-        {
-            ['\\', '.'] => '.',
-            [>= ' ' and <= '~' and var separator] when !char.IsAsciiDigit(separator) && IsLiteralChar(separator) => separator,
-            _ => '\0',
-        };
+        // An admitted source is entirely ASCII, including the separator.
+        var separator = pattern[prefix.Length];
+        if (length == 13) return separator == '\\' && pattern[prefix.Length + 1] == '.' ? '.' : '\0';
+        return separator is >= ' ' and <= '~' && !char.IsAsciiDigit(separator) && IsLiteralChar(separator) ? separator : '\0';
     }
 
     internal readonly record struct SettledCapturedAlternatives(int FirstOffset, int FirstLength);

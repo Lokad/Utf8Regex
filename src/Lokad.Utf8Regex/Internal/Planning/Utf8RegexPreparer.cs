@@ -129,6 +129,35 @@ internal static class Utf8RegexPreparer
         finally { budget.LeaveDepth(); }
     }
 
+    internal static Utf8PreparedRegex PrepareSettledMixedAlternation(ReadOnlySpan<char> arms,
+        Utf8OwnedTreeParser.SettledMixedAlternation root, Utf8BoundedProgramEmitter.Compilation proofCompilation,
+        Utf8ConstructionBudget budget)
+    {
+        budget.EnterDepth();
+        try
+        {
+            var left = arms[..root.Split];
+            var right = arms[(root.Split + 1)..];
+            var sequence = root.SequenceFirst ? left : right;
+            var literal = root.SequenceFirst ? right : left;
+            var leading = sequence[..root.Sequence.LeadingLength];
+            var trailing = sequence[root.Sequence.TrailingOffset..];
+            var program = Utf8SliceLowerer.LowerSettledMixedAlternation(leading, root, trailing, literal, proofCompilation, budget);
+            var prefixes = budget.AllocateArray<byte[]>(2, false);
+            prefixes[root.SequenceFirst ? 0 : 1] = budget.EncodeUtf8(leading, leading.Length);
+            prefixes[root.SequenceFirst ? 1 : 0] = budget.EncodeUtf8(literal, literal.Length);
+            var searchPlan = Utf8SearchPlan.Prepare(new(Utf8SearchKind.ExactAsciiLiterals)
+            {
+                AlternateLiteralsUtf8 = prefixes,
+                CanGuideFallbackStarts = true,
+                MinRequiredLength = Math.Min(leading.Length + root.Sequence.RepeatCount + trailing.Length, literal.Length),
+            }, program, budget);
+            return Utf8PreparedRegex.Create(new(false, false, HasUnboundedRepeat: true), NativeExecutionKind.FallbackRegex,
+                program, searchPlan, null, default, budget);
+        }
+        finally { budget.LeaveDepth(); }
+    }
+
     internal static Utf8PreparedRegex PrepareSettledDecimalChain(Utf8OwnedTreeParser.SettledDecimalChain root,
         Utf8BoundedProgramEmitter.Compilation proofCompilation, Utf8ConstructionBudget budget)
     {

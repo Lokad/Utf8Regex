@@ -9,6 +9,21 @@ namespace Lokad.Utf8Regex.Tests;
 public sealed class Utf8ClassPrefixCandidateTests
 {
     [Theory]
+    [InlineData(@"(?:Sherlock\s+Holmes|Watson)")]
+    [InlineData(@"(?:Watson|Sherlock\s+Holmes)")]
+    [InlineData(@"(?:Sherlock\s+Holmes|Holmes)")]
+    public void MixedAlternationKeepsBothSourceArms(string pattern)
+    {
+        const string text = "é Watson; Sherlock\u2003Holmes; Watson! Holmes";
+        var input = Encoding.UTF8.GetBytes(text);
+        var expected = new Regex(pattern, RegexOptions.CultureInvariant).Matches(text);
+        using var tested = new Utf8Regex(pattern, RegexOptions.CultureInvariant);
+        Assert.Equal(expected.Count, tested.Count(input));
+        var start = Encoding.UTF8.GetByteCount(text.AsSpan(0, expected[0].Index));
+        Assert.Equal(new Utf8CaptureRange(start, start + Encoding.UTF8.GetByteCount(expected[0].ValueSpan)), tested.Match(input));
+    }
+
+    [Theory]
     [InlineData("A fly went by. Early and only cases end calmly near the orderly line.", 5)]
     [InlineData("ly fly flyly flyer fly_", 2)]
     [InlineData("ly_ly _ly 0ly fly", 4)]

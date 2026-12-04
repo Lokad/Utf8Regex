@@ -22,7 +22,8 @@ internal static class Utf8FrontEnd
     {
         using var owner = budget is null ? Utf8ConstructionScope.Enter() : null;
         budget ??= owner!.Budget;
-        if (!pattern.IsUtf8 && options == RegexOptions.CultureInvariant && scalarOptions == options &&
+        if ((!pattern.IsUtf8 || pattern.Length is (12 or 13) && pattern[0] == '\\' && pattern[1] == 'd') &&
+            options == RegexOptions.CultureInvariant && scalarOptions == options &&
             !budget.HasActiveCheckpoint && !budget.HasMemoryAllowance &&
             budget.Maximum == Utf8ConstructionScope.DefaultInstructionCapacity &&
             budget.MaximumBytes == Utf8ConstructionScope.DefaultBufferBytes &&
@@ -47,10 +48,18 @@ internal static class Utf8FrontEnd
     private static Utf8PreparedRegex? TryPrepareSettledSource(in Utf8ConstructionPattern pattern,
         Utf8BoundedProgramEmitter.Compilation proofCompilation, Utf8ConstructionBudget budget)
     {
+        if (pattern.IsUtf8)
+            return Utf8OwnedTreeParser.ReadSettledOptionalDecimalSeparator(pattern) is not '\0' and var separator
+                ? Utf8RegexPreparer.PrepareSettledOptionalDecimalTail(separator, proofCompilation, budget)
+                : null;
         var text = pattern.Text;
         if (text.Length < 5) return null;
         if (text[0] == '(')
         {
+            if (text[1] == '?' && text[2] == ':' && text[^1] == ')')
+                return Utf8OwnedTreeParser.ReadSettledMixedAlternation(text.AsSpan()[3..^1]) is { Split: > 0 } mixed
+                    ? Utf8RegexPreparer.PrepareSettledMixedAlternation(text.AsSpan()[3..^1], mixed, proofCompilation, budget)
+                    : null;
             if (text.Length == 6 && Utf8OwnedTreeParser.ReadSettledCapturedScalarReference(text) is
                 not Utf8ScalarAsciiProjector.Shorthand.None and var shorthand)
                 return Utf8RegexPreparer.PrepareSettledCapturedScalarReference(shorthand, proofCompilation, budget);
@@ -69,7 +78,7 @@ internal static class Utf8FrontEnd
                 ? Utf8RegexPreparer.PrepareSettledDecimalChain(chain, proofCompilation, budget)
                 : null;
         if (text[0] == '\\' && text[1] == 'd' && text[^1] == '?' &&
-            Utf8OwnedTreeParser.ReadSettledOptionalDecimalSeparator(text) is not '\0' and var decimalSeparator)
+            Utf8OwnedTreeParser.ReadSettledOptionalDecimalSeparator(pattern) is not '\0' and var decimalSeparator)
             return Utf8RegexPreparer.PrepareSettledOptionalDecimalTail(decimalSeparator, proofCompilation, budget);
         if (char.IsAsciiLetterOrDigit(text[0]) && text.AsSpan().EndsWith("]*)?", StringComparison.Ordinal))
             return Utf8OwnedTreeParser.ReadSettledDelimitedClasses(pattern) is { PrefixLength: > 0 } classes
