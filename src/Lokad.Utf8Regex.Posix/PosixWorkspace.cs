@@ -60,7 +60,7 @@ internal partial struct PosixWorkspace
         Check(invocation.TryReserveWorking(bytes), ref invocation);
         try
         {
-            Charge(ref invocation);
+            Checkpoint(ref invocation);
             workspace._stateBytes = bytes;
         }
         catch { invocation.Ledger.Release(bytes); throw; }
@@ -86,7 +86,7 @@ internal partial struct PosixWorkspace
         var rejectedAsciiStarts = 0;
         for (var candidate = fromByte; candidate <= lastCandidate;)
         {
-            Charge(ref invocation);
+            Checkpoint(ref invocation);
             // The first atom is required. Its decoded width is useful both
             // when the candidate fails and when its folded run can consume it.
             var firstWidth = 0;
@@ -137,7 +137,7 @@ internal partial struct PosixWorkspace
                     if (readsCaptures) ResetState(state[_lastOffset..], ref invocation);
                     for (var index = 0; index < trace.Length; index++)
                     {
-                        if ((index & 63) == 0) Charge(ref invocation);
+                        if ((index & 63) == 0) Checkpoint(ref invocation);
                         if (trace[index].Opening >= 0) state[_lastOffset + trace[index].Tag] = index;
                     }
                 }
@@ -165,7 +165,7 @@ internal partial struct PosixWorkspace
         var maximumEnd = input.Length;
         while (true)
         {
-            Charge(ref invocation);
+            Checkpoint(ref invocation);
             var instruction = code[pc];
             var failed = false;
             switch (instruction.Kind)
@@ -229,7 +229,7 @@ internal partial struct PosixWorkspace
                             var endLimit = at + limit;
                             while (at < endLimit)
                             {
-                                Charge(ref invocation);
+                                Checkpoint(ref invocation);
                                 var value = input[at];
                                 if (value >= 128 || (literal >= 0 ? value != literal :
                                     (mask[value >> 3] & (1 << (value & 7))) == 0)) break;
@@ -250,7 +250,7 @@ internal partial struct PosixWorkspace
                             }
                             while (consumed < limit && at < input.Length)
                             {
-                                Charge(ref invocation);
+                                Checkpoint(ref invocation);
                                 if (Rune.DecodeFromUtf8(input[at..], out var rune, out var size) != OperationStatus.Done ||
                                     !(literal >= 0 ? MatchesLiteral(rune, literal) :
                                         Utf8SliceScalarClasses.MatchesMask(rune, mask, true, _program.Scalar.CaseBehavior))) break;
@@ -277,7 +277,7 @@ internal partial struct PosixWorkspace
                         var limit = instruction.RepeatMaximum;
                         while (consumed < limit && at < input.Length)
                         {
-                            Charge(ref invocation);
+                            Checkpoint(ref invocation);
                             if (!TryConsumeAtom(input[at..], atom, ref invocation, out var size)) break;
                             at += size;
                             consumed++;
@@ -386,7 +386,7 @@ internal partial struct PosixWorkspace
         var code = _program.Scalar.Instructions;
         // Global exclusion needs no bitset. Keep the 64-instruction cap only in
         // the reachable-state proof; this walk retains its bounded work polls.
-        Charge(ref invocation);
+        Checkpoint(ref invocation);
         if (Rune.DecodeFromUtf8(input[acceptedEnd..], out var boundary, out _) != OperationStatus.Done)
             return input.Length;
         // Every path beyond this acceptance must cross its next scalar. Use
@@ -394,7 +394,7 @@ internal partial struct PosixWorkspace
         // than constructing a coarse alphabet and searching the remaining input.
         for (var pc = 0; pc < code.Length; pc++)
         {
-            if ((pc & 31) == 0) Charge(ref invocation);
+            if ((pc & 31) == 0) Checkpoint(ref invocation);
             var instruction = code[pc];
             switch (instruction.Kind)
             {
@@ -453,7 +453,7 @@ internal partial struct PosixWorkspace
                 pending &= ~bit;
                 if ((visited & bit) != 0) continue;
                 visited |= bit;
-                Charge(ref invocation);
+                Checkpoint(ref invocation);
                 if (pc == terminalPc) continue;
                 var instruction = code[pc];
                 var following = bit << 1; // A non-terminal remains inside the scope.
@@ -606,12 +606,12 @@ internal partial struct PosixWorkspace
         var frame = _frames[_frames.Count - 1]; _frames.Pop();
         for (var iteration = 0; _undo.Count > frame.UndoCount; iteration++)
         {
-            if ((iteration & 63) == 0) Charge(ref invocation);
+            if ((iteration & 63) == 0) Checkpoint(ref invocation);
             var mutation = _undo[_undo.Count - 1]; _undo.Pop(); state[mutation.Index] = mutation.OldValue;
         }
         while (_trace.Count > frame.TraceCount)
         {
-            Charge(ref invocation);
+            Checkpoint(ref invocation);
             _trace.Pop(Math.Min(64, _trace.Count - frame.TraceCount));
         }
         pc = frame.Pc; at = frame.Position;
@@ -642,7 +642,7 @@ internal partial struct PosixWorkspace
         // last occurrence absent from its parent's final occurrence.
         for (var parent = _program.Parents[tag]; parent > 0; parent = _program.Parents[parent])
         {
-            Charge(ref invocation);
+            Checkpoint(ref invocation);
             var parentClose = state[_lastOffset + parent];
             if (parentClose < 0 || trace[parentClose].Opening > open || parentClose < close) return false;
         }
@@ -663,7 +663,7 @@ internal partial struct PosixWorkspace
     {
         for (var offset = 0; offset < state.Length;)
         {
-            Charge(ref invocation);
+            Checkpoint(ref invocation);
             var count = Math.Min(2048, state.Length - offset);
             state.Slice(offset, count).Fill(-1); offset += count;
         }
@@ -673,7 +673,7 @@ internal partial struct PosixWorkspace
     {
         while (buffer.Count != 0)
         {
-            Charge(ref invocation);
+            Checkpoint(ref invocation);
             buffer.Pop(Math.Min(64, buffer.Count));
         }
     }
@@ -688,7 +688,7 @@ internal partial struct PosixWorkspace
         this = default;
     }
 
-    internal static void Charge(ref Utf8SliceInvocation invocation)
+    internal static void Checkpoint(ref Utf8SliceInvocation invocation)
         => Check(invocation.CheckProgress(), ref invocation);
 
     internal static void Finish(ref Utf8SliceInvocation invocation)

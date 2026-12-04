@@ -51,7 +51,7 @@ public sealed class Utf8PosixMatchCursor : IDisposable
                 return false;
             }
             match = regex.WriteCaptures(start, end, in _workspace, _state, output, ref _invocation);
-            PosixWorkspace.Charge(ref _invocation);
+            PosixWorkspace.Checkpoint(ref _invocation);
             if (start == end && end == _input.Length) Complete();
             else _position = start == end ? Utf8SliceRunner.AdvancePastScalar(_input.Span, end, false) : end;
             PosixWorkspace.Finish(ref _invocation);

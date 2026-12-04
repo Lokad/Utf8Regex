@@ -35,7 +35,7 @@ internal partial struct PosixWorkspace
             var adopted = false;
             try
             {
-                Charge(ref invocation);
+                Checkpoint(ref invocation);
                 _chartMemo ??= new();
                 _chartCapacity = _chartMemo.EnsureCapacity(capacity);
                 invocation.Ledger.Release(_chartBytes);
@@ -152,7 +152,7 @@ internal partial struct PosixWorkspace
         PushChartFrame(new(key), ref invocation);
         while (_chartFrames.Count > baseDepth)
         {
-            Charge(ref invocation);
+            Checkpoint(ref invocation);
             var frame = _chartFrames[_chartFrames.Count - 1];
             var node = _program.Chart[frame.Key.Node]; var k = frame.Key;
             if (frame.Phase == 0)
@@ -243,7 +243,7 @@ internal partial struct PosixWorkspace
         PushChartFrame(new(root, 8), ref invocation);
         while (_chartFrames.Count != 0)
         {
-            Charge(ref invocation);
+            Checkpoint(ref invocation);
             var key = _chartFrames[_chartFrames.Count - 1].Key; _chartFrames.Pop();
             var node = _program.Chart[key.Node];
             switch (node.Kind)
@@ -251,7 +251,7 @@ internal partial struct PosixWorkspace
                 case ChartKind.Group:
                     for (var slot = node.A; slot <= node.LastGroup; slot++)
                     {
-                        if (((slot - node.A) & 63) == 0) Charge(ref invocation);
+                        if (((slot - node.A) & 63) == 0) Checkpoint(ref invocation);
                         state[_openOffset + slot - 1] = -1; state[_lastOffset + slot - 1] = -1;
                     }
                     state[_openOffset + node.A - 1] = key.Start; state[_lastOffset + node.A - 1] = key.End;
@@ -281,9 +281,9 @@ internal partial struct PosixWorkspace
         Clear(ref _chartFrames, ref invocation);
         if (_chartMemo is { Count: > 0 })
         {
-            Charge(ref invocation);
+            Checkpoint(ref invocation);
             _chartMemo.Clear();
-            Charge(ref invocation);
+            Checkpoint(ref invocation);
         }
     }
 

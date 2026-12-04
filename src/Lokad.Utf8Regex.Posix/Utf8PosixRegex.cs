@@ -258,12 +258,12 @@ public sealed class Utf8PosixRegex : IDisposable
         var whole = new Utf8CaptureRange(start, end);
         if (!output.IsEmpty)
         {
-            PosixWorkspace.Charge(ref invocation);
+            PosixWorkspace.Checkpoint(ref invocation);
             output[0] = whole;
         }
         for (var slot = 1; slot < output.Length; slot++)
         {
-            PosixWorkspace.Charge(ref invocation);
+            PosixWorkspace.Checkpoint(ref invocation);
             output[slot] = workspace.GetCapture(state, slot, ref invocation, out var from, out var to)
                 ? new Utf8CaptureRange(from, to) : default;
         }
@@ -274,7 +274,7 @@ public sealed class Utf8PosixRegex : IDisposable
     {
         for (var offset = 0; offset < output.Length;)
         {
-            PosixWorkspace.Charge(ref invocation);
+            PosixWorkspace.Checkpoint(ref invocation);
             var count = Math.Min(2048, output.Length - offset);
             output.Slice(offset, count).Clear(); offset += count;
         }

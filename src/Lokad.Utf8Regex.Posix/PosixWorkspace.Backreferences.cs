@@ -24,7 +24,7 @@ internal partial struct PosixWorkspace
         const int blockLimit = 64;
         while (!capture.IsEmpty)
         {
-            Charge(ref invocation);
+            Checkpoint(ref invocation);
             var bytes = Math.Min(blockLimit, capture.Length);
             if (remaining.Length >= bytes)
             {
@@ -42,7 +42,7 @@ internal partial struct PosixWorkspace
             // Wider equivalent scalars can consume different numbers of bytes.
             for (var index = 0; index < blockLimit && !capture.IsEmpty; index++)
             {
-                if (index != 0) Charge(ref invocation);
+                if (index != 0) Checkpoint(ref invocation);
                 if (Rune.DecodeFromUtf8(capture, out var left, out var leftWidth) != OperationStatus.Done ||
                     Rune.DecodeFromUtf8(remaining, out var right, out var rightWidth) != OperationStatus.Done ||
                     !Utf8SliceCaseEquivalences.ScalarsEquivalent(left, right, _program.Scalar.CaseBehavior))
@@ -63,7 +63,7 @@ internal partial struct PosixWorkspace
         var trace = _trace.WrittenItems;
         for (var index = 0; index < trace.Length; index++)
         {
-            if ((index & 63) == 0) Charge(ref invocation);
+            if ((index & 63) == 0) Checkpoint(ref invocation);
             Check(_winnerTrace.TryPush(trace[index], ref invocation), ref invocation);
         }
     }
@@ -74,7 +74,7 @@ internal partial struct PosixWorkspace
         var best = _winnerTrace.WrittenItems;
         for (var tag = 1; tag < _program.Parents.Length; tag++)
         {
-            Charge(ref invocation);
+            Checkpoint(ref invocation);
             var parent = _program.Parents[tag];
             if (parent == 0)
             {
@@ -135,7 +135,7 @@ internal partial struct PosixWorkspace
     {
         for (var index = start; index < end; index++)
         {
-            if (((index - start) & 63) == 0) Charge(ref invocation);
+            if (((index - start) & 63) == 0) Checkpoint(ref invocation);
             if (trace[index].Tag == tag && trace[index].Opening >= 0) return index;
         }
         return -1;
