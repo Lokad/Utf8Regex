@@ -661,6 +661,13 @@ public sealed partial class Utf8Regex : IDisposable
                 return count;
             }
         }
+        ref readonly var plan = ref _preparedRegex.SearchPlan;
+        if (startByte == 0 && input.Length < 256 &&
+            plan is { LeadingBoundary: Utf8BoundaryRequirement.Boundary, TrailingBoundary: Utf8BoundaryRequirement.Boundary } &&
+            invocation.IsUnmetered && invocation.CheckpointHook is null &&
+            Utf8SliceRunner.TryCountShortAsciiWordSuffix(program, input, plan, out var wordCount))
+            return countedPrefix + wordCount;
+
         if (RejectMissingRequiredInput(input, program, ref invocation, out var screenedLiteral)) return countedPrefix;
         if (_preparedRegex.SearchPlan.RequiredLiteralSearcher.Kind != PreparedSearcherKind.ExactLiteral) screenedLiteral = -1;
         // Short subjects can finish from the same complete repeat-prefix

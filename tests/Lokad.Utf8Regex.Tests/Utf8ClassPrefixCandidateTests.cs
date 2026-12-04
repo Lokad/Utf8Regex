@@ -8,6 +8,27 @@ namespace Lokad.Utf8Regex.Tests;
 [Collection(Utf8RuntimeAllocationCollection.Name)]
 public sealed class Utf8ClassPrefixCandidateTests
 {
+    [Theory]
+    [InlineData("A fly went by. Early and only cases end calmly near the orderly line.", 5)]
+    [InlineData("ly fly flyly flyer fly_", 2)]
+    [InlineData("ly_ly _ly 0ly fly", 4)]
+    [InlineData("éfly\u200d fly\u200c\u2003fly \u0301fly", 2)]
+    public void ShortWordSuffixCountKeepsBothUnicodeBoundaries(string text, int expected)
+    {
+        const string pattern = @"\b\w+ly\b";
+        var input = Encoding.UTF8.GetBytes(text);
+        using var regex = new Utf8Regex(pattern, RegexOptions.CultureInvariant);
+        using var bounded = new Utf8Regex(pattern, RegexOptions.CultureInvariant,
+            new() { ResourcePolicy = new() { MaxDepth = 1024 } });
+        Assert.Equal(expected, new Regex(pattern, RegexOptions.CultureInvariant).Count(text));
+        Assert.Equal(expected, regex.Count(input));
+        Assert.Equal(expected, bounded.Count(input));
+        using var cancellation = new CancellationTokenSource();
+        cancellation.Cancel();
+        Assert.Equal(cancellation.Token,
+            Assert.Throws<OperationCanceledException>(() => regex.Count(input, cancellation.Token)).CancellationToken);
+    }
+
     [Fact]
     public void VerifiedCapturedClassWindowKeepsSlotsHistoryAndBackreferences()
     {

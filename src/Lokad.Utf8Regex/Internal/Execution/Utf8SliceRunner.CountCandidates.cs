@@ -681,6 +681,48 @@ internal static partial class Utf8SliceRunner
         return true;
     }
 
+    internal static bool TryCountShortAsciiWordSuffix(Utf8SliceProgram program, ReadOnlySpan<byte> input,
+        in Utf8SearchPlan search, out int count)
+    {
+        count = 0;
+        ref readonly var required = ref search.RequiredLiteralSearcher;
+        if (program.RightToLeft || program.IsNonBacktracking || required.Kind != PreparedSearcherKind.ExactLiteral)
+            return false;
+
+        var needle = required.LiteralSearch.Needle;
+        var code = program.Instructions.AsSpan();
+        if (needle.Length is 0 or > 16 || code.Length != needle.Length + 7 ||
+            code[0] is not { Kind: Utf8SliceInstructionKind.Boundary, A: 1, B: (int)Utf8SliceWordKind.Unicode, C: 0 } ||
+            code[1] is not { Kind: Utf8SliceInstructionKind.RepeatGreedy, A: 4, HasSingleAtomBody: true,
+                RepeatMinimum: 1, RepeatMaximum: long.MaxValue } ||
+            program.GetCompleteAsciiCategoryMask(code[2]) != Utf8SliceScalarClasses.WordCategories ||
+            !ReferenceEquals(program.SetMasks[code[2].A], Utf8SliceCategoryTable.UnicodeWordAsciiMask) ||
+            code[^2] is not { Kind: Utf8SliceInstructionKind.Boundary, A: 1, B: (int)Utf8SliceWordKind.Unicode, C: 0 } ||
+            code[^1].Kind != Utf8SliceInstructionKind.Accept || !LiteralStartsAtInstruction(program, 5, needle))
+            return false;
+
+        foreach (var value in needle)
+            if (!Utf8AsciiBytePredicates.IsWord(value)) return false;
+        if (!Ascii.IsValid(input)) return false;
+
+        // A word-only suffix followed by a boundary ends its ASCII word run.
+        // One preceding word byte satisfies the repeat, and the run's first
+        // byte provides the leading boundary when the search starts at zero.
+        var lastStart = input.Length - needle.Length;
+        for (var start = 1; start <= lastStart;)
+        {
+            var found = input[start..].IndexOf(needle);
+            if (found < 0) break;
+            start += found;
+            var end = start + needle.Length;
+            if (Utf8AsciiBytePredicates.IsWord(input[start - 1]) &&
+                (end == input.Length || !Utf8AsciiBytePredicates.IsWord(input[end])))
+                count++;
+            start++;
+        }
+        return true;
+    }
+
     private static PreparedSubstringSearch? GetAlignedDelimiterSearch(Utf8SliceProgram program, int index, int literal,
         in Utf8SearchPlan candidatePlan)
     {
