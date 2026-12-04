@@ -652,7 +652,7 @@ internal static class Utf8OwnedPrefixFamilies
             Utf8TreeNodeKind.NonBoundary or Utf8TreeNodeKind.ECMABoundary or Utf8TreeNodeKind.NonECMABoundary or
             Utf8TreeNodeKind.PositiveLookaround or Utf8TreeNodeKind.NegativeLookaround;
 
-    private static bool IsStoppedClass(Utf8TreeNode node, bool limitUnfoldedProduct = false)
+    internal static bool IsStoppedClass(Utf8TreeNode node, bool limitUnfoldedProduct = false)
     {
         if (node.Kind != Utf8TreeNodeKind.Set &&
             !(node.Kind is Utf8TreeNodeKind.Setloop or Utf8TreeNodeKind.Setlazy && (node.M != 0 || node.N != 0)))

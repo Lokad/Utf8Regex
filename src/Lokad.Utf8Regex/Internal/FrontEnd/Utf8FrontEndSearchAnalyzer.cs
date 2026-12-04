@@ -52,17 +52,41 @@ internal static class Utf8FrontEndSearchAnalyzer
             PrepareAsciiLiteral(fixedText, requiredLiteral, budget) is { Length: > 0 } fixedBytes)
             return facts with { Kind = Utf8SearchKind.FixedDistanceAsciiLiteral, LiteralUtf8 = fixedBytes };
 
-        var prefixes = Utf8OwnedFindOptimizations.FindAlternatePrefixes(root, tree.Options, budget);
-        if (!invariantIgnoreCase && prefixes is { Length: > 1 })
+        byte[][]? prefixes = null;
+        byte[] candidate;
+        if (!budget.HasActiveCheckpoint &&
+            requiredLiteral is [< 0x80 and var firstByte] &&
+            root is { Kind: Utf8TreeNodeKind.Concatenate, Children: Utf8TreeNode[] children } &&
+            children is [{ Kind: Utf8TreeNodeKind.One, MatchCaseInsensitive: false } first, var following, ..] &&
+            first.Ch == firstByte && Utf8OwnedPrefixFamilies.IsStoppedClass(following))
         {
-            var kind = prefixes.Any(static literal => literal.Any(static b => b > 0x7F))
-                ? Utf8SearchKind.ExactUtf8Literals
-                : Utf8SearchKind.ExactAsciiLiterals;
-            return facts with { Kind = kind, AlternateLiteralsUtf8 = prefixes, CanGuideFallbackStarts = CanGuideFallbackStarts(options) };
+            // The class stops the leading run and the prefix family requires
+            // two scalars. Keep the two admitted traversal depths and share
+            // the already admitted byte instead of creating a temporary string.
+            budget.EnterDepth();
+            try
+            {
+                budget.EnterDepth();
+                budget.LeaveDepth();
+            }
+            finally { budget.LeaveDepth(); }
+            candidate = requiredLiteral;
+        }
+        else
+        {
+            prefixes = Utf8OwnedFindOptimizations.FindAlternatePrefixes(root, tree.Options, budget);
+            if (!invariantIgnoreCase && prefixes is { Length: > 1 })
+            {
+                var kind = prefixes.Any(static literal => literal.Any(static b => b > 0x7F))
+                    ? Utf8SearchKind.ExactUtf8Literals
+                    : Utf8SearchKind.ExactAsciiLiterals;
+                return facts with { Kind = kind, AlternateLiteralsUtf8 = prefixes, CanGuideFallbackStarts = CanGuideFallbackStarts(options) };
+            }
+
+            var leadingLiteral = Utf8OwnedFindOptimizations.TryExtractLeadingLiteral(root, budget);
+            candidate = PrepareAsciiLiteral(leadingLiteral, requiredLiteral, budget);
         }
 
-        var leadingLiteral = Utf8OwnedFindOptimizations.TryExtractLeadingLiteral(root, budget);
-        var candidate = PrepareAsciiLiteral(leadingLiteral, requiredLiteral, budget);
         var hasAsciiLeadingLiteral = candidate.Length != 0;
         // A choice at instruction zero cannot start a linear class window or
         // a repeat-prefix proof. Without a leading search or a single required
