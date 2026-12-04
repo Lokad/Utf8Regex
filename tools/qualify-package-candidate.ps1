@@ -184,7 +184,7 @@ try {
                 Invoke-IsolatedConsumerTests -RepositoryRoot $repositoryRoot -QualificationRoot $consumerRoot `
                     -PackageDirectory $feed -TestDirectory $testDirectory -PackageCache $cache -Configuration $Configuration `
                     -SourceTestProjectName $testProjectName -PackageIds $packageIds -Version $version `
-                    -PinQualifiedPackageSources -TestResultsDirectory $resultsDirectory -TargetFramework $framework
+                    -TestResultsDirectory $resultsDirectory -TargetFramework $framework
             }
             [xml] $trx = Get-Content -LiteralPath (Join-Path $resultsDirectory "qualified.trx")
             $counts = $trx.SelectSingleNode("/*[local-name()='TestRun']/*[local-name()='ResultSummary']/*[local-name()='Counters']")

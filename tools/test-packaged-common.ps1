@@ -416,27 +416,23 @@ function Invoke-IsolatedConsumerTests {
         [string]$SourceTestProjectName,
         [string[]]$PackageIds,
         [string]$Version,
-        [switch]$PinQualifiedPackageSources,
         [string]$TestResultsDirectory,
         [string]$TargetFramework
     )
 
-    $sourceTests = Join-Path (Join-Path $RepositoryRoot "tests") $SourceTestProjectName
-    # Keep local build and test outputs out of detached source fixtures.
-    # Cleanup also handles nested outputs; ordinary fixtures remain recursive.
-    Copy-Item -Path (Join-Path $sourceTests "*") -Destination $TestDirectory -Recurse -Force -Exclude @("bin", "obj", "TestResults")
-    $testPrefix = $TestDirectory.TrimEnd([System.IO.Path]::DirectorySeparatorChar) + [System.IO.Path]::DirectorySeparatorChar
-    Get-ChildItem -LiteralPath $TestDirectory -Directory -Recurse |
-        Where-Object Name -In @("bin", "obj", "TestResults") |
-        Sort-Object { $_.FullName.Length } -Descending |
-        ForEach-Object {
-            $resolved = [System.IO.Path]::GetFullPath($_.FullName)
-            if (!$resolved.StartsWith($testPrefix, [StringComparison]::OrdinalIgnoreCase)) {
-                throw "Refusing to remove a copied build directory outside the qualification test directory."
-            }
-
-            Remove-Item -LiteralPath $resolved -Recurse -Force
-        }
+    $testProjectRoot = "tests/$SourceTestProjectName/"
+    $sourceTests = Join-Path $RepositoryRoot $testProjectRoot
+    # Copy the reviewed fixture inputs, including corpus and other tracked data.
+    $trackedFiles = @(& git -C $RepositoryRoot -c core.quotePath=false ls-files --cached -- $testProjectRoot)
+    if ($LASTEXITCODE -ne 0 -or $trackedFiles.Count -eq 0) {
+        throw "Could not enumerate tracked files for $SourceTestProjectName."
+    }
+    foreach ($path in $trackedFiles) {
+        $relativePath = $path.Substring($testProjectRoot.Length)
+        $destination = Join-Path $TestDirectory $relativePath
+        [void] [IO.Directory]::CreateDirectory((Split-Path -Parent $destination))
+        [IO.File]::Copy((Join-Path $sourceTests $relativePath), $destination)
+    }
 
     $testProjectPath = Join-Path $TestDirectory ($SourceTestProjectName + ".csproj")
     [xml] $testProject = Get-Content -LiteralPath $testProjectPath
@@ -474,7 +470,7 @@ function Invoke-IsolatedConsumerTests {
     foreach ($packageId in $PackageIds) {
         $reference = $testProject.CreateElement("PackageReference")
         $reference.SetAttribute("Include", $packageId)
-        $reference.SetAttribute("Version", $(if ($PinQualifiedPackageSources) { "[$Version]" } else { $Version }))
+        $reference.SetAttribute("Version", "[$Version]")
         [void] $packageGroup.AppendChild($reference)
     }
     [void] $testProject.Project.AppendChild($packageGroup)
@@ -485,22 +481,9 @@ function Invoke-IsolatedConsumerTests {
     }
 
     $nugetConfigPath = Join-Path $QualificationRoot "NuGet.Config"
-    $sourceMapping = ""
-    if ($PinQualifiedPackageSources) {
-        $patterns = @($PackageIds | ForEach-Object {
-            '      <package pattern="' + [Security.SecurityElement]::Escape($_) + '" />'
-        }) -join [Environment]::NewLine
-        $sourceMapping = @"
-  <packageSourceMapping>
-    <packageSource key="qualified-packages">
-$patterns
-    </packageSource>
-    <packageSource key="nuget.org">
-      <package pattern="*" />
-    </packageSource>
-  </packageSourceMapping>
-"@
-    }
+    $patterns = @($PackageIds | ForEach-Object {
+        '      <package pattern="' + [Security.SecurityElement]::Escape($_) + '" />'
+    }) -join [Environment]::NewLine
     $escapedPackageDirectory = [Security.SecurityElement]::Escape($PackageDirectory)
     $nugetConfig = @"
 <?xml version="1.0" encoding="utf-8"?>
@@ -510,7 +493,14 @@ $patterns
     <add key="qualified-packages" value="$escapedPackageDirectory" />
     <add key="nuget.org" value="https://api.nuget.org/v3/index.json" />
   </packageSources>
-$sourceMapping
+  <packageSourceMapping>
+    <packageSource key="qualified-packages">
+$patterns
+    </packageSource>
+    <packageSource key="nuget.org">
+      <package pattern="*" />
+    </packageSource>
+  </packageSourceMapping>
 </configuration>
 "@
     $nugetConfig | Set-Content -LiteralPath $nugetConfigPath -Encoding utf8
@@ -518,9 +508,7 @@ $sourceMapping
     $previousPackageCache = $env:NUGET_PACKAGES
     try {
         $env:NUGET_PACKAGES = $PackageCache
-        $restoreArguments = @("restore", $testProjectPath, "--configfile", $nugetConfigPath, "--tl:off", "-v", "minimal")
-        if ($PinQualifiedPackageSources) { $restoreArguments += "--use-lock-file" }
-        Invoke-DotNet $restoreArguments
+        Invoke-DotNet @("restore", $testProjectPath, "--configfile", $nugetConfigPath, "--use-lock-file", "--tl:off", "-v", "minimal")
         # Source/layout and historical snapshot guards run in source CI. Detached
         # suites retain consumed-assembly API/member, matching and resource checks.
         $testArguments = @("test", $testProjectPath, "-c", $Configuration, "--no-restore", "--tl:off", "--nologo", "-v", "minimal", "--filter", "Category!=SourceOnly")
