@@ -2251,7 +2251,11 @@ internal static class Utf8SliceLowerer
                     throw new InvalidOperationException("The settled class repeat could not be emitted.");
                 EmitUnfoldedAsciiRun(literal);
                 if (root.Captures) EmitCaptureEnd(0, 0);
-                if (!EmitBoundedNode(space))
+                byte[]? projectedMask = null;
+                var follower = root.Follower is { } mixed
+                    ? Utf8OwnedTreeSliceLowerer.GetUnicodeShorthand(mixed.Data, false, arena, GetLastSetMask(), out projectedMask)
+                    : space;
+                if (follower is null || !EmitBoundedNode(follower, projectedMask))
                     throw new InvalidOperationException("The settled class window could not be emitted.");
                 arena.Complete();
             }

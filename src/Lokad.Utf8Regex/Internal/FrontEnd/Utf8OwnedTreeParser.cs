@@ -17,7 +17,7 @@ internal static class Utf8OwnedTreeParser
     private const int AsciiLiteralRunLength = 64;
 
     internal readonly record struct SettledClassWindow(int LiteralOffset, int LiteralLength, int Minimum, int Maximum,
-        bool Captures, int FirstLow, int FirstEnd, int SecondLow, int SecondEnd)
+        bool Captures, int FirstLow, int FirstEnd, int SecondLow, int SecondEnd, Utf8ScalarClass? Follower)
     {
         internal Utf8ScalarClass CreateClass() => CreatePlainAsciiClass(false, FirstLow, FirstEnd, SecondLow, SecondEnd);
     }
@@ -25,9 +25,19 @@ internal static class Utf8OwnedTreeParser
     internal static SettledClassWindow ReadSettledClassWindow(in Utf8ConstructionPattern pattern)
     {
         var text = pattern.Text.AsSpan();
-        if (text.Length is < 11 or > AsciiLiteralRunLength + 24 ||
-            !text.StartsWith(@"\s", StringComparison.Ordinal) || !text.EndsWith(@"\s", StringComparison.Ordinal))
+        if (text.Length is < 11 or > AsciiLiteralRunLength + 24 || !text.StartsWith(@"\s", StringComparison.Ordinal))
             return default;
+
+        var followerStart = text.Length - 2;
+        var hasMixedFollower = !text.EndsWith(@"\s", StringComparison.Ordinal);
+        if (hasMixedFollower)
+        {
+            if (text[^1] != ']') return default;
+            followerStart = text.LastIndexOf('[');
+            if (followerStart < 0 || !text[followerStart..].StartsWith(@"[\s", StringComparison.Ordinal) ||
+                text[(followerStart + 3)..^1].Contains(']'))
+                return default;
+        }
 
         var captures = text[2] == '(';
         var position = captures ? 3 : 2;
@@ -46,13 +56,137 @@ internal static class Utf8OwnedTreeParser
             maximum <= minimum || maximum is < 2 or > 64)
             return default;
 
-        var literalEnd = text.Length - (captures ? 3 : 2);
+        var literalEnd = followerStart - (captures ? 1 : 0);
         if (position > literalEnd - 2 || captures && text[literalEnd] != ')') return default;
         var literal = text[position..literalEnd];
         if (literal.Length > AsciiLiteralRunLength || !IsAsciiAlphanumeric(literal)) return default;
 
-        return new(position, literal.Length, minimum, maximum, captures, firstLow, firstEnd, secondLow, secondEnd);
+        Utf8ScalarClass? follower = null;
+        if (hasMixedFollower)
+        {
+            var end = followerStart + 1;
+            follower = TryReadShortAsciiClass(pattern, RegexOptions.CultureInvariant, 0, 0, false, ref end);
+            if (follower is null || end != text.Length - 1) return default;
+        }
+
+        return new(position, literal.Length, minimum, maximum, captures, firstLow, firstEnd, secondLow, secondEnd, follower);
     }
+
+    private static Utf8ScalarClass? TryReadShortAsciiClass(in Utf8ConstructionPattern pattern, RegexOptions options,
+        int firstLow, int firstEnd, bool negated, ref int end)
+    {
+        const int maxMembers = 8;
+        const int maxPredicates = 10;
+        const int rangeStart = 3;
+        const int rangeLimit = rangeStart + maxMembers * 2;
+        var sourceLength = pattern.Length;
+        if (firstEnd != 0 && sourceLength - end >= 4 && pattern[end + 3] == ']' &&
+            TryReadPlainAsciiInterval(pattern, end, out var secondLow, out var secondEnd))
+        {
+            end += 3;
+            return CreatePlainAsciiClass(negated, firstLow, firstEnd, secondLow, secondEnd);
+        }
+        Span<int> data = stackalloc int[rangeLimit + maxPredicates];
+        ReadOnlySpan<int> predicates = default;
+        var rangeEnd = rangeStart;
+        if (firstEnd != 0)
+        {
+            data[rangeEnd++] = firstLow;
+            data[rangeEnd++] = firstEnd;
+        }
+        var cursor = end;
+        while (cursor < sourceLength && pattern[cursor] != ']')
+        {
+            if (rangeEnd == rangeLimit) return null;
+            int low = pattern[cursor++];
+            var high = low;
+            if (low >= 128) return null;
+            if (low == '\\')
+            {
+                if (cursor >= sourceLength) return null;
+                var escaped = pattern[cursor++];
+                if (predicates.IsEmpty && (options & RegexOptions.ECMAScript) == 0 &&
+                    Utf8ScalarClass.GetUnicodeShorthand(escaped) is { } shorthand)
+                {
+                    predicates = shorthand.Data[3..];
+                    if (predicates.Length > maxPredicates) return null;
+                    continue;
+                }
+
+                // The remaining candidates are two-unit literal escapes.
+                // Other set escapes and encoded ranges stay with the
+                // general scanner and its diagnostics.
+                low = DecodeSimpleEscape(escaped, inClass: true);
+                if (low < 0) return null;
+                high = low;
+                if (sourceLength - cursor >= 2 && pattern[cursor] == '-' && pattern[cursor + 1] != ']')
+                    return null;
+            }
+            else if (low == '-')
+            {
+                if (cursor == sourceLength || pattern[cursor] != ']') return null;
+            }
+            else
+            {
+                if (!IsPlainClassEndpoint(low)) return null;
+                if (sourceLength - cursor >= 2 && pattern[cursor] == '-' && pattern[cursor + 1] != ']')
+                {
+                    high = pattern[cursor + 1];
+                    if (!IsPlainAsciiInterval(low, high)) return null;
+                    cursor += 2;
+                }
+            }
+
+            var position = rangeEnd;
+            while (position > rangeStart && low < data[position - 2])
+            {
+                data[position] = data[position - 2];
+                data[position + 1] = data[position - 1];
+                position -= 2;
+            }
+            data[position] = low;
+            data[position + 1] = high + 1;
+            rangeEnd += 2;
+        }
+        if (rangeEnd == rangeStart && predicates.IsEmpty || cursor == pattern.Length) return null;
+
+        data[0] = negated ? 1 : 0;
+        data[2] = predicates.Length;
+        var length = rangeStart;
+        for (var position = rangeStart; position < rangeEnd; position += 2)
+        {
+            // The general class builder joins overlaps and keeps
+            // adjacent intervals separate.
+            var low = data[position];
+            var high = data[position + 1];
+            if (length > rangeStart && low < data[length - 1])
+                data[length - 1] = Math.Max(data[length - 1], high);
+            else
+            {
+                data[length++] = low;
+                data[length++] = high;
+            }
+        }
+        data[1] = length - rangeStart;
+        Utf8ConstructionScope.Checkpoint();
+        predicates.CopyTo(data[length..]);
+        end = cursor;
+        return Utf8ScalarClass.Create(data[..(length + predicates.Length)]);
+    }
+
+    private static int DecodeSimpleEscape(char escaped, bool inClass) => escaped switch
+    {
+        'a' => '\a',
+        'b' when inClass => '\b',
+        'e' => 27,
+        'f' => '\f',
+        'n' => '\n',
+        'r' => '\r',
+        't' => '\t',
+        'v' => '\v',
+        '.' or '$' or '^' or '{' or '}' or '[' or ']' or '(' or ')' or '|' or '*' or '+' or '?' or '\\' or '-' => escaped,
+        _ => -1,
+    };
 
     private static bool TryReadPlainAsciiInterval(in Utf8ConstructionPattern pattern, int start, out int low, out int end)
     {
@@ -1247,20 +1381,6 @@ internal static class Utf8OwnedTreeParser
             return true;
         }
 
-        static int DecodeSimpleEscape(char escaped, bool inClass) => escaped switch
-        {
-            'a' => '\a',
-            'b' when inClass => '\b',
-            'e' => 27,
-            'f' => '\f',
-            'n' => '\n',
-            'r' => '\r',
-            't' => '\t',
-            'v' => '\v',
-            '.' or '$' or '^' or '{' or '}' or '[' or ']' or '(' or ')' or '|' or '*' or '+' or '?' or '\\' or '-' => escaped,
-            _ => -1,
-        };
-
         static bool DecodeEscape(ref ParserState state, out int value, bool inClass = false)
         {
             value = '\0';
@@ -1419,7 +1539,7 @@ internal static class Utf8OwnedTreeParser
                 }
                 else
                 {
-                    definition = TryReadShortAsciiClass(state, firstLow, firstEnd, negated, ref end);
+                    definition = TryReadShortAsciiClass(state.Pattern, state.Options, firstLow, firstEnd, negated, ref end);
                     // This parser owns the spelling and the immutable payload.
                     // The general class grammar and checkpointed parsing retain
                     // their original allocation and interruption order.
@@ -1474,108 +1594,6 @@ internal static class Utf8OwnedTreeParser
                     ? pattern.Utf8.Slice(prior, length).SequenceEqual(pattern.Utf8.Slice(current, length))
                     : pattern.Text.AsSpan(prior, length).SequenceEqual(pattern.Text.AsSpan(current, length)));
 
-            static Utf8ScalarClass? TryReadShortAsciiClass(in ParserState state,
-                int firstLow, int firstEnd, bool negated, ref int end)
-            {
-                const int maxMembers = 8;
-                const int maxPredicates = 10;
-                const int rangeStart = 3;
-                const int rangeLimit = rangeStart + maxMembers * 2;
-                var pattern = state.Pattern;
-                var sourceLength = state.PatternLength;
-                if (firstEnd != 0 && sourceLength - end >= 4 && pattern[end + 3] == ']' &&
-                    TryReadPlainAsciiInterval(pattern, end, out var secondLow, out var secondEnd))
-                {
-                    end += 3;
-                    return CreatePlainAsciiClass(negated, firstLow, firstEnd, secondLow, secondEnd);
-                }
-                Span<int> data = stackalloc int[rangeLimit + maxPredicates];
-                ReadOnlySpan<int> predicates = default;
-                var rangeEnd = rangeStart;
-                if (firstEnd != 0)
-                {
-                    data[rangeEnd++] = firstLow;
-                    data[rangeEnd++] = firstEnd;
-                }
-                var cursor = end;
-                while (cursor < sourceLength && pattern[cursor] != ']')
-                {
-                    if (rangeEnd == rangeLimit) return null;
-                    int low = pattern[cursor++];
-                    var high = low;
-                    if (low >= 128) return null;
-                    if (low == '\\')
-                    {
-                        if (cursor >= sourceLength) return null;
-                        var escaped = pattern[cursor++];
-                        if (predicates.IsEmpty && (state.Options & RegexOptions.ECMAScript) == 0 &&
-                            Utf8ScalarClass.GetUnicodeShorthand(escaped) is { } shorthand)
-                        {
-                            predicates = shorthand.Data[3..];
-                            if (predicates.Length > maxPredicates) return null;
-                            continue;
-                        }
-
-                        // The remaining candidates are two-unit literal escapes.
-                        // Other set escapes and encoded ranges stay with the
-                        // general scanner and its diagnostics.
-                        low = DecodeSimpleEscape(escaped, inClass: true);
-                        if (low < 0) return null;
-                        high = low;
-                        if (sourceLength - cursor >= 2 && pattern[cursor] == '-' && pattern[cursor + 1] != ']')
-                            return null;
-                    }
-                    else if (low == '-')
-                    {
-                        if (cursor == sourceLength || pattern[cursor] != ']') return null;
-                    }
-                    else
-                    {
-                        if (!IsPlainClassEndpoint(low)) return null;
-                        if (sourceLength - cursor >= 2 && pattern[cursor] == '-' && pattern[cursor + 1] != ']')
-                        {
-                            high = pattern[cursor + 1];
-                            if (!IsPlainAsciiInterval(low, high)) return null;
-                            cursor += 2;
-                        }
-                    }
-
-                    var position = rangeEnd;
-                    while (position > rangeStart && low < data[position - 2])
-                    {
-                        data[position] = data[position - 2];
-                        data[position + 1] = data[position - 1];
-                        position -= 2;
-                    }
-                    data[position] = low;
-                    data[position + 1] = high + 1;
-                    rangeEnd += 2;
-                }
-                if (rangeEnd == rangeStart && predicates.IsEmpty || cursor == pattern.Length) return null;
-
-                data[0] = negated ? 1 : 0;
-                data[2] = predicates.Length;
-                var length = rangeStart;
-                for (var position = rangeStart; position < rangeEnd; position += 2)
-                {
-                    // The general class builder joins overlaps and keeps
-                    // adjacent intervals separate.
-                    var low = data[position];
-                    var high = data[position + 1];
-                    if (length > rangeStart && low < data[length - 1])
-                        data[length - 1] = Math.Max(data[length - 1], high);
-                    else
-                    {
-                        data[length++] = low;
-                        data[length++] = high;
-                    }
-                }
-                data[1] = length - rangeStart;
-                Utf8ConstructionScope.Checkpoint();
-                predicates.CopyTo(data[length..]);
-                end = cursor;
-                return Utf8ScalarClass.Create(data[..(length + predicates.Length)]);
-            }
         }
 
         static bool ParseClassSegment(ref ParserState state, Utf8ConstructionBuffer<int> data, out bool subtracted)
