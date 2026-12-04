@@ -112,7 +112,7 @@ internal static class Utf8OwnedTreeParser
                     if (frameCount < localFrameCount)
                     {
                         if (frame.ClosesGroup && child.Production == OwnedParseProduction.Concatenation &&
-                            TryCompletePlainArm(ref context, budget)) continue;
+                            TryCompleteTerminalArm(ref context, budget)) continue;
                         budget.EnterDepth();
                         PeekLocal(frameCount + 1, ref alternation, ref concatenation, ref third, ref fourth) = child;
                     }
@@ -839,7 +839,7 @@ internal static class Utf8OwnedTreeParser
             return true;
         }
 
-        static bool TryCompletePlainArm(ref OwnedParseContext context, Utf8ConstructionBudget budget)
+        static bool TryCompleteTerminalArm(ref OwnedParseContext context, Utf8ConstructionBudget budget)
         {
             ref var state = ref context.State;
             if ((state.Options & RegexOptions.IgnoreCase) != 0) return false;
@@ -848,8 +848,11 @@ internal static class Utf8OwnedTreeParser
             var limit = Math.Min(AsciiLiteralRunLength, state.PatternLength - start);
             var length = 0;
             while (length < limit && char.IsAsciiLetterOrDigit(pattern[start + length])) length++;
+            if (length < 2)
+                return length == 0 && limit >= 4 && pattern[start] == '\\' &&
+                    TryCompleteQuantifiedShorthandArm(ref context, budget);
             var end = start + length;
-            if (length < 2 || end == state.PatternLength || pattern[end] is not ('|' or ')')) return false;
+            if (end == state.PatternLength || pattern[end] is not ('|' or ')')) return false;
 
             // A plain arm is already the concatenation's sole terminal. Keep
             // its depth admission and let the existing parser consume its delimiter.
@@ -860,6 +863,31 @@ internal static class Utf8OwnedTreeParser
                 context.Complete(CreateAsciiLiteral(ref state, start, length, budget));
                 state.Position = end;
                 budget.Checkpoint();
+                return true;
+            }
+            finally { budget.LeaveDepth(); }
+        }
+
+        static bool TryCompleteQuantifiedShorthandArm(ref OwnedParseContext context, Utf8ConstructionBudget budget)
+        {
+            ref var state = ref context.State;
+            if (budget.HasActiveCheckpoint || (state.Options & (RegexOptions.ECMAScript | RegexOptions.IgnorePatternWhitespace)) != 0)
+                return false;
+            var start = state.Position;
+            var pattern = state.Pattern;
+            var head = pattern[start + 1];
+            if (head is not ('d' or 'D' or 's' or 'S' or 'w' or 'W') ||
+                pattern[start + 2] is not ('+' or '*' or '?') || pattern[start + 3] != ')')
+                return false;
+
+            // This arm is a single node. Keep its lexical depth and leave the
+            // closing parenthesis for the normal group and capture processing.
+            budget.EnterDepth();
+            try
+            {
+                var atom = TryTakeShorthandAtom(ref state, head)!;
+                if (ParseQuantifier(ref state, ref atom, out _)) context.Complete(atom);
+                else context.Fail();
                 return true;
             }
             finally { budget.LeaveDepth(); }
