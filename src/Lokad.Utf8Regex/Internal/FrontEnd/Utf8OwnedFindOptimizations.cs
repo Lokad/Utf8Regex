@@ -134,8 +134,11 @@ internal static class Utf8OwnedFindOptimizations
     // its wrappers expose their children as a prefix sequence.
     internal struct ByteFacts(bool selectFixedLiteral)
     {
-        private bool _selectFixedLiteral = selectFixedLiteral;
-        private int _prefixAtomDepth = -1;
+        private const int NoMorePrefixAtoms = 0;
+        private const int BetweenPrefixAtoms = -1;
+        // Positive values are the active atom's depth plus one. Zero keeps
+        // prefix selection disabled in the default struct as well.
+        private int _prefixAtom = selectFixedLiteral ? BetweenPrefixAtoms : NoMorePrefixAtoms;
         private int _bestLength;
         private int _distance;
         internal bool Enabled { get; } = true;
@@ -145,16 +148,19 @@ internal static class Utf8OwnedFindOptimizations
 
         internal void Enter(Utf8TreeNode node, int depth)
         {
-            if (_selectFixedLiteral && _prefixAtomDepth < 0 && IsPrefixAtom(node)) _prefixAtomDepth = depth;
+            if (_prefixAtom == BetweenPrefixAtoms && IsPrefixAtom(node)) _prefixAtom = depth + 1;
         }
 
         internal void Observe(Utf8TreeNode node, int depth, ByteWidth width)
         {
             if (depth == 0) Width = width;
-            if (depth != _prefixAtomDepth) return;
-            _prefixAtomDepth = -1;
-            _selectFixedLiteral = width.IsFixed && width.Minimum <= int.MaxValue - _distance;
-            if (!_selectFixedLiteral) return;
+            if (_prefixAtom != depth + 1) return;
+            if (!width.IsFixed || width.Minimum > int.MaxValue - _distance)
+            {
+                _prefixAtom = NoMorePrefixAtoms;
+                return;
+            }
+            _prefixAtom = BetweenPrefixAtoms;
             var length = ExactLiteralLength(node);
             if (length > 0 && length >= _bestLength)
             {
