@@ -267,17 +267,23 @@ class CaseRunner:
         self.operation = request["Operation"]
         self.input_bytes = base64.b64decode(request["InputBase64"], validate=True)
         self.input_text = self.input_bytes.decode("utf-8", "strict")
-        # Setup maps serve only start-offset translation and untimed callback/
-        # bytes-control verification. Timed coordinate results project afresh.
-        self.utf8_offsets = build_utf8_offsets(self.input_text)
         start_offset_in_bytes = request.get("StartOffsetInBytes", 0)
         if not isinstance(start_offset_in_bytes, int) or isinstance(start_offset_in_bytes, bool):
             raise ValueError("StartOffsetInBytes must be an integer.")
-        try:
-            self.start_offset = self.utf8_offsets.index(start_offset_in_bytes)
-        except ValueError as error:
-            raise ValueError("StartOffsetInBytes must be a UTF-8 scalar boundary.") from error
+        if not 0 <= start_offset_in_bytes <= len(self.input_bytes):
+            raise ValueError("StartOffsetInBytes must be a UTF-8 scalar boundary.")
+        if start_offset_in_bytes == 0 or self.input_text.isascii():
+            self.start_offset = start_offset_in_bytes
+        elif start_offset_in_bytes == len(self.input_bytes):
+            self.start_offset = len(self.input_text)
+        else:
+            try:
+                prefix = self.input_bytes[:start_offset_in_bytes]
+                self.start_offset = len(prefix.decode("utf-8", "strict"))
+            except UnicodeDecodeError as error:
+                raise ValueError("StartOffsetInBytes must be a UTF-8 scalar boundary.") from error
         self.start_offset_in_bytes = start_offset_in_bytes
+        self.callback_offsets: Sequence[int] | None = None
         self.replacement = request["Replacement"]
         self.replacement_count = request.get("ReplacementCount", -1)
         self.max_split = request.get("MaxSplit", -1)
@@ -613,7 +619,15 @@ class CaseRunner:
         ]
 
     def replace_callback(self, match: re.Match[str]) -> str:
-        detailed = materialize_detailed(match, self.utf8_offsets)
+        # Evaluator preflight may visit many captures. Reuse its offsets
+        # without preparing a map for other operations or timed evaluation.
+        if self.callback_offsets is None:
+            self.callback_offsets = (
+                range(len(self.input_text) + 1)
+                if self.input_text.isascii()
+                else build_utf8_offsets(self.input_text)
+            )
+        detailed = materialize_detailed(match, self.callback_offsets)
         self.callback_checksum = combine(
             self.callback_checksum,
             detailed_checksum(detailed),

@@ -961,7 +961,7 @@ internal static partial class BenchmarkInspectReporter
         var requestedIterations = ParseIterations(iterationsText);
         var samples = ParseSamples(samplesText);
         var context = new LokadPublicBenchmarkContext(caseId);
-        context.VerifyMatchRanges();
+        context.VerifyResult();
         Console.WriteLine("InputContract     : caller-valid unchanged UTF-8");
         Console.WriteLine($"Environment       : {JsonSerializer.Serialize(CaptureBenchmarkEnvironment())}");
         Console.WriteLine($"CaseId            : {caseId}; InputBytes={context.InputBytes.Length}; InputSha256={Convert.ToHexString(SHA256.HashData(context.InputBytes))}");

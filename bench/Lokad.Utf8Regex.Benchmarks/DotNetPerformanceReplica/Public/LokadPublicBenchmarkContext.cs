@@ -127,12 +127,28 @@ internal sealed class LokadPublicBenchmarkContext
 
     public int ExecutePredecodedCompiledRegex() => Execute(CompiledRegex, InputString);
 
-    public void VerifyMatchRanges()
+    public void VerifyResult()
     {
-        if (Operation != LokadPublicBenchmarkOperation.Match) return;
+        VerifyResult(Utf8Regex, Regex);
+        VerifyResult(CompiledUtf8Regex, CompiledRegex);
+    }
 
-        VerifyMatchRange(Utf8Regex, Regex);
-        VerifyMatchRange(CompiledUtf8Regex, CompiledRegex);
+    private void VerifyResult(Utf8Regex regex, Regex reference)
+    {
+        switch (Operation)
+        {
+            case LokadPublicBenchmarkOperation.Match:
+                VerifyMatchRange(regex, reference);
+                break;
+            case LokadPublicBenchmarkOperation.Split:
+                VerifySplitRanges(regex, reference);
+                break;
+            case LokadPublicBenchmarkOperation.Replace:
+                var expected = RegexBenchmarkResult.ReplaceUtf8(reference, InputString, Replacement);
+                if (!regex.Replace(InputBytes, _replacementUtf8).AsSpan().SequenceEqual(expected))
+                    throw new InvalidOperationException($"Replacement bytes differ for {CaseId}.");
+                break;
+        }
     }
 
     private void VerifyMatchRange(Utf8Regex regex, Regex reference)
@@ -145,6 +161,26 @@ internal sealed class LokadPublicBenchmarkContext
         {
             throw new InvalidOperationException($"The first match range differs for {CaseId}.");
         }
+    }
+
+    private void VerifySplitRanges(Utf8Regex regex, Regex reference)
+    {
+        var splits = regex.EnumerateSplits(InputBytes);
+        var charEnd = 0;
+        var byteEnd = 0;
+        foreach (var segment in reference.EnumerateSplits(InputString))
+        {
+            var (offset, length) = segment.GetOffsetAndLength(InputString.Length);
+            var byteStart = byteEnd + Encoding.UTF8.GetByteCount(InputString.AsSpan(charEnd, offset - charEnd));
+            var byteLength = Encoding.UTF8.GetByteCount(InputString.AsSpan(offset, length));
+            if (!splits.MoveNext() || splits.Current.IndexInBytes != byteStart || splits.Current.LengthInBytes != byteLength)
+                throw new InvalidOperationException($"Split ranges differ for {CaseId} at byte {byteStart}.");
+            charEnd = offset + length;
+            byteEnd = byteStart + byteLength;
+        }
+
+        if (splits.MoveNext())
+            throw new InvalidOperationException($"An extra split range was returned for {CaseId}.");
     }
 
     public int ExecuteUtf8PrefilterOnly() => Utf8PrefilterReplay.Rejects(Utf8Regex.Inspection.SearchPlan, InputBytes) ? 0 : 1;
