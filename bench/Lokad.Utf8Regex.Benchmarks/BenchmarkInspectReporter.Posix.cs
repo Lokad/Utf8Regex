@@ -90,7 +90,7 @@ internal static partial class BenchmarkInspectReporter
             ("bench/Lokad.Utf8Regex.Benchmarks", typeof(BenchmarkInspectReporter).Assembly),
             ("src/Lokad.Utf8Regex", typeof(Utf8Regex).Assembly),
             ("src/Lokad.Utf8Regex.Posix", typeof(Utf8PosixRegex).Assembly),
-        }) PythonReBenchmarkReporter.RequireLoadedAssemblySources(project, GetAssemblyIdentity(assembly), project, assembly);
+        }) RequireLoadedAssemblySources(project, GetAssemblyIdentity(assembly), project, assembly);
         using var placement = BenchmarkProcessorScope.EnterSingleHighestEfficiencyProcessor();
         var repository = PosixRepository();
         var path = BenchmarkSummary.RawPath(repository, PosixSnapshotName);

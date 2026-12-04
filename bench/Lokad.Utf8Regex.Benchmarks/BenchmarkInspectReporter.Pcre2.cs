@@ -822,27 +822,16 @@ internal static partial class BenchmarkInspectReporter
         return 0;
     }
 
-    public static int RunRefreshPcre2BenchmarkCase(string caseId, string? iterationsText, string? samplesText)
+    private static void RequireLoadedPcre2BenchmarkSources()
     {
-        var iterations = ParseIterations(iterationsText);
-        var samples = ParseSamples(samplesText);
-        var snapshot = LoadPcre2BenchmarkSnapshot();
-        snapshot.SchemaVersion = Pcre2BenchmarkSchemaVersion;
-        snapshot.PcreNetNativeBaseline = CapturePcreNetNativeBaselineDependency();
-
-        foreach (var section in GetPcre2SectionsForCase(caseId))
-        {
-            var measurement = MeasurePcre2SnapshotCase(section, caseId, iterations, samples);
-            GetOrAddPcre2SnapshotSection(snapshot, section).Cases[caseId] = measurement;
-        }
-
-        SavePcre2BenchmarkSnapshot(snapshot);
-        Console.WriteLine($"Updated PCRE2 benchmark case: {caseId}");
-        return 0;
+        RequireLoadedCoreBenchmarkSources();
+        var pcre2 = typeof(Utf8Pcre2Regex).Assembly;
+        RequireLoadedAssemblySources("PCRE2", GetAssemblyIdentity(pcre2), "src/Lokad.Utf8Regex.Pcre2", pcre2);
     }
 
     public static int RunRefreshPcre2ScalingFamilies(string? iterationsText, string? samplesText, string? familyName)
     {
+        RequireLoadedPcre2BenchmarkSources();
         var requestedIterations = ParseIterations(iterationsText);
         var samples = ParseSamples(samplesText);
         var snapshot = LoadPcre2BenchmarkSnapshot();
@@ -1210,75 +1199,6 @@ var rangeResult61356 = enumerator.Current;
         }
 
         return (benchmarkCase.SupportedBackends & backends) == backends;
-    }
-
-    private static Pcre2CaseMeasurementJson MeasurePcre2SnapshotCase(Pcre2BenchmarkSection section, string caseId, int iterations, int samples)
-    {
-        var benchmarkCase = Utf8Pcre2BenchmarkCatalog.Get(caseId);
-        var context = new Utf8Pcre2BenchmarkContext(benchmarkCase);
-        var operation = GetPcre2SectionRequirements(section).Operation;
-        var maximumIterations = ParsePcre2SnapshotIterations(benchmarkCase, section, iterations);
-        var actions = new List<Func<int>> { () => ExecutePcre2SnapshotOperation(context.Utf8Pcre2Regex, context, operation) };
-        var names = new List<string> { "Utf8Pcre2" };
-        if (context.Utf8Regex is not null)
-        {
-            names.Add("Utf8Regex");
-            actions.Add(operation switch
-            {
-                Utf8Pcre2BenchmarkOperation.IsMatch => () => context.Utf8Regex.IsMatch(context.InputBytes) ? 1 : 0,
-                Utf8Pcre2BenchmarkOperation.Count => () => context.Utf8Regex.Count(context.InputBytes),
-                Utf8Pcre2BenchmarkOperation.EnumerateMatches => () => ExecuteUtf8Pcre2Utf8EnumeratorRangeSink(context),
-                Utf8Pcre2BenchmarkOperation.Replace => () => context.Utf8Regex.Replace(context.InputBytes, context.ReplacementUtf8).Length,
-                _ => throw new ArgumentOutOfRangeException(nameof(operation)),
-            });
-        }
-        if (context.Regex is not null)
-        {
-            if ((benchmarkCase.SupportedBackends & Utf8Pcre2BenchmarkBackend.PredecodedRegex) != 0)
-            {
-                names.Add("PredecodedRegex");
-                actions.Add(operation switch
-                {
-                    Utf8Pcre2BenchmarkOperation.IsMatch => () => context.Regex.IsMatch(context.InputString) ? 1 : 0,
-                    Utf8Pcre2BenchmarkOperation.Count => () => context.Regex.Count(context.InputString),
-                    Utf8Pcre2BenchmarkOperation.EnumerateMatches => () => ExecuteUtf8Pcre2PredecodedEnumerateRangeSink(context),
-                    Utf8Pcre2BenchmarkOperation.Replace => () => RegexBenchmarkResult.ReplaceUtf8Length(context.Regex, context.InputString, context.Replacement),
-                    _ => throw new ArgumentOutOfRangeException(nameof(operation)),
-                });
-            }
-            if ((benchmarkCase.SupportedBackends & Utf8Pcre2BenchmarkBackend.DecodeThenRegex) != 0)
-            {
-                names.Add("DecodeThenRegex");
-                actions.Add(operation switch
-                {
-                    Utf8Pcre2BenchmarkOperation.IsMatch => () => context.Regex.IsMatch(Encoding.UTF8.GetString(context.InputBytes)) ? 1 : 0,
-                    Utf8Pcre2BenchmarkOperation.Count => () => context.Regex.Count(Encoding.UTF8.GetString(context.InputBytes)),
-                    Utf8Pcre2BenchmarkOperation.EnumerateMatches => () => ExecuteUtf8Pcre2DecodeEnumerateRangeSink(context),
-                    Utf8Pcre2BenchmarkOperation.Replace => () => RegexBenchmarkResult.ReplaceUtf8Length(context.Regex, Encoding.UTF8.GetString(context.InputBytes), context.Replacement),
-                    _ => throw new ArgumentOutOfRangeException(nameof(operation)),
-                });
-            }
-        }
-        var comparison = MeasureComparisonLanes(iterations, maximumIterations, samples, actions.ToArray(), names.ToArray());
-        var effectiveIterations = comparison.Iterations[0];
-        var allocationIterations = Math.Min(effectiveIterations, 4096);
-        double? Timing(string name) => names.IndexOf(name) is var index && index >= 0 ? comparison.Medians[index] : null;
-
-        var measurement = CreatePcre2CaseMeasurement(benchmarkCase, context.InputBytes.Length,
-            operation, effectiveIterations, comparison.Medians[0],
-            MeasureAllocatedBytesPerInvocation(allocationIterations, actions[0]), samples);
-        measurement.MeasuredAtUtc = DateTimeOffset.UtcNow;
-        measurement.Environment = CaptureBenchmarkEnvironment();
-        measurement.Utf8Regex = Timing("Utf8Regex");
-        measurement.PredecodedRegex = Timing("PredecodedRegex");
-        measurement.DecodeThenRegex = Timing("DecodeThenRegex");
-        measurement.MeasurementProtocol = "IndependentAlternatingLanesV1";
-        measurement.LaneNames = names.ToArray();
-        measurement.LaneIterations = comparison.Iterations;
-        measurement.SampleMicroseconds = comparison.RawSamples;
-        measurement.PhaseMilliseconds = comparison.Phases;
-        MeasurePcreNetNativeBaseline(measurement, benchmarkCase, operation, maximumIterations, samples);
-        return measurement;
     }
 
     private static Pcre2CaseMeasurementJson CreatePcre2CaseMeasurement(Utf8Pcre2BenchmarkCase benchmarkCase,

@@ -115,6 +115,7 @@ internal static partial class BenchmarkInspectReporter
             return 1;
         }
 
+        RequireLoadedPcre2BenchmarkSources();
         var startupProcessorCount = Environment.ProcessorCount;
         using var processorSet = BenchmarkProcessorScope.EnterSingleHighestEfficiencyProcessor();
         Console.WriteLine($"Runtime startup processor count: {startupProcessorCount}");
