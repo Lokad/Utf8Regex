@@ -4,15 +4,11 @@ using System.Text.RegularExpressions;
 
 namespace Lokad.Utf8Regex.Tests;
 
-// R03 numeric escapes: \xHH (exactly two hex), \uHHHH (exactly four hex),
-// and octal (\0-led in literals, bare in classes, up to three digits) with
-// ASCII results lower to literals, members, and range bounds. Malformed
-// spellings decline to legacy-exact construction throws, and non-ASCII
-// results decline with legacy-exact behavior. Bare shapes keep native
-// precedence; quantified shapes route owned.
+// Numeric escapes lower to literals, class members, and range bounds.
+// Hex \xHH and \uHHHH take two and four digits respectively. Octal takes
+// up to three digits, with a leading zero to disambiguate a literal.
 // Bare C0 control escapes (\a \e \f \n \r \t \v plus \c@..\c_ letters)
-// lower to literals with BCL-probed control codes; invalid \c shapes
-// decline with legacy-exact construction failures.
+// lower to literals. Invalid control escapes fail during construction.
 public sealed class Utf8SliceEscapeTests
 {
     public static IEnumerable<object?[]> ThrowCases()

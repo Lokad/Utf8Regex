@@ -4,7 +4,7 @@ using Lokad.Utf8Regex.Internal.Execution;
 
 namespace Lokad.Utf8Regex.Tests;
 
-// R03 blocks under IgnoreCase: BCL expands named-block ranges with
+// Under IgnoreCase the BCL expands named-block ranges with
 // per-character case equivalents (RegexCharClass.AddCaseEquivalenceRange),
 // so the slice matches block ranges through the invariant case-equivalence
 // table (candidate-side lookup, no parse-time expansion) instead of declining.
@@ -13,8 +13,7 @@ namespace Lokad.Utf8Regex.Tests;
 // decided inside the matcher rather than XORed outside. Class-negated block
 // atoms ([^\p{...}]) and double-negated ones ([^\P{...}]) fall through to the
 // general class path, which keeps both negations; general categories negate
-// cleanly and still fold to atoms. Only the invariant i-branch applies (slice
-// IgnoreCase folds invariantly; Turkic-style cultures stay on legacy routing).
+// cleanly and still fold to atoms. These cases use invariant folding.
 public sealed class Utf8SliceCategoryBlockTests
 {
     private const RegexOptions IgnoreCaseOptions = RegexOptions.IgnoreCase | RegexOptions.CultureInvariant;

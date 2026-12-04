@@ -3,13 +3,10 @@ using System.Text.RegularExpressions;
 
 namespace Lokad.Utf8Regex.Tests;
 
-// R03 transparent groups: (?:sub) lowers its body with no slot and no group
+// A transparent group (?:sub) lowers its body with no slot and no group
 // number, so numbering, backreferences, and histories behave as if the
 // parentheses were absent; (?#comment) runs to the next closing paren and
-// contributes nothing. Bare shapes keep native precedence (like named
-// captures); quantified and backreference shapes route the owned slice.
-// Unterminated forms decline to legacy-exact routing, where construction
-// fails exactly like the BCL oracle.
+// contributes nothing. Unterminated forms fail during construction.
 public sealed class Utf8SliceNonCapturingTests
 {
     public static IEnumerable<object?[]> IsMatchCases()

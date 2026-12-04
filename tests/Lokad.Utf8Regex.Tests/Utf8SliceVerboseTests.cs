@@ -3,11 +3,10 @@ using System.Text.RegularExpressions;
 
 namespace Lokad.Utf8Regex.Tests;
 
-// R03 IgnorePatternWhitespace on the slice: insignificant pattern whitespace
+// IgnorePatternWhitespace strips insignificant pattern whitespace
 // (space/tab/LF/FF/CR, never vertical tab) and #-to-newline comments strip
 // before parsing, while escapes, classes, and (?#) comments pass through
-// verbatim. Unterminated comments decline to legacy-exact construction
-// failures. Bare shapes keep native precedence.
+// verbatim. Unterminated comments fail during construction.
 public sealed class Utf8SliceVerboseTests
 {
     public static IEnumerable<object?[]> SliceVerboseShapes()

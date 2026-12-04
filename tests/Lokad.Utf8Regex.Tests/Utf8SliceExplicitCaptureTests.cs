@@ -3,10 +3,9 @@ using System.Text.RegularExpressions;
 
 namespace Lokad.Utf8Regex.Tests;
 
-// R03 ExplicitCapture on the slice: unnamed groups lower transparently (no
+// With ExplicitCapture, unnamed groups lower transparently (no
 // slot, no number), so numbering, group APIs, and backreference digits follow
-// the named groups only. Unbound digits decline to legacy-exact construction
-// failures. Bare shapes keep native precedence.
+// the named groups only. Invalid backreferences fail during construction.
 public sealed class Utf8SliceExplicitCaptureTests
 {
     public static IEnumerable<object?[]> SliceExplicitShapes()
