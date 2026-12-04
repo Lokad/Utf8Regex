@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.Text;
 using Lokad.Utf8Regex.Internal;
 
@@ -24,6 +25,54 @@ public sealed class Pcre2PreparedReplacementTests
     public void NestedBranchesAndEscapedSeparatorsPreserveGrammar(string replacement, string input, string expected)
         => Assert.Equal(expected, System.Text.Encoding.UTF8.GetString(new Utf8Pcre2Regex("(x)?").Replace(Encoding.UTF8.GetBytes(input), Encoding.UTF8.GetBytes(replacement), 0,
             Pcre2SubstitutionOptions.Extended, Pcre2MatchOptions.NotEmpty)));
+
+    [Theory]
+    [InlineData(@"\x{41}")]
+    [InlineData(@"\o{101}")]
+    [InlineData(@"\N{U+0041}")]
+    public void BracedScalarEscapesKeepNativeNestedBranchBoundaries(string escape)
+    {
+        using var regex = new Utf8Pcre2Regex("(a)?b");
+        var template = Encoding.UTF8.GetBytes("${1:+${1:-" + escape + ":x}:ELSE}");
+        Assert.Equal("a"u8.ToArray(), regex.Replace("ab"u8, template, substitutionOptions: Pcre2SubstitutionOptions.Extended));
+        Assert.Equal("ELSE"u8.ToArray(), regex.Replace("b"u8, template, substitutionOptions: Pcre2SubstitutionOptions.Extended));
+
+        Span<byte> destination = stackalloc byte[5];
+        destination.Fill(0xff);
+        Assert.Equal(OperationStatus.Done, regex.TryReplace("b"u8, template, destination, out var written,
+            substitutionOptions: Pcre2SubstitutionOptions.Extended));
+        Assert.Equal(4, written);
+        Assert.True(destination[..written].SequenceEqual("ELSE"u8));
+        Assert.Equal(0xff, destination[written]);
+
+        using var withUnsetCapture = new Utf8Pcre2Regex("(a)?(b)?c");
+        var fallbackTemplate = Encoding.UTF8.GetBytes("${1:+${2:-" + escape + ":x}:ELSE}");
+        Assert.Equal("A:x"u8.ToArray(), withUnsetCapture.Replace("ac"u8, fallbackTemplate,
+            substitutionOptions: Pcre2SubstitutionOptions.Extended));
+    }
+
+    [Theory]
+    [InlineData(@"\x{41}")]
+    [InlineData(@"\o{101}")]
+    [InlineData(@"\N{U+0041}")]
+    public void NativeMissingTerminatorIsDeferredUntilAMatch(string escape)
+    {
+        using var regex = new Utf8Pcre2Regex("(a)?b");
+        var template = Encoding.UTF8.GetBytes("${1:+${1:-" + escape + "}:ELSE}");
+        Assert.Equal("c"u8.ToArray(), regex.Replace("c"u8, template, substitutionOptions: Pcre2SubstitutionOptions.Extended));
+        foreach (var input in new[] { "ab"u8.ToArray(), "b"u8.ToArray() })
+        {
+            var failure = Assert.Throws<Pcre2SubstitutionException>(() =>
+                regex.Replace(input, template, substitutionOptions: Pcre2SubstitutionOptions.Extended));
+            Assert.Equal(Pcre2ErrorKind.MissingClosingReplacementBrace, failure.ErrorKind);
+        }
+
+        var destination = new byte[] { 0xff, 0xff, 0xff, 0xff };
+        var destinationFailure = Assert.Throws<Pcre2SubstitutionException>(() =>
+            regex.TryReplace("ab"u8, template, destination, out _, substitutionOptions: Pcre2SubstitutionOptions.Extended));
+        Assert.Equal(Pcre2ErrorKind.MissingClosingReplacementBrace, destinationFailure.ErrorKind);
+        Assert.All(destination, item => Assert.Equal(0xff, item));
+    }
 
     [Theory]
     [InlineData(@"\x{d800}")] [InlineData(@"\x{110000}")] [InlineData(@"\x{z}")]

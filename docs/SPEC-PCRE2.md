@@ -171,6 +171,12 @@ Use PCRE2 byte-template syntax. Default forms include `$$`, `$n`, `${n}`,
 Backslash processing requires Extended. Strict UTF-8 validation covers the
 complete template before matching, including misses and `SubstituteLiteral`.
 Syntax errors preserve native no-match and unselected-fallback deferral.
+When scanning through a nested extended branch, the delimiter scan follows
+native 10.47 and skips the code unit immediately after a valid braced scalar
+escape. If that unit is a closing brace, the containing branch can report a
+missing terminator. The current branch's own unescaped terminator remains
+available, including immediately after a braced scalar escape. Invalid scalar
+escape errors in an unselected fallback remain deferred.
 With `MatchInvalidUtf8`, full output preserves unmatched malformed bytes.
 `SubstituteReplacementOnly` omits those gaps.
 

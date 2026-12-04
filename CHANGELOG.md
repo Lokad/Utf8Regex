@@ -43,6 +43,8 @@
   retry allocations for bounded literal repeats.
 - Add PCRE2 `MatchInvalidUtf8` to search valid fragments of malformed subjects
   with original byte offsets.
+- Align PCRE2 nested extended substitution delimiters after braced scalar
+  escapes with native 10.47.
 
 ## 0.5.0 — 2026-11-27
 

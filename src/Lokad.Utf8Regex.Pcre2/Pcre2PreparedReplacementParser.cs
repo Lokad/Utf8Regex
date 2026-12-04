@@ -220,26 +220,26 @@ internal static class Pcre2PreparedReplacementParser
 
         private Pcre2ReplacementInstruction Braced(int start, int end, out int next)
         {
-            var closing = CloseBrace(start, end);
-            next = closing < 0 ? end : closing + 1;
-            if (start == end) return Error(Pcre2ErrorKind.MalformedReplacementPattern);
-            if (closing < 0) return Error(char.IsAsciiDigit((char)text[start]) ? Pcre2ErrorKind.MissingClosingReplacementBrace : Pcre2ErrorKind.MalformedReplacementPattern);
-            if (closing == start) return Error(Pcre2ErrorKind.MalformedReplacementPattern);
             var split = -1;
             if (Extended)
-                for (var index = start; index + 1 < closing; index++)
+                for (var index = start; index + 1 < end; index++)
                 {
                     Work();
                     if ((char)text[index] == ':' && (char)text[index + 1] is '+' or '-') { split = index; break; }
                     if (!NamePart((char)text[index]) && (char)text[index] != '*') break;
                 }
-            if (split > start)
+            var hasBranch = split > start;
+            var conditional = hasBranch && (char)text[split + 1] == '+';
+            var branchStart = hasBranch ? split + 2 : start;
+            var closing = FindBracedEnd(branchStart, end, hasBranch, conditional, out var separator);
+            next = closing < 0 ? end : closing + 1;
+            if (start == end || closing == start) return Error(Pcre2ErrorKind.MalformedReplacementPattern);
+            if (closing < 0)
+                return Error(char.IsAsciiDigit((char)text[start]) ? Pcre2ErrorKind.MissingClosingReplacementBrace : Pcre2ErrorKind.MalformedReplacementPattern);
+            if (hasBranch)
             {
-                var conditional = (char)text[split + 1] == '+';
                 var instruction = Selector(start, split - start, conditional ? Pcre2ReplacementOpcode.Conditional : Pcre2ReplacementOpcode.Fallback);
-                var branchStart = split + 2;
                 if (!conditional) return instruction with { ElseFragment = Fragment(branchStart, closing) };
-                var separator = BranchSeparator(branchStart, closing);
                 return instruction with { ThenFragment = Fragment(branchStart, separator < 0 ? closing : separator),
                     ElseFragment = separator < 0 ? -1 : Fragment(separator + 1, closing) };
             }
@@ -250,49 +250,62 @@ internal static class Pcre2PreparedReplacementParser
             return Selector(start, closing - start, Pcre2ReplacementOpcode.Reference);
         }
 
-        private int CloseBrace(int start, int end)
+        private int FindBracedEnd(int start, int end, bool hasBranch, bool conditional, out int separator)
         {
-            var depth = 0; var quoted = false;
+            var depth = 0;
+            var quoted = false;
+            separator = -1;
             for (var index = start; index < end; index++)
             {
-                Work(); var ch = (char)text[index];
+                Work();
+                var ch = (char)text[index];
+                if (quoted)
+                {
+                    if (ch == '\\' && index + 1 < end && text[index + 1] == 'E')
+                    {
+                        quoted = false;
+                        index++;
+                    }
+                    continue;
+                }
                 if (ch == '\\' && index + 1 < end)
                 {
                     var escaped = (char)text[++index];
-                    if (quoted) { if (escaped == 'E') quoted = false; continue; }
                     if (escaped == 'Q') { quoted = true; continue; }
                     if (escaped == 'c' && index + 1 < end) { index++; Work(); continue; }
-                    if (escaped is 'o' or 'x' or 'N' && index + 1 < end && (char)text[index + 1] == '{')
-                    { while (++index < end && (char)text[index] != '}') Work(); if (index == end) return -1; }
+                    if (escaped is 'o' or 'x' or 'N' && index + 1 < end && text[index + 1] == '{')
+                    {
+                        var first = index + 2;
+                        while (++index < end && text[index] != '}') Work();
+                        if (index == end) return -1;
+                        // When scanning through a nested branch, preserve the
+                        // PCRE2 10.47 skip after a valid braced scalar escape.
+                        // Keep this branch's own terminator and deferred errors.
+                        if (hasBranch && depth > 0 && index + 1 < end && IsBracedScalar(escaped, first, index))
+                            index++;
+                    }
                     continue;
                 }
-                if (quoted) continue;
-                if (ch == '$' && index + 1 < end && (char)text[index + 1] == '{') { depth++; index++; }
-                else if (ch == '}') { if (depth == 0) return index; depth--; }
+                if (ch == '$' && index + 1 < end && text[index + 1] == '{') { depth++; index++; }
+                else if (ch == '}')
+                {
+                    if (depth == 0) return index;
+                    depth--;
+                }
+                else if (ch == ':' && conditional && depth == 0 && separator < 0)
+                    separator = index;
             }
             return -1;
         }
 
-        private int BranchSeparator(int start, int end)
+        private bool IsBracedScalar(char escaped, int first, int closing)
         {
-            var depth = 0; var quoted = false;
-            for (var index = start; index < end; index++)
+            if (escaped == 'N')
             {
-                Work(); var ch = (char)text[index];
-                if (ch == '\\' && index + 1 < end)
-                {
-                    var escaped = (char)text[++index];
-                    if (quoted) { if (escaped == 'E') quoted = false; }
-                    else if (escaped == 'Q') quoted = true;
-                    else if (escaped == 'c' && index + 1 < end) { index++; Work(); }
-                    continue;
-                }
-                if (quoted) continue;
-                if (ch == '$' && index + 1 < end && (char)text[index + 1] == '{') { depth++; index++; }
-                else if (ch == '}' && depth > 0) depth--;
-                else if (ch == ':' && depth == 0) return index;
+                if (closing - first < 2 || text[first] != 'U' || text[first + 1] != '+') return false;
+                first += 2;
             }
-            return -1;
+            return Rune.IsValid(ReadNumericValue(first, closing - first, escaped == 'o' ? 8 : 16));
         }
 
         private Pcre2ReplacementInstruction Selector(int start, int length, Pcre2ReplacementOpcode kind)
@@ -412,16 +425,19 @@ internal static class Pcre2PreparedReplacementParser
         }
 
         private Pcre2ReplacementInstruction NumericValue(int start, int length, int radix)
+            => Scalar(ReadNumericValue(start, length, radix));
+
+        private int ReadNumericValue(int start, int length, int radix)
         {
-            if (length == 0) return Error(Pcre2ErrorKind.BadReplacementEscape);
+            if (length == 0) return -1;
             var value = 0;
             for (var index = start; index < start + length; index++)
             {
                 Work(); var digit = Digit((char)text[index]);
-                if (digit < 0 || digit >= radix || value > (0x10ffff - digit) / radix) return Error(Pcre2ErrorKind.BadReplacementEscape);
+                if (digit < 0 || digit >= radix || value > (0x10ffff - digit) / radix) return -1;
                 value = value * radix + digit;
             }
-            return Scalar(value);
+            return value;
         }
 
         private static int Digit(char value) => value switch
