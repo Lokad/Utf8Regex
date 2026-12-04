@@ -227,6 +227,33 @@ public sealed class Utf8DotTailRepeatTests
     }
 
     [Theory]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public void CaptureFreeLazyDotChecksAuthorityDuringCountAndExistence(bool count, bool deadline)
+    {
+        var input = Encoding.UTF8.GetBytes(new string('x', 140_000) + ",");
+        using var regex = new Utf8Regex(".*?,", RegexOptions.Compiled,
+            new() { MatchTimeout = TimeSpan.FromMilliseconds(20) });
+        using var token = new CancellationTokenSource();
+        long ticks = 0;
+        using var clock = Utf8ExecutionDeadline.UseClockForDiagnostics(() => ticks);
+        var session = Utf8SearchDiagnosticsSession.Start(_ => { if (deadline) ticks = 25; else token.Cancel(); });
+        try
+        {
+            var failure = Record.Exception(() =>
+            {
+                if (count) _ = regex.Count(input, token.Token);
+                else _ = regex.IsMatch(input, token.Token);
+            });
+            if (deadline) Assert.IsType<RegexMatchTimeoutException>(failure);
+            else Assert.Equal(token.Token, Assert.IsType<OperationCanceledException>(failure).CancellationToken);
+        }
+        finally { session.Complete(); }
+    }
+
+    [Theory]
     [InlineData(RegexOptions.None)] [InlineData(RegexOptions.Compiled)]
     public void CompleteGreedySinglelineEndNeedsNoRewindDepth(RegexOptions mode)
     {

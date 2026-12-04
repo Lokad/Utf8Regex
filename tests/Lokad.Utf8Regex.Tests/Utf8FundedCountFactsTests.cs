@@ -58,6 +58,27 @@ public sealed class Utf8FundedCountFactsTests
         Assert.Equal(0UL, account.Used);
     }
 
+    [Theory]
+    [InlineData(RegexOptions.None)]
+    [InlineData(RegexOptions.Compiled | RegexOptions.Singleline)]
+    public void LazyDotCountsDelimiterHitsWithoutWorkingOrResultStorage(RegexOptions options)
+    {
+        var text = new string('x', 2047) + ",😀\n" + new string(',', 2049) + "é\n,";
+        var input = Encoding.UTF8.GetBytes(text);
+        using var regex = new Utf8Regex(".*?,", options,
+            new() { ResourcePolicy = Limits with { MaxDepth = 1, MaxWorkingBytes = 1 } });
+        var account = new Account(7);
+        Assert.True(account.TryReserve(7));
+        using var token = new CancellationTokenSource();
+
+        Assert.True(regex.IsMatch(input, token.Token, account));
+        Assert.Equal(Regex.Count(text, ".*?,", options), regex.Count(input, token.Token, account));
+        Assert.False(regex.IsMatch(input.AsSpan(0, 2047), token.Token, account));
+        Assert.Equal(0, regex.Count(input.AsSpan(0, 2047), token.Token, account));
+        Assert.Equal(7UL, account.Used);
+        account.Release(7);
+    }
+
     [Fact]
     public void CyclicOrderedRangeAndCountUseOnlyTheirRequiredRows()
     {

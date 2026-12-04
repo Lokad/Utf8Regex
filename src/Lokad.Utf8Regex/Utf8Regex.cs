@@ -380,6 +380,12 @@ public sealed partial class Utf8Regex : IDisposable
     private bool OwnedSliceIsMatchFromByte(ReadOnlySpan<byte> input, Utf8SliceProgram program, int startByte, ref Utf8SliceInvocation invocation)
     {
         invocation.AnchorOriginByte = startByte;
+        if (program.TerminalRoot == Utf8SliceTerminalRootKind.LazyDotLiteral)
+        {
+            var terminal = Utf8SliceRunner.ScanTerminalLazyDotLiteral(program, input, startByte, existenceOnly: true, ref invocation);
+            if (terminal.Breach != Utf8ExecutionLimitKind.None) throw invocation.Budget.CreateResourceFailure();
+            return terminal.Count != 0;
+        }
         ref readonly var search = ref _preparedRegex.SearchPlan;
         if (_preparedRegex.RequiredLiteralProvesMatch && ReferenceEquals(program, _ownedSliceProgram))
         {
@@ -470,6 +476,12 @@ public sealed partial class Utf8Regex : IDisposable
     // finding this literal never proves a regex match or a candidate start.
     internal bool RejectMissingExactRequiredLiteral(ReadOnlySpan<byte> input, ref Utf8SliceInvocation invocation)
     {
+        if (_ownedSliceProgram.TerminalRoot == Utf8SliceTerminalRootKind.LazyDotLiteral)
+        {
+            var terminal = Utf8SliceRunner.ScanTerminalLazyDotLiteral(_ownedSliceProgram, input, 0, existenceOnly: true, ref invocation);
+            if (terminal.Breach != Utf8ExecutionLimitKind.None) throw invocation.Budget.CreateResourceFailure();
+            return terminal.Count == 0;
+        }
         ref readonly var prefilter = ref _preparedRegex.SearchPlan.RequiredLiteralSearcher;
         if (prefilter.Kind != PreparedSearcherKind.ExactLiteral) return false;
         var breach = prefilter.TryFindMatch(input, 0, input.Length, false, ref invocation, out _, out var found);

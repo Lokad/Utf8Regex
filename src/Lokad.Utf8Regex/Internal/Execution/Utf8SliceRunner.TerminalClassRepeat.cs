@@ -681,35 +681,44 @@ internal static partial class Utf8SliceRunner
         for (var bits = ascii.High; bits != 0; bits &= bits - 1)
             values[written++] = (byte)(64 + BitOperations.TrailingZeroCount(bits));
 
+        outcome = ScanLazyAsciiSuffix(input[start..], values[..size], existenceOnly, ref invocation);
+        return true;
+    }
+
+    internal static Utf8SliceCountOutcome ScanTerminalLazyDotLiteral(Utf8SliceProgram program,
+        ReadOnlySpan<byte> input, int start, bool existenceOnly, ref Utf8SliceInvocation invocation)
+        // A delimiter is reachable with zero repetitions. No newline, scalar
+        // or earlier origin can change which delimiter ends the next match.
+        => ScanLazyAsciiSuffix(input[start..], [(byte)program.Instructions[4].A], existenceOnly, ref invocation);
+
+    private static Utf8SliceCountOutcome ScanLazyAsciiSuffix(ReadOnlySpan<byte> remaining,
+        scoped ReadOnlySpan<byte> values, bool existenceOnly, ref Utf8SliceInvocation invocation)
+    {
         var breach = invocation.TryReserveWorking(0);
-        if (breach != Utf8ExecutionLimitKind.None) { outcome = new(0, breach); return true; }
-        var remaining = input[start..];
+        if (breach != Utf8ExecutionLimitKind.None) return new(0, breach);
         if (invocation.IsUnmetered && invocation.CheckpointHook is null)
-        {
-            outcome = new(Scan(remaining, values[..size], existenceOnly), Utf8ExecutionLimitKind.None);
-            return true;
-        }
+            return new(Scan(remaining, values, existenceOnly), Utf8ExecutionLimitKind.None);
 
         var count = 0;
         while (!remaining.IsEmpty)
         {
             breach = invocation.CheckInput();
             invocation.Budget.ThrowIfCancellationRequested();
-            if (breach != Utf8ExecutionLimitKind.None) { outcome = new(count, breach); return true; }
+            if (breach != Utf8ExecutionLimitKind.None) return new(count, breach);
             // ASCII matches are complete scalars even when the block cuts a
             // multibyte scalar.
             var length = Math.Min(2048, remaining.Length);
-            count += Scan(remaining[..length], values[..size], existenceOnly);
+            count += Scan(remaining[..length], values, existenceOnly);
             if (existenceOnly && count != 0) break;
             remaining = remaining[length..];
         }
         breach = invocation.CheckInput();
         invocation.Budget.ThrowIfCancellationRequested();
-        outcome = new(count, breach);
-        return true;
+        return new(count, breach);
 
         static int Scan(ReadOnlySpan<byte> block, ReadOnlySpan<byte> values, bool existenceOnly)
         {
+            if (values.Length == 1) return existenceOnly ? (block.Contains(values[0]) ? 1 : 0) : block.Count(values[0]);
             if (existenceOnly) return block.IndexOfAny(values) >= 0 ? 1 : 0;
             return values.Length == 2 ? block.Count(values[0]) + block.Count(values[1]) : block.CountAny(values);
         }
@@ -720,7 +729,7 @@ internal static partial class Utf8SliceRunner
     {
         outcome = default;
         var root = program.TerminalRoot;
-        if (root == Utf8SliceTerminalRootKind.DelimitedClassRepeat ||
+        if (root is Utf8SliceTerminalRootKind.DelimitedClassRepeat or Utf8SliceTerminalRootKind.LazyDotLiteral ||
             root is Utf8SliceTerminalRootKind.DecimalWithOptionalFraction or Utf8SliceTerminalRootKind.MultilineSeparatedClasses &&
             invocation.Budget.Limits.MaxDepth is 0 or >= BranchedPrefixInstructionLimit)
         {
@@ -730,6 +739,7 @@ internal static partial class Utf8SliceRunner
             outcome = root switch
             {
                 Utf8SliceTerminalRootKind.DecimalWithOptionalFraction => CountDecimalsWithOptionalFractions(input, start, ref invocation),
+                Utf8SliceTerminalRootKind.LazyDotLiteral => ScanTerminalLazyDotLiteral(program, input, start, existenceOnly: false, ref invocation),
                 Utf8SliceTerminalRootKind.DelimitedClassRepeat => ScanDelimitedClassRepeat(program, input, start,
                     firstOnly: false, ref invocation, out _),
                 _ => ScanMultilineSeparatedClasses(program, input, start, firstOnly: false, ref invocation, out _)

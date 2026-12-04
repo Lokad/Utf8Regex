@@ -16,6 +16,7 @@ public sealed class PythonReRequiredLiteralScreenTests
     [InlineData("(?P<x>a+)b")]
     [InlineData("(?i:a+)b")]
     [InlineData("é+😀")]
+    [InlineData(".*?,")]
     public void AbsentRequiredLiteralFinishesBeforeScalarScratch(string pattern)
     {
         var regex = new Utf8PythonRegex(pattern, options: PythonReCompileOptions.None, policy: new Utf8RegexPolicy()
@@ -62,6 +63,7 @@ public sealed class PythonReRequiredLiteralScreenTests
     [InlineData("(a+)(?i:b)", "aaaB", true)]
     [InlineData("(a+)(?i:K)", "aaaK", true)]
     [InlineData("(?i:a+)b", "AAAAB", false)]
+    [InlineData(".*?,", "😀left\né,", true)]
     public void PresenceAndUnprovedShapesStillUseProfileSemantics(string pattern, string text, bool expected)
     {
         var regex = new Utf8PythonRegex(pattern);

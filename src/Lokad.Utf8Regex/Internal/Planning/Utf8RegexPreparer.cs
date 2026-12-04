@@ -23,7 +23,12 @@ internal static class Utf8RegexPreparer
                 ?? throw new InvalidOperationException("Owned preparation must produce a scalar program.");
             var anchoredLiteral = analyzedRegex.Features.HasUnboundedRepeat
                 ? default : Utf8AnchoredLiteralClassifier.Classify(tree);
-            var searchPlan = byteFacts.Enabled
+            // This complete root gets all its search facts from the ASCII
+            // delimiter in the program, including on the adapter's miss probe.
+            var searchPlan = scalarProgram.TerminalRoot == Utf8SliceTerminalRootKind.LazyDotLiteral &&
+                !budget.HasActiveCheckpoint
+                ? Utf8SearchPlan.Prepare(new Utf8SearchFacts { MinRequiredLength = 1 }, scalarProgram, budget)
+                : byteFacts.Enabled
                 ? Utf8SearchPlan.Prepare(Utf8FrontEndSearchAnalyzer.AnalyzeTree(
                     tree!, searchOptions, budget, byteFacts.Width, byteFacts.FixedLiteral, byteFacts.RequiredLiteral, scalarProgram),
                     scalarProgram, budget)
