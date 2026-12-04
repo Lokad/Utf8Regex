@@ -36,6 +36,12 @@ internal readonly struct Utf8SearchPlan
         MaxPossibleLength = facts.MaxPossibleLength;
         LeadingBoundary = leadingBoundary;
         TrailingBoundary = trailingBoundary;
+        AlternateLiteralsUtf8 = alternateLiteralsUtf8;
+        // Width and boundary facts can stand alone without a prepared searcher.
+        if (literalUtf8 is null && alternateLiteralsUtf8 is null &&
+            requiredPrefilterLiteralUtf8 is null && requiredPrefilterAlternateLiteralsUtf8 is null)
+            return;
+
         PreparedSubstringSearch? literalSearch = literalUtf8 is not null
             ? new PreparedSubstringSearch(literalUtf8, kind == Utf8SearchKind.AsciiFoldedByteLiteral)
             : null;
@@ -48,7 +54,6 @@ internal readonly struct Utf8SearchPlan
             _repeatPrefix = Utf8SliceRunner.PrepareRepeatPrefix(scalarProgram, prefixSearch.Needle, budget);
             if (_repeatPrefix.Any.HasValue) _repeatPrefixProgram = scalarProgram;
         }
-        AlternateLiteralsUtf8 = alternateLiteralsUtf8;
         if (kind is Utf8SearchKind.ExactAsciiLiterals or Utf8SearchKind.ExactUtf8Literals &&
             leadingBoundary == Utf8BoundaryRequirement.Boundary &&
             trailingBoundary == Utf8BoundaryRequirement.Boundary && trailingLiteralUtf8 is null &&
