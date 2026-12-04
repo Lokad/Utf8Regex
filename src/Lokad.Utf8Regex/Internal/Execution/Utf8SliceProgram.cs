@@ -1128,9 +1128,7 @@ internal sealed class Utf8SliceProgram
             budget.Checkpoint();
             for (var group = 0; group < groupNumbers.Length; group++) groupNumbers[group] = group;
         }
-        budget.CheckBytes(ObjectBytes);
-        budget.Checkpoint();
-        budget.ReserveBytes(ObjectBytes);
+        budget.ReserveBytesAtCheckpoint(ObjectBytes);
         return new Utf8SliceProgram(
             budget,
             instructions,

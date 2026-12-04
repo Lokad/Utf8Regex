@@ -95,9 +95,7 @@ internal sealed class Utf8TreeNode
         // The caller's construction owns tree rollback. Refund a failed
         // individual acquisition before returning to that scope.
         var bytes = Math.Max(128ul, Utf8ConstructionBudget.ObjectBytes<ConstructionState>());
-        budget.CheckBytes(bytes);
-        budget.Checkpoint();
-        budget.ReserveBytes(bytes);
+        budget.ReserveBytesAtCheckpoint(bytes);
         try { return new Utf8TreeNode(in state); }
         catch { budget.ReleaseBytes(bytes); throw; }
     }

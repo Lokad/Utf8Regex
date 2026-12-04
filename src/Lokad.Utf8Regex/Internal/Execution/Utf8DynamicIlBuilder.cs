@@ -83,9 +83,7 @@ internal sealed class Utf8DynamicIlBuilder : IDisposable
         try
         {
             budget.EnterDepth(); entered = true;
-            budget.CheckBytes(ObjectBytes);
-            budget.Checkpoint();
-            budget.ReserveBytes(ObjectBytes);
+            budget.ReserveBytesAtCheckpoint(ObjectBytes);
             var copied = budget.AllocateArray<Type>(parameterCount, false);
             try
             {

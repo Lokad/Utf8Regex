@@ -175,9 +175,7 @@ internal sealed class Utf8PackedNibbleLiteralFamilyCountStrategy
         budget ??= Utf8ConstructionScope.CurrentBudget;
         var bytes = Math.Max(128ul,
             Utf8ConstructionBudget.ObjectBytes<(PreparedMultiLiteralPackedNibbleSimdPrefilter, byte[][], int)>());
-        budget.CheckBytes(bytes);
-        budget.Checkpoint();
-        budget.ReserveBytes(bytes);
+        budget.ReserveBytesAtCheckpoint(bytes);
         try { return new Utf8PackedNibbleLiteralFamilyCountStrategy(in prefilter, literals, longestLength); }
         catch { budget.ReleaseBytes(bytes); throw; }
     }

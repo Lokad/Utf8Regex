@@ -137,9 +137,7 @@ internal sealed class Utf8ConstructionBudget
     internal T AllocateObject<TState, T>(TState state, Func<TState, T> factory) where T : class
     {
         var bytes = Math.Max(128ul, ObjectBytes<TState>());
-        CheckBytes(bytes);
-        Checkpoint();
-        ReserveBytes(bytes);
+        ReserveBytesAtCheckpoint(bytes);
         try
         {
             return factory(state);
@@ -151,9 +149,7 @@ internal sealed class Utf8ConstructionBudget
     {
         if (text.IsEmpty) return string.Empty;
         var bytes = StringBytes(text.Length);
-        CheckBytes(bytes);
-        Checkpoint();
-        ReserveBytes(bytes);
+        ReserveBytesAtCheckpoint(bytes);
         try
         {
             var result = new string(text);
@@ -318,6 +314,18 @@ internal sealed class Utf8ConstructionBudget
         PeakBytes = Math.Max(PeakBytes, ReservedBytes);
     }
 
+    internal void ReserveBytesAtCheckpoint(ulong bytes)
+    {
+        // Check before an observable checkpoint and recheck when reserving.
+        // Without an active checkpoint the reservation is the only check.
+        if (_checkpointRequired)
+        {
+            CheckBytes(bytes);
+            CheckAuthority();
+        }
+        ReserveBytes(bytes);
+    }
+
     // PCRE2-INTEGRATION-POINT: a synchronous preparation can borrow an
     // additional-capacity ceiling without resetting its parent's reservations.
     internal void RestrictAdditionalBytes(ulong additional)
@@ -337,8 +345,13 @@ internal sealed class Utf8ConstructionBudget
     {
         var bytes = ArrayBytes<T>(count);
         if (instructions) CheckSlots((ulong)count);
-        CheckBytes(bytes);
-        Checkpoint();
+        // Instruction arrays must also reject the byte cost before charging
+        // any slots. Other arrays only need the early check at a checkpoint.
+        if (instructions || _checkpointRequired)
+        {
+            CheckBytes(bytes);
+            Checkpoint();
+        }
         if (instructions) Reserve((ulong)count);
         ReserveBytes(bytes);
         try { return count == 0 ? [] : new T[count]; }

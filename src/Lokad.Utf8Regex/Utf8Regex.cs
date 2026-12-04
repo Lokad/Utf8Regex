@@ -88,9 +88,7 @@ public sealed partial class Utf8Regex : IDisposable
             InvocationLimits = new(resourcePolicy);
             HasFiniteExecutionLimits = resourcePolicy.MaxDepth.HasValue ||
                 resourcePolicy.MaxWorkingBytes.HasValue || resourcePolicy.MaxResultBytes.HasValue;
-            construction.Budget.CheckBytes(ProgramFixedMetadataBytes);
-            construction.Budget.Checkpoint();
-            construction.Budget.ReserveBytes(ProgramFixedMetadataBytes);
+            construction.Budget.ReserveBytesAtCheckpoint(ProgramFixedMetadataBytes);
 
             var proofTier = canTierUp && matchTimeout == Regex.InfiniteMatchTimeout && !HasFiniteExecutionLimits
                 ? sharedBranchTier ? Utf8BoundedProgramEmitter.Compilation.TieredBranches : Utf8BoundedProgramEmitter.Compilation.Tiered
