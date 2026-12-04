@@ -219,6 +219,10 @@ public sealed class Utf8OwnedTreeParserTests
         yield return new object?[] { "(?m:^a+)", 514 };
         yield return new object?[] { "(?i:(.+))", 513 };
         yield return new object?[] { "(?i:(?m:^))", 513 };
+        yield return new object?[] { "ab(?i:c)", 512 };
+        yield return new object?[] { "|(?i:c)", 512 };
+        yield return new object?[] { "a|b|c|(?i:d)", 512 };
+        yield return new object?[] { "(?:(?i:a))", 512 };
     }
 
     [Theory]

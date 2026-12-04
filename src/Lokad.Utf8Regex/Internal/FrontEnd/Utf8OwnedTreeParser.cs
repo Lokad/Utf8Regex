@@ -287,11 +287,10 @@ internal static class Utf8OwnedTreeParser
                     wider.Add(branch);
                     frame.Nodes = wider;
                 }
+                if (frame.Depth == 0) state.HasPreviousRootArm = true;
                 state.Position++;
             }
             Utf8ConstructionScope.Checkpoint();
-            if (frame.Depth == 0)
-                state.Depth0Branch = frame.Nodes?.Count ?? (frame.SecondNode is not null ? 2 : frame.FirstNode is not null ? 1 : 0);
             frame.Stage = 1;
             child = new(OwnedParseProduction.Concatenation, frame.Depth);
             return true;
@@ -342,12 +341,6 @@ internal static class Utf8OwnedTreeParser
                             state.Position++;
                             continue;
                         }
-                    }
-
-                    if (depth == 0)
-                    {
-                        var childCount = frame.Nodes?.Count ?? frame.ConcatenationCount;
-                        state.Depth0Atom = childCount + (run.Length > 0 ? 1 : 0);
                     }
 
                     state.UsesIgnoreCase |= (state.Options & RegexOptions.IgnoreCase) != 0;
@@ -410,7 +403,8 @@ internal static class Utf8OwnedTreeParser
                                   char.IsAsciiLetterOrDigit(state.Pattern[state.Position + 1]) &&
                                   TryAppendAsciiRun(ref run, ref state, ref frame, 2)
                                 : context.CompactFoldedAlternation &&
-                                  (state.Depth0Atom == 0 || run.Length >= AsciiLiteralRunLength) &&
+                                  (run.Length >= AsciiLiteralRunLength ||
+                                   frame.FirstNode is null && frame.Nodes is null && run.Length == 0) &&
                                   TryAppendAsciiRun(ref run, ref state, ref frame,
                                       run.Length >= AsciiLiteralRunLength ? 1 : AsciiLiteralRunLength)))
                             continue;
@@ -534,7 +528,7 @@ internal static class Utf8OwnedTreeParser
                         }
                         var toggleStart = state.Position;
                         FlushRun(state, ref frame, run);
-                        if (TryTakeToggle(ref state, depth))
+                        if (TryTakeToggle(ref state, IsLeadingRootPosition(state, frame)))
                         {
                             continue;
                         }
@@ -597,7 +591,8 @@ internal static class Utf8OwnedTreeParser
                     else
                     {
                         frame.Stage = 1;
-                        child = new(OwnedParseProduction.Group, depth);
+                        child = new(OwnedParseProduction.Group, depth)
+                            { IsLeadingRootGroup = IsLeadingRootPosition(state, frame) };
                         return true;
                     }
                 }
@@ -3010,7 +3005,12 @@ internal static class Utf8OwnedTreeParser
             return false;
         }
 
-        static bool TryTakeToggle(ref ParserState state, int depth)
+        // A group or toggle is visited after any pending literal has been
+        // flushed. The root option prelude ends at the first atom or arm.
+        static bool IsLeadingRootPosition(in ParserState state, in OwnedParseFrame frame) =>
+            frame.Depth == 0 && !state.HasPreviousRootArm && frame.FirstNode is null && frame.Nodes is null;
+
+        static bool TryTakeToggle(ref ParserState state, bool isLeadingRootPosition)
         {
             var start = state.Position;
             state.Position += 2;
@@ -3023,7 +3023,7 @@ internal static class Utf8OwnedTreeParser
 
             state.Position++;
             state.Options = (state.Options | on) & ~off;
-            if (depth == 0 && state.Depth0Branch == 0 && state.Depth0Atom == 0)
+            if (isLeadingRootPosition)
             {
                 state.TreeSeen = (state.TreeSeen | on) & ~off;
                 // Native analysis consumes adjacent lowercase option groups.
@@ -3498,7 +3498,7 @@ internal static class Utf8OwnedTreeParser
                         context.Fail();
                         return false;
                     }
-                    if (depth == 0 && state.Depth0Branch == 0 && state.Depth0Atom == 0)
+                    if (frame.IsLeadingRootGroup)
                     {
                         frame.Contribution = scopeOn & ~scopeOff;
                         state.TreeSeen = (state.TreeSeen | scopeOn) & ~scopeOff;
@@ -3931,7 +3931,7 @@ internal static class Utf8OwnedTreeParser
         internal OwnedParseProduction Production = production;
         internal byte Stage;
         internal Utf8TreeNodeKind Kind;
-        internal bool YesIsEmpty, ClosesGroup;
+        internal bool YesIsEmpty, ClosesGroup, IsLeadingRootGroup;
         // A frame has one production. Group names and the last two inline
         // concatenation children use the same slots to keep stack usage fixed.
         private object? _nameOrFifth, _referenceOrSixth;
@@ -3982,8 +3982,7 @@ internal static class Utf8OwnedTreeParser
         public bool IgnoreNextUnnamedGroup;
         public RegexOptions TreeSeen;
         public (int Offset, RegexOptions Options) LeadingGlobalOptions;
-        public int Depth0Branch;
-        public int Depth0Atom;
+        public bool HasPreviousRootArm;
         public RegexOptions LeadingContribution;
         public Utf8TreeNode? LeadingGroup;
         public int ExpressionBranchDepth;
