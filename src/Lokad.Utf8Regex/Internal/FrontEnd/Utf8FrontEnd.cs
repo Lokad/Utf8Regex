@@ -54,9 +54,10 @@ internal static class Utf8FrontEnd
             if (text.Length == 6 && Utf8OwnedTreeParser.ReadSettledCapturedScalarReference(text) is
                 not Utf8ScalarAsciiProjector.Shorthand.None and var shorthand)
                 return Utf8RegexPreparer.PrepareSettledCapturedScalarReference(shorthand, proofCompilation, budget);
-            return Utf8OwnedTreeParser.ReadSettledCapturePair(text) is
-                { First: not Utf8ScalarAsciiProjector.Shorthand.None } pair
-                ? Utf8RegexPreparer.PrepareSettledCapturePair(text, pair, proofCompilation, budget)
+            if (Utf8OwnedTreeParser.ReadSettledCapturePair(text) is { First: not Utf8ScalarAsciiProjector.Shorthand.None } pair)
+                return Utf8RegexPreparer.PrepareSettledCapturePair(text, pair, proofCompilation, budget);
+            return Utf8OwnedTreeParser.ReadSettledCapturedAlternatives(text) is { FirstLength: > 0 } alternatives
+                ? Utf8RegexPreparer.PrepareSettledCapturedAlternatives(text, alternatives, proofCompilation, budget)
                 : null;
         }
         if (text[0] == '\\' && text[1] == 's' && text[2] is '[' or '(')

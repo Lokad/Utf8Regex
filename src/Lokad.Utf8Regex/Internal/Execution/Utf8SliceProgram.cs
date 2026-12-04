@@ -1733,6 +1733,19 @@ internal static class Utf8SliceLowerer
         finally { lowerer.ReleaseConstructionStorage(); }
     }
 
+    internal static Utf8SliceProgram LowerSettledCapturedAlternatives(ReadOnlySpan<char> first, ReadOnlySpan<char> second,
+        Utf8BoundedProgramEmitter.Compilation proofCompilation, Utf8ConstructionBudget budget)
+    {
+        var lowerer = CreateSettledLowering(2, budget);
+        try
+        {
+            lowerer.EnsureCapacity(first.Length + second.Length + 15, exact: true);
+            lowerer.EmitSettledCapturedAlternatives(first, second);
+            return FinishLowering(lowerer, false, true, false, false, true, proofCompilation);
+        }
+        finally { lowerer.ReleaseConstructionStorage(); }
+    }
+
     internal static Utf8SliceProgram LowerSettledDecimalChain(Utf8OwnedTreeParser.SettledDecimalChain root,
         Utf8BoundedProgramEmitter.Compilation proofCompilation, Utf8ConstructionBudget budget)
     {
@@ -2307,6 +2320,28 @@ internal static class Utf8SliceLowerer
                 EmitUnfoldedAsciiRun(separator);
                 EmitCaptureStart(1, 0);
                 EmitSettledRepeat(root.Second);
+                EmitCaptureEnd(1, 0);
+            }
+            finally { Budget.LeaveDepth(); }
+        }
+
+        internal void EmitSettledCapturedAlternatives(ReadOnlySpan<char> first, ReadOnlySpan<char> second)
+        {
+            Budget.EnterDepth();
+            try
+            {
+                EmitCaptureStart(0, 0);
+                EmitSettledRepeat(Utf8ScalarAsciiProjector.Shorthand.Word);
+                EmitCaptureEnd(0, 0);
+                EmitSettledRepeat(Utf8ScalarAsciiProjector.Shorthand.Whitespace);
+                EmitCaptureStart(1, 0);
+                HasAlternation = true;
+                var fork = StartBranch(hasNext: true);
+                EmitUnfoldedAsciiRun(first);
+                var jump = 0;
+                CloseBranch(fork, ref jump);
+                EmitUnfoldedAsciiRun(second);
+                FinishAlternation(jump);
                 EmitCaptureEnd(1, 0);
             }
             finally { Budget.LeaveDepth(); }

@@ -233,6 +233,26 @@ internal static class Utf8OwnedTreeParser
     internal readonly record struct SettledCapturePair(Utf8ScalarAsciiProjector.Shorthand First,
         Utf8ScalarAsciiProjector.Shorthand Second);
 
+    internal readonly record struct SettledCapturedAlternatives(int FirstOffset, int FirstLength);
+
+    internal static SettledCapturedAlternatives ReadSettledCapturedAlternatives(ReadOnlySpan<char> text)
+    {
+        const string opening = @"(\w+)\s+(";
+        if (text.Length < opening.Length + 6 || text[^1] != ')' ||
+            !text.StartsWith(opening, StringComparison.Ordinal)) return default;
+
+        var alternatives = text[opening.Length..^1];
+        if (alternatives.Length > 2 * AsciiLiteralRunLength + 1) return default;
+        var separator = alternatives.IndexOf('|');
+        if (separator is < 2 or > AsciiLiteralRunLength) return default;
+        var first = alternatives[..separator];
+        var second = alternatives[(separator + 1)..];
+        // Distinct heads retain the original branch order without prefix factoring.
+        if (second.Length is < 2 or > AsciiLiteralRunLength || first[0] == second[0] ||
+            !IsAsciiAlphanumeric(first) || !IsAsciiAlphanumeric(second)) return default;
+        return new(opening.Length, first.Length);
+    }
+
     internal static Utf8ScalarAsciiProjector.Shorthand ReadSettledCapturedScalarReference(ReadOnlySpan<char> text)
     {
         // The entire pattern declares just slot one and then reads it.

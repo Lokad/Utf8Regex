@@ -153,16 +153,18 @@ public sealed class Utf8ClassPrefixCandidateTests
         Assert.False(cursor.MoveNext(out _));
     }
 
-    [Fact]
-    public void RequiredFamilyKeepsStartsBeforeAnUnalignedFirstLiteral()
+    [Theory]
+    [InlineData(@"(\w+)\s+(Holmes|Watson)", RegexOptions.None)]
+    [InlineData(@"(\w+)\s+(Holmes|Watson)", RegexOptions.CultureInvariant)]
+    [InlineData(@"(\w+)\s+(Watson|Holmes)", RegexOptions.CultureInvariant)]
+    public void RequiredFamilyKeepsStartsBeforeAnUnalignedFirstLiteral(string pattern, RegexOptions options)
     {
-        const string pattern = @"(\w+)\s+(Holmes|Watson)";
         var text = new string('a', 4096) + "!ΩHolmes\u2003Watson!é\u0085Holmes";
         var input = Encoding.UTF8.GetBytes(text);
-        var expected = new Regex(pattern).Matches(text, 1);
+        var expected = new Regex(pattern, options).Matches(text, 1);
         Assert.Equal(2, expected.Count);
         using var source = new CancellationTokenSource();
-        using var regex = new Utf8Regex(pattern, policy: new() { ResourcePolicy = new() { MaxDepth = 4096 } });
+        using var regex = new Utf8Regex(pattern, options, new() { ResourcePolicy = new() { MaxDepth = 4096 } });
 
         Span<Utf8CaptureRange> slots = stackalloc Utf8CaptureRange[3];
         Assert.Equal(Range(expected[0]), regex.Match(input, 1, slots, source.Token));

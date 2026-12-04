@@ -80,6 +80,41 @@ internal static class Utf8RegexPreparer
         finally { budget.LeaveDepth(); }
     }
 
+    internal static Utf8PreparedRegex PrepareSettledCapturedAlternatives(string pattern,
+        Utf8OwnedTreeParser.SettledCapturedAlternatives alternatives, Utf8BoundedProgramEmitter.Compilation proofCompilation,
+        Utf8ConstructionBudget budget)
+    {
+        budget.EnterDepth();
+        try
+        {
+            var first = pattern.AsSpan(alternatives.FirstOffset, alternatives.FirstLength);
+            var second = pattern.AsSpan()[(alternatives.FirstOffset + alternatives.FirstLength + 1)..^1];
+            var program = Utf8SliceLowerer.LowerSettledCapturedAlternatives(first, second, proofCompilation, budget);
+            var required = budget.AllocateArray<byte[]>(2, false);
+            var firstBytes = budget.EncodeUtf8(first, first.Length);
+            var secondBytes = budget.EncodeUtf8(second, second.Length);
+            // Only the required family is sorted. The program keeps source order.
+            if (first[0] < second[0])
+            {
+                required[0] = firstBytes;
+                required[1] = secondBytes;
+            }
+            else
+            {
+                required[0] = secondBytes;
+                required[1] = firstBytes;
+            }
+            var searchPlan = Utf8SearchPlan.Prepare(new Utf8SearchFacts
+            {
+                RequiredPrefilterAlternateLiteralsUtf8 = required,
+                MinRequiredLength = 2 + Math.Min(first.Length, second.Length),
+            }, program, budget);
+            return Utf8PreparedRegex.Create(new(false, true, HasUnboundedRepeat: true), NativeExecutionKind.FallbackRegex,
+                program, searchPlan, null, default, budget);
+        }
+        finally { budget.LeaveDepth(); }
+    }
+
     internal static Utf8PreparedRegex PrepareSettledDecimalChain(Utf8OwnedTreeParser.SettledDecimalChain root,
         Utf8BoundedProgramEmitter.Compilation proofCompilation, Utf8ConstructionBudget budget)
     {
