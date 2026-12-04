@@ -706,11 +706,18 @@ internal sealed class Utf8SliceProgram
         var tail = prepareFinalAscii || prepareTerminalRepeat
             ? FindLastBeforeCaptureEnds(instructions.AsSpan(0, instructions.Length - 1)) : -1;
         var absoluteEnd = tail >= 0 && IsAbsoluteEndConstraint(instructions[tail]);
+        var decimalChain = false;
         if (prepareTerminalRepeat && tail >= 0)
         {
             var wordBoundary = instructions[tail] is
                 { Kind: Utf8SliceInstructionKind.Boundary, A: 1, B: (int)Utf8SliceWordKind.Unicode, C: 0 };
-            if (absoluteEnd || wordBoundary)
+            if (wordBoundary && isRoot && groupCount == 0 && !ignoreCase && !budget.HasActiveCheckpoint &&
+                GetBoundedDecimalChainRewinds(instructions, tail, repeatCount) is > 0 and var decimalRewinds)
+            {
+                decimalChain = true;
+                TerminalRepeatsWithoutRewind = (decimalRewinds, tail);
+            }
+            else if (absoluteEnd || wordBoundary)
                 TerminalRepeatsWithoutRewind = Utf8SliceRunner.FindTerminalRepeatsWithoutRewind(this, tail, wordBoundary, budget);
         }
         // An assertion executes at an edge chosen by its parent. It uses the
@@ -723,7 +730,16 @@ internal sealed class Utf8SliceProgram
             ? Utf8SliceTerminalRootKind.AsciiSuffixAlternatives
             : Utf8SliceRunner.ClassifyTerminalRoot(this);
         HasSingleCapturePerGroup = hasSingleCapturePerGroup;
-        if (!rightToLeft && !isNonBacktracking)
+        if (decimalChain)
+        {
+            // The first decimal class admits wide scalars, so publish its
+            // instruction position and the two already proved byte windows.
+            LeadingByteCandidate = (-1, 0, -1, 0, 2, false, false);
+            LeadingClassDelimiter = (instructions[5].A, 2, 5, 0, true);
+            LeadingRepeatLiteralWindow = ((int)instructions[1].RepeatMinimum, (int)instructions[1].RepeatMaximum, (byte)instructions[5].A);
+            FollowingDecimalLiteralWindow = ((int)instructions[6].RepeatMinimum, (int)instructions[6].RepeatMaximum, (byte)instructions[10].A);
+        }
+        else if (!rightToLeft && !isNonBacktracking)
         {
             var first = instructions[0];
             if (first is { Kind: Utf8SliceInstructionKind.Anchor, A: (int)Utf8SliceAnchorKind.Beginning })
@@ -796,7 +812,7 @@ internal sealed class Utf8SliceProgram
                     LeadingByteCandidate = Utf8SliceRunner.FindLeadingByteCandidate(this, budget);
             }
         }
-        if (!rightToLeft && !isNonBacktracking && !ignoreCase && !hasContiguousAnchor && repeatCount != 0 &&
+        if (!decimalChain && !rightToLeft && !isNonBacktracking && !ignoreCase && !hasContiguousAnchor && repeatCount != 0 &&
             instructions[0].Kind != Utf8SliceInstructionKind.Literal)
         {
             // The class/delimiter shape is independent of the subject and its
@@ -813,7 +829,7 @@ internal sealed class Utf8SliceProgram
         LeadingScalarIsDecimal = leadingIndex >= 0 && instructions[leadingIndex].IsDecimalDigitSet;
         if (HasCaptureFreeAsciiBranch && instructions[0].Kind == Utf8SliceInstructionKind.Fork)
             RequiredBranchLiteral = Utf8SliceRunner.PrepareRequiredBranchLiteral(this);
-        if (leadingIndex > 0 && repeatCount != 0)
+        if (!decimalChain && leadingIndex > 0 && repeatCount != 0)
         {
             budget.Checkpoint();
             LeadingRepeatLiteralWindow = Utf8SliceRunner.GetShortRepeatLiteralWindow(this, leadingIndex);
@@ -821,8 +837,11 @@ internal sealed class Utf8SliceProgram
         if (LeadingScalarIsDecimal && LeadingClassDelimiter is { Direct: true, LiteralIndex: >= 0 } delimiter &&
             instructions[0] is { Kind: Utf8SliceInstructionKind.Boundary, A: 1 } boundary)
         {
-            budget.Checkpoint();
-            FollowingDecimalLiteralWindow = Utf8SliceRunner.GetShortRepeatLiteralWindow(this, delimiter.LiteralIndex + 2);
+            if (!decimalChain)
+            {
+                budget.Checkpoint();
+                FollowingDecimalLiteralWindow = Utf8SliceRunner.GetShortRepeatLiteralWindow(this, delimiter.LiteralIndex + 2);
+            }
             if (FollowingDecimalLiteralWindow is { Min: > 0, Literal: var next } &&
                 !Utf8AsciiBytePredicates.IsDigit(next) && instructions[delimiter.LiteralIndex + 2].IsDecimalDigitSet)
             {
@@ -879,6 +898,34 @@ internal sealed class Utf8SliceProgram
                 _proofTier = budget.AllocateObject(minimumVisits, static visits => new ProofTier(visits));
             }
         }
+    }
+
+    private static ulong GetBoundedDecimalChainRewinds(ReadOnlySpan<Utf8SliceInstruction> code, int end, int repeats)
+    {
+        // A short positive decimal repeat occupies four instructions. Each
+        // internal repeat is followed by one exact nondigit separator, and the
+        // terminal repeat meets the Unicode word boundary proved by the caller.
+        if (repeats is < 3 or > 12 || end != 5 * repeats || code.Length != end + 2 ||
+            code[0] is not { Kind: Utf8SliceInstructionKind.Boundary, A: 1, B: (int)Utf8SliceWordKind.Unicode, C: 0 })
+            return 0;
+
+        ulong mask = 0;
+        for (var index = 1; index < end; index += 5)
+        {
+            if (code[index] is not { Kind: Utf8SliceInstructionKind.RepeatGreedy, HasSingleAtomBody: true,
+                    RepeatMinimum: > 0, RepeatMaximum: <= 3 } || !code[index + 1].IsDecimalDigitSet)
+                return 0;
+
+            if (index + 4 < end &&
+                (code[index + 4] is not { Kind: Utf8SliceInstructionKind.Literal, B: 0, A: >= 0 and < 128 } separator ||
+                 Utf8AsciiBytePredicates.IsDigit((byte)separator.A)))
+                return 0;
+
+            // Shortening exposes a decimal before its separator. In the last
+            // run it leaves two Unicode word scalars beside the boundary.
+            mask |= 1UL << (end - index);
+        }
+        return mask;
     }
 
     private static bool HasFoldedLeadingRepeat(ReadOnlySpan<Utf8SliceInstruction> instructions, byte[][] setMasks)
