@@ -78,7 +78,13 @@ internal static class Utf8OwnedRequiredLiterals
                 if (PreferScore(score, null, ref _score, ref _ascii)) _candidate = node;
                 return true;
             }
-            if (node.ChildCount != 0) return false;
+            if (node.ChildCount != 0)
+            {
+                // RequiredChildCount also stops at a zero-minimum repeat.
+                // Its body cannot contribute to or reset this selection.
+                return !budget.HasActiveCheckpoint &&
+                    node is { Kind: Utf8TreeNodeKind.Loop or Utf8TreeNodeKind.Lazyloop, M: 0 };
+            }
             if (node.Kind is Utf8TreeNodeKind.One or Utf8TreeNodeKind.Multi)
             {
                 if (node.MatchCaseInsensitive) return false;
