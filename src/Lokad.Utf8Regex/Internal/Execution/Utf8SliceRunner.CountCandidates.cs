@@ -681,10 +681,10 @@ internal static partial class Utf8SliceRunner
         return true;
     }
 
-    internal static bool TryCountShortAsciiWordSuffix(Utf8SliceProgram program, ReadOnlySpan<byte> input,
-        in Utf8SearchPlan search, out int count)
+    internal static bool TryCountShortWordSuffix(Utf8SliceProgram program, ReadOnlySpan<byte> input,
+        in Utf8SearchPlan search, ref Utf8SliceInvocation invocation, out Utf8SliceCountOutcome outcome)
     {
-        count = 0;
+        outcome = default;
         ref readonly var required = ref search.RequiredLiteralSearcher;
         if (program.RightToLeft || program.IsNonBacktracking || required.Kind != PreparedSearcherKind.ExactLiteral)
             return false;
@@ -703,11 +703,12 @@ internal static partial class Utf8SliceRunner
 
         foreach (var value in needle)
             if (!Utf8AsciiBytePredicates.IsWord(value)) return false;
-        if (!Ascii.IsValid(input)) return false;
+        var ascii = Ascii.IsValid(input);
+        var count = 0;
 
-        // A word-only suffix followed by a boundary ends its ASCII word run.
-        // One preceding word byte satisfies the repeat, and the run's first
-        // byte provides the leading boundary when the search starts at zero.
+        // A word-only suffix followed by a boundary ends its run. For ASCII,
+        // the run's first byte always provides the leading boundary. A Unicode
+        // join control breaks the repeat but still belongs to the boundary's word set.
         var lastStart = input.Length - needle.Length;
         for (var start = 1; start <= lastStart;)
         {
@@ -715,11 +716,27 @@ internal static partial class Utf8SliceRunner
             if (found < 0) break;
             start += found;
             var end = start + needle.Length;
-            if (Utf8AsciiBytePredicates.IsWord(input[start - 1]) &&
-                (end == input.Length || !Utf8AsciiBytePredicates.IsWord(input[end])))
-                count++;
+            if (ascii)
+            {
+                if (Utf8AsciiBytePredicates.IsWord(input[start - 1]) &&
+                    (end == input.Length || !Utf8AsciiBytePredicates.IsWord(input[end])))
+                    count++;
+            }
+            else if (Utf8ScalarWordBoundary.IsBoundary(input, end))
+            {
+                var first = start;
+                var breach = TryRewindCategoryRun(input, 0, Utf8SliceScalarClasses.WordCategories,
+                    program.ReadAsciiSetMask(code[2]), ref first, ref invocation);
+                if (breach != Utf8ExecutionLimitKind.None)
+                {
+                    outcome = new(0, breach);
+                    return true;
+                }
+                if (first != start && Utf8ScalarWordBoundary.IsBoundary(input, first)) count++;
+            }
             start++;
         }
+        outcome = new(count, Utf8ExecutionLimitKind.None);
         return true;
     }
 
@@ -1379,8 +1396,16 @@ internal static partial class Utf8SliceRunner
             if (!rejected)
             {
                 breach = TryNarrowDisjointRepeatPrefix(program, input, floor, screenedLiteral,
-                    prefix.DisjointEnd, ref invocation, out var start, out _, out rejected);
+                    prefix.DisjointEnd, ref invocation, out var start, out var lastRunStart, out rejected);
                 if (breach != Utf8ExecutionLimitKind.None) break;
+                if (!rejected && start < 0 && prefix.DisjointEnd == 8 &&
+                    GetCategoryBeforeExactWhitespace(program, program.Instructions[1], program.Instructions[5]) is > 0 and var categories)
+                {
+                    breach = TryRewindCategoryAndWhitespace(program, input, floor, screenedLiteral, 1, categories,
+                        ref invocation, ref lastRunStart, out start);
+                    if (breach != Utf8ExecutionLimitKind.None) break;
+                    rejected = start == lastRunStart || lastRunStart == screenedLiteral;
+                }
                 if (!rejected)
                 {
                     // The finder must revisit an unresolved hit at the original floor.
@@ -1438,12 +1463,8 @@ internal static partial class Utf8SliceRunner
             // Only exact whitespace followed by a nonspace delimiter can
             // rewind farther: subsequent hits stop at this one. The first
             // class is disjoint and has an exact mask on both scalar lanes.
-            if (!Utf8BytePosition.IsScalarBoundary(input, floor) ||
-                code[space + 1] is not { Kind: Utf8SliceInstructionKind.Hybrid, B: 0,
-                    C: 1 << (int)Utf8SliceShorthand.Space, D: 0 } whitespace ||
-                program.ReadAsciiSetMask(whitespace) is not { Low: Utf8AsciiBytePredicates.WhitespaceMask, High: 0 })
-                return Utf8ExecutionLimitKind.None;
-            categories = program.GetCompleteAsciiCategoryMask(code[prefix.LeadingClass]);
+            if (!Utf8BytePosition.IsScalarBoundary(input, floor)) return Utf8ExecutionLimitKind.None;
+            categories = GetCategoryBeforeExactWhitespace(program, code[prefix.LeadingClass], code[space + 1]);
             if (categories == 0) return Utf8ExecutionLimitKind.None;
         }
 
@@ -1453,21 +1474,10 @@ internal static partial class Utf8SliceRunner
         if (end < 0) return Utf8ExecutionLimitKind.None;
         if (earliest < 0)
         {
-            firstEnd = position;
-            breach = TryRewindClassWhitespace(program, input, floor, -1, 0, false, ref firstEnd, ref invocation);
+            breach = TryRewindCategoryAndWhitespace(program, input, floor, position, prefix.LeadingClass,
+                categories, ref invocation, ref firstEnd, out var start);
             if (breach != Utf8ExecutionLimitKind.None) return breach;
-            if (firstEnd == position)
-            {
-                rejected = true;
-                return Utf8ExecutionLimitKind.None;
-            }
-
-            var start = firstEnd;
-            var firstAtom = code[prefix.LeadingClass];
-            breach = TryRewindCategoryRun(input, floor, categories, program.ReadAsciiSetMask(firstAtom),
-                ref start, ref invocation);
-            if (breach != Utf8ExecutionLimitKind.None) return breach;
-            if (start == firstEnd)
+            if (start == firstEnd || firstEnd == position)
             {
                 rejected = true;
                 return Utf8ExecutionLimitKind.None;
@@ -1479,6 +1489,31 @@ internal static partial class Utf8SliceRunner
         acceptedEnd = end;
         provedPrefix = (space, firstEnd, position);
         return invocation.CheckInput();
+    }
+
+    private static uint GetCategoryBeforeExactWhitespace(Utf8SliceProgram program,
+        in Utf8SliceInstruction category, in Utf8SliceInstruction whitespace) =>
+        whitespace is { Kind: Utf8SliceInstructionKind.Hybrid, B: 0,
+            C: 1 << (int)Utf8SliceShorthand.Space, D: 0 } &&
+        program.ReadAsciiSetMask(whitespace) is { Low: Utf8AsciiBytePredicates.WhitespaceMask, High: 0 }
+            ? program.GetCompleteAsciiCategoryMask(category) : 0;
+
+    private static Utf8ExecutionLimitKind TryRewindCategoryAndWhitespace(Utf8SliceProgram program,
+        ReadOnlySpan<byte> input, int floor, int delimiter, int category, uint categories,
+        ref Utf8SliceInvocation invocation, ref int categoryEnd, out int start)
+    {
+        start = delimiter;
+        if (categoryEnd < 0)
+        {
+            categoryEnd = delimiter;
+            var breach = TryRewindClassWhitespace(program, input, floor, -1, 0, false, ref categoryEnd, ref invocation);
+            if (breach != Utf8ExecutionLimitKind.None || categoryEnd == delimiter) return breach;
+        }
+        // The bounded proof may already have reached the start of whitespace.
+        // Both rewind helpers keep the original floor and check every block.
+        start = categoryEnd;
+        return TryRewindCategoryRun(input, floor, categories, program.ReadAsciiSetMask(program.Instructions[category]),
+            ref start, ref invocation);
     }
 
     internal static (Utf8SearchAsciiSet Any, Utf8SearchAsciiSet Last, int DisjointEnd, bool Terminal)
@@ -2361,10 +2396,13 @@ internal static partial class Utf8SliceRunner
     internal static bool TryFindPreparedLiteralRange(Utf8SliceProgram program, ReadOnlySpan<byte> input,
         ref int position, in PreparedSubstringSearch search, ref int screenedLiteral, int continuation,
         ref Utf8SliceInvocation invocation, out Utf8SliceSearchOutcome outcome, byte[]? terminalSuffix = null,
-        bool capturedWindow = false, int optionalLiteralRun = 0)
+        bool allowCapturedWindow = false, int optionalLiteralRun = 0)
     {
         outcome = default;
         var classWindow = continuation != search.Length;
+        var capturedWindow = program.GroupCount != 0 && allowCapturedWindow && !program.ReadsCaptures &&
+            program.LeadingClassWindowProof is { CanFinishCapturedRuns: true, LiteralLength: var literalLength } &&
+            search.Length == literalLength && program.LeadingClassDelimiter.LiteralIndex + literalLength == continuation;
         // Eligible class windows can recover their full start from one
         // excluded delimiter. The adjacent-class proof is existence-only.
         if (!capturedWindow && (program.GroupCount != 0 ||

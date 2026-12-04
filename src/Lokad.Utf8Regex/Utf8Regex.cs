@@ -665,8 +665,11 @@ public sealed partial class Utf8Regex : IDisposable
         if (startByte == 0 && input.Length < 256 &&
             plan is { LeadingBoundary: Utf8BoundaryRequirement.Boundary, TrailingBoundary: Utf8BoundaryRequirement.Boundary } &&
             invocation.IsUnmetered && invocation.CheckpointHook is null &&
-            Utf8SliceRunner.TryCountShortAsciiWordSuffix(program, input, plan, out var wordCount))
-            return countedPrefix + wordCount;
+            Utf8SliceRunner.TryCountShortWordSuffix(program, input, plan, ref invocation, out var words))
+        {
+            if (words.Breach != Utf8ExecutionLimitKind.None) throw invocation.Budget.CreateResourceFailure();
+            return countedPrefix + words.Count;
+        }
 
         if (Utf8SliceRunner.CanScanShortOrderedClassFamily(program, input.Length, startByte, plan, ref invocation))
         {

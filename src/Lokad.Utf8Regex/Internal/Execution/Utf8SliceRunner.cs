@@ -487,7 +487,8 @@ internal static partial class Utf8SliceRunner
         if (requiredLiteralContinuation > 0 && !existenceOnly && !collectHistory &&
             TryFindPreparedLiteralRange(program, input, ref fromByte, candidatePlan.RequiredLiteralSearcher.LiteralSearch,
                 ref screenedLiteral, requiredLiteralContinuation, ref invocation, out var range,
-                requiredLiteralTerminalSuffix, optionalLiteralRun: requiredLiteralOptionalRun))
+                requiredLiteralTerminalSuffix, allowCapturedWindow: captureStarts.IsEmpty && captureEnds.IsEmpty,
+                optionalLiteralRun: requiredLiteralOptionalRun))
             return range;
         if (!existenceOnly && candidatePlan.HasTerminalRepeatPrefix && !collectHistory &&
             captureStarts.IsEmpty && captureEnds.IsEmpty &&

@@ -116,7 +116,7 @@ public sealed partial class Utf8Regex
             RequiredLiteralContinuation is > 0 and var continuation &&
             search.RequiredLiteralSearcher.LiteralSearch is var delimiter && delimiter.Length == window.LiteralLength &&
             Utf8SliceRunner.TryFindPreparedLiteralRange(program, subject, ref startOffsetInBytes, delimiter,
-                ref screenedLiteral, continuation, ref invocation, out var captured, capturedWindow: true))
+                ref screenedLiteral, continuation, ref invocation, out var captured, allowCapturedWindow: true))
         {
             if (captured.Breach != Utf8ExecutionLimitKind.None) throw invocation.Budget.CreateResourceFailure();
             if (!captured.Found)

@@ -13,6 +13,7 @@ public sealed class Utf8ClassPrefixCandidateTests
     [InlineData("ly fly flyly flyer fly_", 2)]
     [InlineData("ly_ly _ly 0ly fly", 4)]
     [InlineData("éfly\u200d fly\u200c\u2003fly \u0301fly", 2)]
+    [InlineData("flyé ély a\u200dfly \u200cély !\u0301ly", 2)]
     public void ShortWordSuffixCountKeepsBothUnicodeBoundaries(string text, int expected)
     {
         const string pattern = @"\b\w+ly\b";
@@ -27,6 +28,13 @@ public sealed class Utf8ClassPrefixCandidateTests
         cancellation.Cancel();
         Assert.Equal(cancellation.Token,
             Assert.Throws<OperationCanceledException>(() => regex.Count(input, cancellation.Token)).CancellationToken);
+    }
+
+    [Fact]
+    public void ShortWordSuffixCountTreatsSupplementaryLettersAsScalars()
+    {
+        using var tested = new Utf8Regex(@"\b\w+ly\b", RegexOptions.CultureInvariant);
+        Assert.Equal(2, tested.Count("𐐀ly😀 \u200d𐐀ly 𐐀ly𐐀 𐐀ly"u8));
     }
 
     [Fact]
@@ -50,6 +58,7 @@ public sealed class Utf8ClassPrefixCandidateTests
         Assert.True(bounded.IsMatch("clé: . clé: β42"u8, source.Token));
 
         using var regex = new Utf8Regex(pattern);
+        Assert.Equal(new Utf8CaptureRange(0, 8), regex.Match("foo: bar; baz: quux"u8));
         Assert.Equal(1, regex.Count(input, source.Token));
         Span<Utf8CaptureRange> slots = stackalloc Utf8CaptureRange[3];
         Assert.Equal(new Utf8CaptureRange(start, input.Length), regex.Match(input, 0, slots, source.Token));
@@ -562,8 +571,23 @@ public sealed class Utf8ClassPrefixCandidateTests
         Assert.True(regex.SearchPlan.HasTerminalRepeatPrefix);
         Assert.Equal(new Utf8CaptureRange(floor, end), regex.Match(input, floor, slots, token.Token));
         Assert.Equal(new Utf8CaptureRange(floor, end), slots[0]);
+        Assert.Equal(new Utf8CaptureRange(floor, end), regex.Match(input, floor, cancellationToken: token.Token));
         Assert.False(regex.Match(input, floor, slots, token.Token, endOffsetInBytes: end - 1).Success);
         Assert.False(slots[0].Success);
+    }
+
+    [Theory]
+    [InlineData(63)]
+    [InlineData(64)]
+    [InlineData(65)]
+    public void TerminalRepeatKeepsTheEarliestRangeAroundTheRewindLimit(int wordLength)
+    {
+        const string prefix = ": Holmes! - Holmes! ";
+        var first = new string('a', wordLength) + "z Holmes";
+        var input = Encoding.UTF8.GetBytes(prefix + first + "! Watson Holmes");
+        using var tested = new Utf8Regex(@"\w+\s+Holmes", RegexOptions.CultureInvariant);
+        Assert.Equal(new Utf8CaptureRange(prefix.Length, prefix.Length + first.Length), tested.Match(input));
+        Assert.Equal(2, tested.Count(input));
     }
 
     [Fact]
