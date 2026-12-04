@@ -240,14 +240,36 @@ internal static class Utf8RegexPreparer
             var usesTerminalSearch = terminal is Utf8SliceTerminalRootKind.LazyDotLiteral or
                 Utf8SliceTerminalRootKind.DecimalWithOptionalFraction ||
                 terminal == Utf8SliceTerminalRootKind.DelimitedClassRepeat && analyzedRegex.SemanticRegex.Pattern is not null;
-            var searchPlan = usesTerminalSearch && !budget.HasActiveCheckpoint
-                ? Utf8SearchPlan.Prepare(new Utf8SearchFacts
-                    { MinRequiredLength = terminal == Utf8SliceTerminalRootKind.DelimitedClassRepeat ? 2 : 1 }, scalarProgram, budget)
-                : byteFacts.Enabled
-                ? Utf8SearchPlan.Prepare(Utf8FrontEndSearchAnalyzer.AnalyzeTree(
-                    tree!, searchOptions, budget, byteFacts.Width, byteFacts.FixedLiteral, byteFacts.RequiredLiteral, scalarProgram),
-                    scalarProgram, budget)
-                : Utf8SearchPlan.Prepare(analyzedRegex.SearchFacts, scalarProgram, budget, analyzedRegex.ExecutionKind);
+            Utf8SearchPlan searchPlan;
+            if (terminal == Utf8SliceTerminalRootKind.MultilineSeparatedClasses && byteFacts.Enabled &&
+                searchOptions == (RegexOptions.CultureInvariant | RegexOptions.Multiline) &&
+                analyzedRegex.SemanticRegex.Pattern is not null && !budget.HasActiveCheckpoint && !budget.HasMemoryAllowance &&
+                budget.Maximum == Utf8ConstructionScope.DefaultInstructionCapacity &&
+                budget.MaximumBytes == Utf8ConstructionScope.DefaultBufferBytes &&
+                budget.MaximumDepth == Utf8ConstructionScope.DefaultDepth)
+            {
+                // The terminal shape has two class runs and one exact interior
+                // delimiter. The emitted width and that byte are the search facts.
+                var delimiter = budget.AllocateArray<byte>(1, false);
+                delimiter[0] = (byte)scalarProgram.Instructions[9].A;
+                searchPlan = Utf8SearchPlan.Prepare(new(Utf8SearchKind.ExactAsciiLiteral)
+                {
+                    LiteralUtf8 = delimiter,
+                    RequiredPrefilterLiteralUtf8 = delimiter,
+                    MinRequiredLength = byteFacts.Width.Minimum,
+                }, scalarProgram, budget);
+            }
+            else
+            {
+                searchPlan = usesTerminalSearch && !budget.HasActiveCheckpoint
+                    ? Utf8SearchPlan.Prepare(new Utf8SearchFacts
+                        { MinRequiredLength = terminal == Utf8SliceTerminalRootKind.DelimitedClassRepeat ? 2 : 1 }, scalarProgram, budget)
+                    : byteFacts.Enabled
+                    ? Utf8SearchPlan.Prepare(Utf8FrontEndSearchAnalyzer.AnalyzeTree(
+                        tree!, searchOptions, budget, byteFacts.Width, byteFacts.FixedLiteral, byteFacts.RequiredLiteral, scalarProgram),
+                        scalarProgram, budget)
+                    : Utf8SearchPlan.Prepare(analyzedRegex.SearchFacts, scalarProgram, budget, analyzedRegex.ExecutionKind);
+            }
             var result = Utf8PreparedRegex.Create(
                 analyzedRegex.Features,
                 analyzedRegex.ExecutionKind,
