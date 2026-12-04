@@ -949,12 +949,15 @@ internal static partial class Utf8SliceRunner
             repeat.A != suffixStart - 1 || !code[repeat.A].RepeatExitRejectsShorterEndpoints)
             return null;
         var literals = code.AsSpan(suffixStart, length);
-        foreach (var literal in literals)
-            if (literal is not { Kind: Utf8SliceInstructionKind.Literal, B: 0, A: >= 0 and < 128 })
+        Span<byte> staged = stackalloc byte[16];
+        for (var offset = 0; offset < literals.Length; offset++)
+        {
+            if (literals[offset] is not { Kind: Utf8SliceInstructionKind.Literal, B: 0, A: >= 0 and < 128 } literal)
                 return null;
+            staged[offset] = (byte)literal.A;
+        }
         var suffix = budget.AllocateArray<byte>(length, false);
-        for (var offset = 0; offset < suffix.Length; offset++)
-            suffix[offset] = (byte)literals[offset].A;
+        staged[..length].CopyTo(suffix);
         return suffix;
     }
 
