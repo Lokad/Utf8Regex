@@ -92,7 +92,8 @@ borrow an open regex; persistent cursors can retain admission after it closes.
 See the [resource contract](docs/SPEC.md#cancellation-deadlines-and-resource-limits)
 for failure, deadline and ownership details.
 
-See the [release notes](CHANGELOG.md) for published versions and 0.5.0 upgrades.
+See the release notes for upgrade instructions and published versions.
+[Upgrading from 0.5.0](CHANGELOG.md#upgrading-from-050) · [Release history](CHANGELOG.md)
 
 ## Runtime support
 

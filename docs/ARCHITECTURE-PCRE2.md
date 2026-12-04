@@ -3,8 +3,9 @@
 ## Compilation and ownership
 
 `Utf8Pcre2Regex` owns a compiled program and a bounded replacement-plan
-cache. Compilation admits pattern storage and work under the construction
-policy. The PCRE2 grammar validator runs before any shared scalar preparation.
+cache. Compilation admits construction storage and expansion under the
+construction policy and checks cancellation and deadlines at bounded intervals.
+The PCRE2 grammar validator runs before any shared scalar preparation.
 Supported literal patterns compile directly. Other patterns lower to the
 PCRE2 backtracking program. Construction derives candidate search, capture
 metadata and an optional program for the supported partial probes.

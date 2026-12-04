@@ -4,6 +4,8 @@ Managed, bounds-checked regex libraries for .NET 10 and .NET 11. Match UTF-8
 directly, using Unicode scalars and primary byte coordinates. No native regex
 binary or BCL matcher is used by the libraries.
 
+## Choose a profile
+
 | Package | Supported profile |
 |---|---|
 | Lokad.Utf8Regex | .NET-style grammar, captures/history, backreferences, assertions, RTL and a NonBacktracking subset |

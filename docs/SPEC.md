@@ -2,7 +2,7 @@
 
 `Lokad.Utf8Regex` matches Unicode scalars over UTF-8 on .NET 10 and 11.
 Its coordinates are byte offsets. [API snapshot](../tests/Lokad.Utf8Regex.Tests/PublicApi.Shipped.txt) ·
-[Release notes](../CHANGELOG.md) · [Upgrading](../CHANGELOG.md#upgrading)
+[Release notes](../CHANGELOG.md) · [Upgrading from 0.5.0](../CHANGELOG.md#upgrading-from-050)
 
 ## Matching and coordinates
 

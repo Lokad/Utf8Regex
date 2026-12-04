@@ -6,7 +6,7 @@
 positions or decode selected bytes when needed.
 
 See the [API snapshot](../tests/Lokad.Utf8Regex.PythonRe.Tests/PublicApi.Shipped.txt)
-for signatures and the [release notes](../CHANGELOG.md#upgrading) for upgrade guidance.
+for signatures and the [release notes](../CHANGELOG.md#upgrading-from-050) for upgrade guidance.
 
 ## Subject text contract
 

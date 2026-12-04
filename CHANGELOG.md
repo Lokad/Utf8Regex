@@ -1,18 +1,23 @@
 # Release notes
 
-## Unreleased
+## 0.6.0
+
+### Upgrading from 0.5.0
 
 - Remove `MaxWorkSteps` from execution and construction policies and
   `MatchLimit` from PCRE2's managed limits. Use a cancellation token for
   cooperative interruption. Timeouts, depth limits and storage admission
   remain available.
+- Core and PythonRe matching timeouts always leave
+  `RegexMatchTimeoutException.Input` empty to avoid copying the subject after
+  expiry. The exception still carries the pattern and timeout.
+
+### Fixes and performance
+
 - Fix Core's inline option handling for free-spacing groups and for
   case-sensitive suffixes after `(?-i)`.
 - Check deadlines during Core's anchored span enumeration with the default
   start offset, including before returning a hit or miss.
-- Core and PythonRe matching timeouts always leave
-  `RegexMatchTimeoutException.Input` empty to avoid copying the subject after
-  expiry. The exception still carries the pattern and timeout.
 - Speed up Core search and counting for terminal literal alternatives that
   share a repeated ASCII class, including suffixes that extend beyond the run.
 - Speed up short compiled `IsMatch` calls for absolute-start patterns.
