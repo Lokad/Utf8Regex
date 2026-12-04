@@ -24,6 +24,24 @@ public sealed class LokadCodeRouteGuardrailTests
         Assert.Equal(new Utf8CaptureRange(1, 2), regex.Match(input));
     }
 
+    [Theory]
+    [InlineData(RegexOptions.CultureInvariant)]
+    [InlineData(RegexOptions.CultureInvariant | RegexOptions.Compiled)]
+    public void DirectCommonPrefixFamilyUsesPreparedSearchUnlessCompiled(RegexOptions options)
+    {
+        using var regex = new Utf8Regex("leading(?:foo|bar)?end", options);
+        var shortInput = "é leadingfooend leadingbarend leadingend leadingsend"u8;
+
+        Assert.Equal(Utf8CompiledEngineKind.LiteralFamily, regex.Inspection.CompiledEngineKind);
+        Assert.Equal(RuntimeFeature.IsDynamicCodeSupported && (options & RegexOptions.Compiled) != 0,
+            regex.Inspection.HasEmittedLiteralFamily);
+        Assert.Equal(new Utf8CaptureRange(3, 16), regex.Match(shortInput));
+        Assert.True(regex.IsMatch(shortInput));
+        Assert.Equal(3, regex.Count(shortInput));
+        Assert.Equal(3, regex.Count(Encoding.UTF8.GetBytes(new string(' ', 4096) + Encoding.UTF8.GetString(shortInput))));
+        Assert.Equal(0, regex.Count("é leadingfo leadingsend leadingbar"u8));
+    }
+
     [Fact]
     public void TypeTokenFamilyStaysOnLiteralFamilyEngine()
     {

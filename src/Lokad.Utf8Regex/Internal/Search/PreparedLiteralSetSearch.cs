@@ -180,6 +180,17 @@ internal readonly partial struct PreparedLiteralSetSearch
         return false;
     }
 
+    internal int CountSingleBucketPrefix(ReadOnlySpan<byte> input)
+    {
+        var count = 0;
+        while (TryFindFirstMatchSingleBucketPrefix(input, SearchData, out var index, out var length, out _))
+        {
+            count++;
+            input = input[(index + length)..];
+        }
+        return count;
+    }
+
     internal static bool TryFindFirstMatchSingleBucketPrefix(
         ReadOnlySpan<byte> input,
         AsciiExactLiteralSearchData searchData,

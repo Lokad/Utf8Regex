@@ -18,24 +18,32 @@ internal sealed partial class Utf8LiteralCompiledEngineRuntime
         CompositeTrailingLiteralSearch? CompositeSearch);
 
     internal static Utf8LiteralCompiledEngineRuntime Create(Utf8CompiledEngineKind compiledEngineKind,
-        Utf8PreparedRegex regexPlan, bool usesRightToLeft)
+        Utf8PreparedRegex regexPlan, RegexOptions options)
     {
         using var scope = Utf8ConstructionScope.Enter();
         var budget = scope.Budget;
+        var usesRightToLeft = (options & RegexOptions.RightToLeft) != 0;
         budget.EnterDepth();
         try
         {
             if (compiledEngineKind is not (Utf8CompiledEngineKind.ExactLiteral or Utf8CompiledEngineKind.LiteralFamily))
                 throw new ArgumentOutOfRangeException(nameof(compiledEngineKind), "Only literal engines have a separate runtime.");
-            var search = regexPlan.SearchPlan.SearchOperation;
+            ref readonly var plan = ref regexPlan.SearchPlan;
+            var search = plan.SearchOperation;
             var hasSmallAsciiFamily = TryCreateSmallAsciiLiteralFamily(regexPlan, usesRightToLeft, out var small, out var firstBytes);
+            // Ordinary direct families can verify their common prefix using
+            // the prepared searcher. Reserve eager emission for Compiled or
+            // a confirmation-aware family.
+            var usesPreparedPrefix = (options & RegexOptions.Compiled) == 0 &&
+                search.Kind == Utf8SearchOperationKind.DirectSearch &&
+                plan.AlternateLiteralSearch.Strategy == PreparedLiteralSetStrategy.SingleBucketPrefix;
             // The distinct-head ASCII route handles Count, IsMatch and Match
             // before any emitted delegate. Boundary families keep their emitter.
             // Emitted buffers and final managed copies retain their independent
             // construction admission; opaque CLR/JIT metadata stays excluded.
-            var emitted = !hasSmallAsciiFamily && compiledEngineKind == Utf8CompiledEngineKind.LiteralFamily &&
+            var emitted = !hasSmallAsciiFamily && !usesPreparedPrefix && compiledEngineKind == Utf8CompiledEngineKind.LiteralFamily &&
                 search.Kind != Utf8SearchOperationKind.HybridSearch &&
-                Utf8EmittedLiteralFamilyCounter.TryCreate(regexPlan.SearchPlan, search, out var counter)
+                Utf8EmittedLiteralFamilyCounter.TryCreate(plan, search, out var counter)
                 ? counter : null;
             _ = TryCreateLeadingUtf8SegmentLiteralFamily(regexPlan, usesRightToLeft, out var prefilter, out var automaton);
             var threeByteFamily = !prefilter.HasValue && HasThreeByteLiteralFamily(regexPlan, usesRightToLeft, budget);

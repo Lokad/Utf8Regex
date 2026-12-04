@@ -567,6 +567,14 @@ internal sealed partial class Utf8LiteralCompiledEngineRuntime
                 return _emittedLiteralFamilyCounter.Count(input);
             }
 
+            ref readonly var exact = ref _regexPlan.SearchPlan.AlternateLiteralSearch;
+            if (_search.Kind == Utf8SearchOperationKind.DirectSearch &&
+                exact.Strategy == PreparedLiteralSetStrategy.SingleBucketPrefix)
+            {
+                Utf8SearchDiagnosticsSession.Current?.MarkExecutionRoute(Utf8ExecutionRoute.LiteralFamilyPreparedNonOverlapping);
+                return exact.CountSingleBucketPrefix(input);
+            }
+
             return Utf8BackendInstructionExecutor.CountLiteralFamily(_regexPlan.SearchPlan, _search, input, budget);
         }
 

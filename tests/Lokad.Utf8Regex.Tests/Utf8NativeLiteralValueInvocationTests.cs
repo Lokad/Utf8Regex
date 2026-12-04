@@ -163,7 +163,8 @@ public sealed class Utf8NativeLiteralValueInvocationTests
     {
         var regex = new Utf8Regex("target", options: RegexOptions.CultureInvariant);
         var plan = regex.Inspection.PreparedRegex;
-        var runtime = Utf8LiteralCompiledEngineRuntime.Create(Utf8CompiledEngineSelector.Select(plan), plan, reverse);
+        var runtime = Utf8LiteralCompiledEngineRuntime.Create(Utf8CompiledEngineSelector.Select(plan), plan,
+            reverse ? RegexOptions.RightToLeft : RegexOptions.None);
         var deadline = Utf8ExecutionDeadline.Start(TimeSpan.FromMilliseconds(1));
         // TickCount64 can stay unchanged during a 10 ms sleep on Windows.
         // Establish expiration rather than assuming a sleep crosses a tick.

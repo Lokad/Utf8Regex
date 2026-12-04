@@ -34,7 +34,7 @@ public sealed partial class Utf8Regex
             // The scalar program owns any compiled anchored verifier. Fixed
             // numeric policies can use it without a separate literal runtime.
             var runtime = prepareRuntime && kind != Utf8CompiledEngineKind.FallbackRegex && !packedBoundaryOnly
-                ? Utf8LiteralCompiledEngineRuntime.Create(kind, prepared, (options & RegexOptions.RightToLeft) != 0) : null;
+                ? Utf8LiteralCompiledEngineRuntime.Create(kind, prepared, options) : null;
             var captures = prepared.SemanticRegex.CaptureCatalog ??
                 throw new InvalidOperationException("Owned preparation must produce capture metadata.");
             budget.Checkpoint();

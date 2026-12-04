@@ -15,7 +15,8 @@ public sealed class Utf8LiteralRuntimeAdmissionTests
     private static object? Field(object instance, string name) => instance.GetType()
         .GetField(name, BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(instance);
     private static Utf8LiteralCompiledEngineRuntime Create(Utf8PreparedRegex plan, bool reverse) =>
-        Utf8LiteralCompiledEngineRuntime.Create(Utf8CompiledEngineSelector.Select(plan), plan, reverse);
+        Utf8LiteralCompiledEngineRuntime.Create(Utf8CompiledEngineSelector.Select(plan), plan,
+            reverse ? RegexOptions.RightToLeft : RegexOptions.None);
     private static readonly string[] Patterns = ["abc", "café", "", "foo|bar", "zoo|apple|cat", "a|z", "ab|ac",
         "aaaaa|bbbbb|ccccc", "abc|def|ghi|jkl", "中文词|日本人|韩国人", "中文|日本", "中|日", "😀|😃", "éé|öü",
         "foo(?=bar)", "中(?=文)", @"\b(?:foo|bar)\b", "foo|foobar", "a0x|a1y|b0x|b1y"];
