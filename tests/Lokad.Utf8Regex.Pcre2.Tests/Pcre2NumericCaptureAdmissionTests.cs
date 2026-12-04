@@ -1,5 +1,6 @@
 using System.Text;
 using System.Text.RegularExpressions;
+using Lokad.Utf8Regex.Internal.FrontEnd;
 using Lokad.Utf8Regex.Pcre2;
 
 namespace Lokad.Utf8Regex.Pcre2.Tests;
@@ -83,7 +84,7 @@ public sealed class Pcre2NumericCaptureAdmissionTests
     public void LiteralBodiesMatchWithoutDeclaringCapturesOrHidingFollowingDefinitions(string pattern)
     {
         // Both formerly unserved bodies now execute in the owned profile.
-        Pcre2CaptureNameValidator.Validate(pattern, Pcre2CompileOptions.None, Pcre2NewlineConvention.Lf);
+        Pcre2CaptureNameValidator.Validate(new Utf8ConstructionPattern(pattern), Pcre2CompileOptions.None, Pcre2NewlineConvention.Lf);
         var match2Regex = new Utf8Pcre2Regex(pattern);
         ReadOnlySpan<byte> match2Input = "a"u8;
         var match2Captures = new Utf8Pcre2CaptureRange[match2Regex.CaptureGroupCount + 1];
@@ -106,9 +107,11 @@ public sealed class Pcre2NumericCaptureAdmissionTests
     public void NameAdmissionObservesTheConfiguredExtendedCommentNewline(Pcre2NewlineConvention newline, char separator)
     {
         var breakText = newline == Pcre2NewlineConvention.Crlf ? "\r\n" : separator.ToString();
-        Pcre2CaptureNameValidator.Validate("# (?<100>a)" + breakText + "a", Pcre2CompileOptions.Extended, newline);
+        Pcre2CaptureNameValidator.Validate(new Utf8ConstructionPattern("# (?<100>a)" + breakText + "a"),
+            Pcre2CompileOptions.Extended, newline);
         var exception = Assert.Throws<Pcre2CompileException>(() =>
-            Pcre2CaptureNameValidator.Validate("# comment" + breakText + "(?<100>a)", Pcre2CompileOptions.Extended, newline));
+            Pcre2CaptureNameValidator.Validate(new Utf8ConstructionPattern("# comment" + breakText + "(?<100>a)"),
+                Pcre2CompileOptions.Extended, newline));
         Assert.Equal(Pcre2ErrorKind.InvalidAfterParensQuery, exception.ErrorKind);
     }
 

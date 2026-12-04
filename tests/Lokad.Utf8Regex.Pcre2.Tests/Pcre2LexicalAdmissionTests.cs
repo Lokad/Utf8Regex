@@ -1,5 +1,6 @@
 using Lokad.Utf8Regex.Internal;
 using Lokad.Utf8Regex.Internal.Execution;
+using Lokad.Utf8Regex.Internal.FrontEnd;
 
 namespace Lokad.Utf8Regex.Pcre2.Tests;
 
@@ -93,8 +94,8 @@ public sealed class Pcre2LexicalAdmissionTests
     {
         switch (entry)
         {
-            case 1: Pcre2CaptureNameValidator.Validate(pattern, default, default); break;
-            default: Pcre2CompileValidator.ValidatePattern(pattern, default, default); break;
+            case 1: Pcre2CaptureNameValidator.Validate(new Utf8ConstructionPattern(pattern), default, default); break;
+            default: Pcre2CompileValidator.ValidatePattern(new Utf8ConstructionPattern(pattern), default, default); break;
         }
     }
 }

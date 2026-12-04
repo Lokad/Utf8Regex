@@ -1,5 +1,6 @@
 using Lokad.Utf8Regex.Internal;
 using Lokad.Utf8Regex.Internal.Execution;
+using Lokad.Utf8Regex.Internal.FrontEnd;
 using Lokad.Utf8Regex.Pcre2;
 
 namespace Lokad.Utf8Regex.Pcre2.Tests;
@@ -40,9 +41,10 @@ public sealed class Pcre2ValidationInterruptionTests
             : "[[:" + new string('a', length) + ":]]";
         // Qualify lexical admission alone; these bodies need not be served by
         // every compiler. A MARK argument is text, not a numeric definition.
-        Pcre2CaptureNameValidator.Validate(literal, Pcre2CompileOptions.None, Pcre2NewlineConvention.Lf);
+        Pcre2CaptureNameValidator.Validate(new Utf8ConstructionPattern(literal), Pcre2CompileOptions.None, Pcre2NewlineConvention.Lf);
         var failure = Assert.Throws<Pcre2CompileException>(() =>
-            Pcre2CaptureNameValidator.Validate(literal + "(?<100>b)", Pcre2CompileOptions.None, Pcre2NewlineConvention.Lf));
+            Pcre2CaptureNameValidator.Validate(new Utf8ConstructionPattern(literal + "(?<100>b)"),
+                Pcre2CompileOptions.None, Pcre2NewlineConvention.Lf));
         Assert.Equal(Pcre2ErrorKind.InvalidAfterParensQuery, failure.ErrorKind);
     }
 
@@ -52,7 +54,7 @@ public sealed class Pcre2ValidationInterruptionTests
     {
         using var owner = Utf8ConstructionScope.Enter();
         var failure = Assert.Throws<Pcre2CompileException>(() =>
-            Pcre2CaptureNameValidator.Validate("(*MARK:" + new string('a', length) + "(?<100>a)",
+            Pcre2CaptureNameValidator.Validate(new Utf8ConstructionPattern("(*MARK:" + new string('a', length) + "(?<100>a)"),
                 Pcre2CompileOptions.None, Pcre2NewlineConvention.Lf));
         Assert.Equal(Pcre2ErrorKind.InvalidAfterParensQuery, failure.ErrorKind);
         Assert.Contains("255 UTF-8 bytes", failure.Message);
@@ -105,8 +107,8 @@ public sealed class Pcre2ValidationInterruptionTests
     {
         switch (entry)
         {
-            case 1: Pcre2CaptureNameValidator.Validate(pattern, Pcre2CompileOptions.None, Pcre2NewlineConvention.Lf); break;
-            default: Pcre2CompileValidator.ValidatePattern(pattern, Pcre2CompileOptions.None, default); break;
+            case 1: Pcre2CaptureNameValidator.Validate(new Utf8ConstructionPattern(pattern), Pcre2CompileOptions.None, Pcre2NewlineConvention.Lf); break;
+            default: Pcre2CompileValidator.ValidatePattern(new Utf8ConstructionPattern(pattern), Pcre2CompileOptions.None, default); break;
         }
     }
 }

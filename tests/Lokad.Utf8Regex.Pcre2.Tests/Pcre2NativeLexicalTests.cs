@@ -116,7 +116,7 @@ public sealed class Pcre2NativeLexicalTests
         try
         {
             if (native) Pcre2CompileValidator.ValidatePattern(new Utf8ConstructionPattern(Encoding.UTF8.GetBytes(text)), options, new() { Newline = newline });
-            else Pcre2CompileValidator.ValidatePattern(text, options, new() { Newline = newline });
+            else Pcre2CompileValidator.ValidatePattern(new Utf8ConstructionPattern(text), options, new() { Newline = newline });
             return null;
         }
         catch (Pcre2CompileException failure) { return failure.ErrorKind; }

@@ -1,4 +1,5 @@
 using System.Text;
+using Lokad.Utf8Regex.Internal.FrontEnd;
 
 namespace Lokad.Utf8Regex.Pcre2.Tests;
 
@@ -60,7 +61,7 @@ public sealed class Pcre2ExtendedCommentAdmissionTests
     public void ResetDirectiveKeepsLexicalAndExecutionMode()
     {
         const string pattern = "(?^:a#b)";
-        Pcre2CompileValidator.ValidatePattern(pattern, Pcre2CompileOptions.Extended, default);
+        Pcre2CompileValidator.ValidatePattern(new Utf8ConstructionPattern(pattern), Pcre2CompileOptions.Extended, default);
         Assert.True(new Utf8Pcre2Regex(pattern, options: Pcre2CompileOptions.Extended).IsMatch("a#b"u8));
     }
 

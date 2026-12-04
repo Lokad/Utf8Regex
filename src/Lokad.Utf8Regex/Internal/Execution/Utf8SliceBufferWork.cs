@@ -41,13 +41,6 @@ internal static class Utf8SliceBufferWork
     internal static void Copy(ReadOnlySpan<byte> source, Span<byte> destination, ref Utf8SliceInvocation invocation)
         => Utf8InvocationOutput.Copy(source, destination, new Utf8InvocationBufferControl(ref invocation));
 
-    internal static int Utf16BlockLength(ReadOnlySpan<char> remaining)
-    {
-        var count = Math.Min(2048, remaining.Length);
-        if (count < remaining.Length && char.IsHighSurrogate(remaining[count - 1]) && char.IsLowSurrogate(remaining[count])) count--;
-        return count;
-    }
-
     // Fragments may be malformed before the completed byte stream is assembled.
     // Validate only that stream, in bounded blocks, retaining absolute error offsets.
     internal static void ValidateUtf8(ReadOnlySpan<byte> bytes, ref Utf8SliceInvocation invocation)

@@ -9,9 +9,6 @@ internal static class Pcre2CaptureNameValidator
     // Admit declarations before backend selection. A declining optimization or
     // UTF-16 metadata path must not loosen the selected UTF-8 name limits or
     // admit explicit numeric definitions. Names alias ordinary capture slots.
-    internal static void Validate(string pattern, Pcre2CompileOptions options, Pcre2NewlineConvention newline)
-        => Validate(new Utf8ConstructionPattern(pattern), options, newline);
-
     internal static void Validate(Utf8ConstructionPattern pattern, Pcre2CompileOptions options, Pcre2NewlineConvention newline)
     {
         using var construction = Utf8ConstructionScope.Enter();

@@ -6,9 +6,6 @@ using Lokad.Utf8Regex.Internal.Execution;
 
 namespace Lokad.Utf8Regex.Tests;
 
-// R02b reusable output storage: the ledger-charged writer round-trips text,
-// grows with overlap admission, fail-closes on finite heaps keeping the old
-// buffer, and balances to zero on every path.
 public sealed class Utf8SliceOutputWriterTests
 {
     [UnsafeAccessor(UnsafeAccessorKind.Field, Name = "_buffer")]
@@ -27,9 +24,9 @@ public sealed class Utf8SliceOutputWriterTests
         var invocation = Invoke(0, 0);
         Assert.True(Utf8SliceOutputWriter.Rent(16, ref invocation, out var writer));
         Assert.True(writer.Append("ab"u8, ref invocation));
-        Assert.True(writer.AppendUtf16("caf\u00E9\U0001F600Z".AsSpan(), ref invocation));
+        Assert.True(writer.Append("café😀Z"u8, ref invocation));
         Assert.True(writer.TryToArrayAndRelease(ref invocation, out var result));
-        Assert.Equal("abcaf\u00E9\U0001F600Z", Encoding.UTF8.GetString(result));
+        Assert.Equal("abcafé😀Z"u8.ToArray(), result);
         Assert.Equal(0UL, invocation.Ledger.ReservedBytes);
     }
 
@@ -41,7 +38,7 @@ public sealed class Utf8SliceOutputWriterTests
         var payload = new byte[100];
         Array.Fill(payload, (byte)120);
         Assert.True(writer.Append(payload, ref invocation));
-        Assert.True(writer.AppendUtf16("yz".AsSpan(), ref invocation));
+        Assert.True(writer.Append("yz"u8, ref invocation));
         Assert.Equal(102, writer.Length);
         Assert.True(writer.TryToArrayAndRelease(ref invocation, out var result));
         Assert.Equal(102, result.Length);
@@ -83,7 +80,6 @@ public sealed class Utf8SliceOutputWriterTests
         var invocation = Invoke(0, 0);
         Assert.True(Utf8SliceOutputWriter.Rent(0, ref invocation, out var writer));
         Assert.True(writer.Append(ReadOnlySpan<byte>.Empty, ref invocation));
-        Assert.True(writer.AppendUtf16(ReadOnlySpan<char>.Empty, ref invocation));
         Assert.Equal(0, writer.Length);
         Assert.True(writer.TryToArrayAndRelease(ref invocation, out var result));
         Assert.Empty(result);
@@ -103,11 +99,10 @@ public sealed class Utf8SliceOutputWriterTests
     }
 
     [Fact]
-    public void TextEncodingPreservesContentAcrossCapacityAndBlockBoundaries()
+    public void AppendingBytesPreservesContentAcrossCapacityAndBlockBoundaries()
     {
-        foreach (var text in new[] { "", "word", "é😀中", new string((char)0xd800, 1),
-            new string((char)0xdc00, 1), new string('€', 19), new string('€', 20),
-            new string('x', 2048), new string('x', 2049), new string('x', 2047) + "😀" })
+        foreach (var text in new[] { "", "é😀中", new string('x', 4095),
+            new string('x', 4096), new string('x', 4097), new string('x', 4095) + "😀" })
         foreach (var capacity in new[] { 64, 8192 })
         {
             var invocation = Invoke(64, 1 << 20);
@@ -115,26 +110,12 @@ public sealed class Utf8SliceOutputWriterTests
             try
             {
                 Assert.True(writer.Append("seed:"u8, ref invocation));
-                Assert.True(writer.AppendUtf16(text, ref invocation));
+                Assert.True(writer.Append(Encoding.UTF8.GetBytes(text), ref invocation));
                 Assert.True(writer.Append(":tail"u8, ref invocation));
                 Assert.Equal(Encoding.UTF8.GetBytes("seed:" + text + ":tail"), writer.WrittenBytes.ToArray());
             }
             finally { writer.Release(ref invocation); }
             Assert.Equal(0UL, invocation.Ledger.ReservedBytes);
         }
-    }
-
-    [Fact]
-    public void EveryShortEncodingWorkCutoffKeepsThePriorLogicalOutput()
-    {
-        using var checkpointObservation = global::Lokad.Utf8Regex.Internal.Diagnostics.Utf8SearchDiagnosticsSession.Start();
-        var measured = Invoke(64, 1 << 20);
-        Assert.True(Utf8SliceOutputWriter.Rent(64, ref measured, out var baseline));
-        Assert.True(baseline.Append("seed:"u8, ref measured));
-        var seed = measured.Budget.DiagnosticCheckpoints;
-        Assert.True(baseline.AppendUtf16("é😀", ref measured));
-        var work = measured.Budget.DiagnosticCheckpoints - seed;
-        baseline.Release(ref measured);
-        Assert.True(work > 0);
     }
 }

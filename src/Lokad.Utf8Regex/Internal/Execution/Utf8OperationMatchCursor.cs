@@ -34,7 +34,6 @@ internal ref partial struct Utf8OperationMatchCursor
 
     internal bool IsRightToLeft => _sliceProgram is { RightToLeft: true } ||
         _mode is EnumeratorMode.RtlExactAsciiLiteral or EnumeratorMode.RtlExactUtf8Literal or EnumeratorMode.RtlAsciiLiteralIgnoreCase;
-    internal int DebugConsumed => _consumed;
 
     private bool _hasAnchoredLiteralInvocation;
     private readonly EnumeratorMode _mode;

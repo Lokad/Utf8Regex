@@ -7,9 +7,6 @@ internal static class Pcre2CompileValidator
 {
     // Call only between pattern items, outside classes, quoted text and escapes.
     // A comment ends at the first ')'; it contributes no atom or capture slot.
-    internal static bool TrySkipParenthesizedComment(string pattern, ref int offset)
-        => TrySkipParenthesizedComment(new Utf8ConstructionPattern(pattern), ref offset);
-
     internal static bool TrySkipParenthesizedComment(Utf8ConstructionPattern pattern, ref int offset)
     {
         if (!pattern.StartsWithAscii(offset, "(?#")) return false;
@@ -73,9 +70,6 @@ internal static class Pcre2CompileValidator
     }
 
     // Pattern-dependent scans stay behind strict validation/construction admission.
-    internal static void ValidatePattern(string pattern, Pcre2CompileOptions options, Utf8Pcre2CompileSettings compileSettings)
-        => ValidatePattern(new Utf8ConstructionPattern(pattern), options, compileSettings);
-
     internal static void ValidatePattern(Utf8ConstructionPattern pattern, Pcre2CompileOptions options, Utf8Pcre2CompileSettings compileSettings)
     {
         using var construction = Utf8ConstructionScope.Enter();
