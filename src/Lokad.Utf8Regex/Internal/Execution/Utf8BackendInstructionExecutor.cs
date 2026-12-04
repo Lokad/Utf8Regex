@@ -54,15 +54,19 @@ internal static class Utf8BackendInstructionExecutor
         match = default;
         found = false;
         var pendingState = state;
-        if (invocation.IsUnmetered && invocation.CheckpointHook is null)
+        var packed = plan.PackedBoundaryVerifier is not null;
+        if (!packed && invocation.IsUnmetered && invocation.CheckpointHook is null)
         {
             found = TryFindNextLiteralFamilyMatch(plan, program, input, ref pendingState,
                 invocation.Budget.Deadline, out match);
         }
         else
         {
-            var breach = Utf8SearchExecutor.TryFindLiteralFamily(plan, input, state.NextStart,
-                input.Length, false, ref invocation, out match, out found);
+            var breach = packed
+                ? Utf8SearchExecutor.TryFindNativeLiteralMatch(plan, input, state.NextStart,
+                    input.Length, false, ref invocation, out match, out found)
+                : Utf8SearchExecutor.TryFindLiteralFamily(plan, input, state.NextStart,
+                    input.Length, false, ref invocation, out match, out found);
             if (breach != Utf8ExecutionLimitKind.None) return breach;
             var next = found ? match.Index + match.Length : input.Length;
             pendingState = new PreparedMultiLiteralScanState(next, next, 0);

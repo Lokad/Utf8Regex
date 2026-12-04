@@ -41,6 +41,8 @@ internal static partial class Utf8SearchExecutor
             firstByteSearch = foldedSearch.FirstByteSearch;
         else if (!folded && exactSearch.SearchData.ShortestLength is > 0 and < int.MaxValue)
             firstByteSearch = exactSearch.SearchData.FirstByteSearch;
+        else if (plan.PackedBoundaryVerifier is { } packed)
+            firstByteSearch = packed.ExactFamilyFacts.FirstBytes;
         return TryFindLiteralFamilyCore(plan.AlternateLiteralsUtf8 ?? [], folded, true,
             firstByteSearch, plan.LeadingBoundary, plan.TrailingBoundary, plan.TrailingLiteralUtf8,
             input, start, end, reverse, ref invocation, out match, out found);

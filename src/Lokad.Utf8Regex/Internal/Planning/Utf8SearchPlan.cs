@@ -53,6 +53,11 @@ internal readonly struct Utf8SearchPlan
         {
             BoundaryFamilyCounter = Utf8PackedNibbleLiteralFamilyCountStrategy.CreateBoundaryCounter(boundaryLiterals, budget);
         }
+        // A complete forward group-zero family can confirm its own scalar
+        // boundaries and branch priority through the shared invocation.
+        var packedBoundaryOnly = BoundaryFamilyCounter is not null && executionKind == NativeExecutionKind.ExactUtf8Literals &&
+            scalarProgram is { RightToLeft: false, IsNonBacktracking: false, GroupCount: 0, IgnoreCase: false,
+                HasContiguousAnchor: false, SawLookaround: false, CanMatchEmpty: false, HasConditionalTest: false };
         PreparedSearcher = kind switch
         {
             Utf8SearchKind.ExactAsciiLiteral or Utf8SearchKind.FixedDistanceAsciiLiteral when literalSearch is { } exact
@@ -60,13 +65,13 @@ internal readonly struct Utf8SearchPlan
             Utf8SearchKind.AsciiFoldedByteLiteral when literalSearch is { } folded
                 => new PreparedSearcher(folded, ignoreCase: true),
             Utf8SearchKind.ExactAsciiLiterals or Utf8SearchKind.ExactUtf8Literals or Utf8SearchKind.AsciiFoldedByteLiterals
-                when alternateLiteralsUtf8 is { } family
+                when !packedBoundaryOnly && alternateLiteralsUtf8 is { } family
                 => CreateFamilySearcher(kind, family, executionKind == NativeExecutionKind.ExactUtf8Literals
                     ? BoundaryFamilyCounter : null, budget),
             _ => default,
         };
         ref readonly var multiLiteralSearch = ref PreparedSearcher.MultiLiteralSearch;
-        if (kind is Utf8SearchKind.ExactAsciiLiterals or Utf8SearchKind.ExactUtf8Literals &&
+        if (!packedBoundaryOnly && kind is (Utf8SearchKind.ExactAsciiLiterals or Utf8SearchKind.ExactUtf8Literals) &&
             alternateLiteralsUtf8 is { Length: > 1 } &&
             (leadingBoundary != Utf8BoundaryRequirement.None ||
              trailingBoundary != Utf8BoundaryRequirement.None ||
@@ -74,7 +79,8 @@ internal readonly struct Utf8SearchPlan
         {
             AlternateLiteralOverlap = AsciiSearch.GetLiteralOverlap(alternateLiteralsUtf8, multiLiteralSearch.ExactSearch.SearchData, budget);
         }
-        PortfolioKind = DeterminePortfolioKind(kind, PreparedSearcher.Kind, multiLiteralSearch.Kind);
+        PortfolioKind = packedBoundaryOnly ? Utf8SearchPortfolioKind.ExactDirectFamily
+            : DeterminePortfolioKind(kind, PreparedSearcher.Kind, multiLiteralSearch.Kind);
         // A short exact prefilter can share the same prepared needle as
         // candidate discovery. The runner can then reuse its first occurrence.
         _prefilterSharesCandidate = PreparedSearcher.Kind == PreparedSearcherKind.ExactLiteral &&
@@ -145,6 +151,8 @@ internal readonly struct Utf8SearchPlan
     public byte[][]? AlternateLiteralsUtf8 { get; }
 
     internal Utf8PackedNibbleLiteralFamilyCountStrategy? BoundaryFamilyCounter { get; }
+    internal Utf8PackedNibbleLiteralFamilyCountStrategy? PackedBoundaryVerifier =>
+        PreparedSearcher.HasValue ? null : BoundaryFamilyCounter;
 
     [UnscopedRef]
     public ref readonly PreparedLiteralSetSearch AlternateLiteralSearch => ref MultiLiteralSearch.ExactSearch;
@@ -204,7 +212,7 @@ internal readonly struct Utf8SearchPlan
 
     public bool HasLiteral => LiteralUtf8 is { Length: > 0 };
 
-    public bool HasPreparedSearcher => PreparedSearcher.HasValue;
+    public bool HasPreparedSearcher => PreparedSearcher.HasValue || PackedBoundaryVerifier is not null;
 
 
     public bool HasAlternateLiterals => AlternateLiteralsUtf8 is { Length: > 0 };
