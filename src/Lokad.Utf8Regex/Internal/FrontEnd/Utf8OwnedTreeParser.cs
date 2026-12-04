@@ -41,12 +41,13 @@ internal static class Utf8OwnedTreeParser
         pattern.ValidateUtf8();
         budget ??= construction!.Budget;
         using var storage = Utf8ConstructionSession.Create(budget);
-        var context = new OwnedParseContext(new ParserState(pattern, options, storage))
-        {
-            CompactFoldedAlternation = options == (RegexOptions.IgnoreCase | RegexOptions.CultureInvariant) &&
-                pattern.Length >= AsciiLiteralRunLength + 2 &&
-                HasWidePlainAsciiAlternation(pattern, budget),
-        };
+        // Initialize the nested state in its final frame. Passing an initialized
+        // state through the context constructor copies all of its parser fields.
+        OwnedParseContext context = default;
+        context.State.Initialize(pattern, options, storage);
+        context.CompactFoldedAlternation = options == (RegexOptions.IgnoreCase | RegexOptions.CultureInvariant) &&
+            pattern.Length >= AsciiLiteralRunLength + 2 &&
+            HasWidePlainAsciiAlternation(pattern, budget);
         try
         {
             // The ordinary front end supplies its construction owner.
@@ -3945,8 +3946,6 @@ internal static class Utf8OwnedTreeParser
         internal bool Failed;
         internal bool CompactFoldedAlternation;
 
-        internal OwnedParseContext(ParserState state) => State = state;
-
         internal void Complete(Utf8TreeNode? node) => Node = node;
 
         internal void Fail()
@@ -3959,7 +3958,8 @@ internal static class Utf8OwnedTreeParser
 
     private ref struct ParserState
     {
-        public readonly Utf8ConstructionSession Storage;
+        private Utf8ConstructionSession _storage;
+        public readonly Utf8ConstructionSession Storage => _storage;
         public Utf8ConstructionPattern Pattern;
         public RegexOptions Options;
         public CultureInfo ConstructionCulture;
@@ -3992,34 +3992,17 @@ internal static class Utf8OwnedTreeParser
             return false;
         }
 
-        public ParserState(Utf8ConstructionPattern pattern, RegexOptions options, Utf8ConstructionSession storage)
+        public void Initialize(Utf8ConstructionPattern pattern, RegexOptions options, Utf8ConstructionSession storage)
         {
-            Storage = storage;
+            _storage = storage;
             Pattern = pattern;
             Options = options;
             ConstructionCulture = (options & RegexOptions.CultureInvariant) != 0
                 ? CultureInfo.InvariantCulture
                 : CultureInfo.CurrentCulture;
             CaseBehavior = Utf8SliceCaseEquivalences.GetBehavior(ConstructionCulture, options);
-            Position = 0;
-            Groups = 0;
-            ExecutionGroups = 0;
-            CapturePositions = null;
-            IgnoreNextUnnamedGroup = false;
-            TreeSeen = RegexOptions.None;
             LeadingGlobalOptions = (0, options);
-            Depth0Branch = 0;
-            Depth0Atom = 0;
-            LeadingContribution = RegexOptions.None;
-            LeadingGroup = null;
             ExpressionBranchDepth = -1;
-            GroupDefinitions = null;
-            BackrefFixups = null;
-            HasNumericFixups = false;
-            RequiredSlots = null;
-            UsesLiteralClassBracketSyntax = false;
-            UsesIgnoreCase = false;
-            Failure = default;
         }
 
         public void AddGroupDefinition(OwnedGroupDefinition definition) =>
