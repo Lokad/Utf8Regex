@@ -23,15 +23,16 @@ internal static class Utf8RegexPreparer
                 ?? throw new InvalidOperationException("Owned preparation must produce a scalar program.");
             var anchoredLiteral = analyzedRegex.Features.HasUnboundedRepeat
                 ? default : Utf8AnchoredLiteralClassifier.Classify(tree);
-            // These complete roots find their delimiters from the program.
-            // Their minimum width is one byte plus any required opening byte.
+            // These complete roots need only a minimum width from search
+            // analysis. The decimal fraction and its separator are optional.
             var terminal = scalarProgram.TerminalRoot;
             // Adapters borrow candidate hints from the UTF-8 delimited form.
-            var usesTerminalSearch = terminal == Utf8SliceTerminalRootKind.LazyDotLiteral ||
+            var usesTerminalSearch = terminal is Utf8SliceTerminalRootKind.LazyDotLiteral or
+                Utf8SliceTerminalRootKind.DecimalWithOptionalFraction ||
                 terminal == Utf8SliceTerminalRootKind.DelimitedClassRepeat && analyzedRegex.SemanticRegex.Pattern is not null;
             var searchPlan = usesTerminalSearch && !budget.HasActiveCheckpoint
                 ? Utf8SearchPlan.Prepare(new Utf8SearchFacts
-                    { MinRequiredLength = terminal == Utf8SliceTerminalRootKind.LazyDotLiteral ? 1 : 2 }, scalarProgram, budget)
+                    { MinRequiredLength = terminal == Utf8SliceTerminalRootKind.DelimitedClassRepeat ? 2 : 1 }, scalarProgram, budget)
                 : byteFacts.Enabled
                 ? Utf8SearchPlan.Prepare(Utf8FrontEndSearchAnalyzer.AnalyzeTree(
                     tree!, searchOptions, budget, byteFacts.Width, byteFacts.FixedLiteral, byteFacts.RequiredLiteral, scalarProgram),
