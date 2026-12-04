@@ -175,7 +175,9 @@ internal static class Utf8OwnedTreeParser
                 root = top;
             }
 
-            if (!FinishNumbering(ref state, ref root, out var captureCatalog))
+            var captureCatalog = state.GroupDefinitions is null && state.RequiredSlots is null && state.BackrefFixups is null
+                ? Utf8CaptureCatalog.BorrowSmallUnnamed(state.Groups, budget) : null;
+            if (captureCatalog is null && !FinishNumbering(ref state, ref root, out captureCatalog))
             {
                 diagnostic = state.Failure.Error != Utf8PatternError.None ? state.Failure
                     : new(Utf8PatternError.UndefinedCapture, state.Position);

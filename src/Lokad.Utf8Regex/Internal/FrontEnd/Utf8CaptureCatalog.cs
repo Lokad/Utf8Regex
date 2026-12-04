@@ -39,6 +39,18 @@ internal sealed class Utf8CaptureCatalog
         Utf8Names = state.Utf8Names;
     }
 
+    internal static Utf8CaptureCatalog? BorrowSmallUnnamed(int unnamedCount, Utf8ConstructionBudget budget)
+    {
+        if ((uint)unnamedCount >= (uint)s_smallUnnamed.Length) return null;
+        budget.EnterDepth();
+        try
+        {
+            budget.Checkpoint();
+            return s_smallUnnamed[unnamedCount];
+        }
+        finally { budget.LeaveDepth(); }
+    }
+
     internal static Utf8CaptureCatalog Create(int unnamedCount, ReadOnlySpan<Utf8CaptureDefinition> definitions,
         bool hasReferencedCaptures, out int[] definitionNumbers)
     {
@@ -46,16 +58,16 @@ internal sealed class Utf8CaptureCatalog
         var fixedCatalog = definitions.IsEmpty && !hasReferencedCaptures && (uint)unnamedCount < (uint)s_smallUnnamed.Length;
         using var scope = fixedCatalog && Utf8ConstructionScope.IsActive ? null : Utf8ConstructionScope.Enter();
         var budget = Utf8ConstructionScope.CurrentBudget;
+        if (fixedCatalog)
+        {
+            var catalog = BorrowSmallUnnamed(unnamedCount, budget);
+            scope?.Complete();
+            return catalog!;
+        }
+
         budget.EnterDepth();
         try
         {
-            if (fixedCatalog)
-            {
-                budget.Checkpoint();
-                scope?.Complete();
-                return s_smallUnnamed[unnamedCount];
-            }
-
             // The common unnamed-only catalog needs no scratch collections.
             if (definitions.IsEmpty)
             {
