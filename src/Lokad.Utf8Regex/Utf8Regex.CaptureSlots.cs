@@ -18,7 +18,7 @@ public sealed partial class Utf8Regex
             workingMemoryAllowance is null && endOffsetInBytes is null && programMemory is null)
         {
             try { return MatchCore(input, cancellationToken); }
-            catch (Utf8ExecutionDeadlineExpiredException) { throw CreateMatchTimeoutException(input); }
+            catch (Utf8ExecutionDeadlineExpiredException) { throw CreateMatchTimeoutException(); }
         }
         programMemory?.AcquireUse();
         var output = captures[..Math.Min(captures.Length, _captureCatalog.GroupNumbers.Length)];
@@ -93,8 +93,7 @@ public sealed partial class Utf8Regex
         { throw invocation.Budget.CreateResourceFailure(); }
         catch (Utf8ExecutionDeadlineExpiredException)
         {
-            throw CreateMatchTimeoutException(workingMemoryAllowance is null ? input : default,
-                Pattern, MatchTimeout, invocation.Budget.Limits);
+            throw CreateMatchTimeoutException();
         }
         finally { invocation.Ledger.Release(invocation.Ledger.ReservedBytes); }
     }

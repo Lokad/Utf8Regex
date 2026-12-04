@@ -36,7 +36,7 @@ internal ref struct PythonReScalarMatchCursor
     internal byte[] CompleteOutputBytes(scoped ref Utf8SliceOutputWriter writer) => _state.CompleteOutputBytes(ref writer);
     internal void ReleaseOutput(scoped ref Utf8SliceOutputWriter writer) => _state.ReleaseOutput(ref writer);
 
-    internal readonly System.Text.RegularExpressions.RegexMatchTimeoutException TimeoutFailure() => _state.TimeoutFailure(_input);
+    internal readonly System.Text.RegularExpressions.RegexMatchTimeoutException TimeoutFailure() => _state.TimeoutFailure();
 
     internal void Dispose() => _state.Dispose();
 }

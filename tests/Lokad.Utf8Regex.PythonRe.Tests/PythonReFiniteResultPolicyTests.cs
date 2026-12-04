@@ -66,7 +66,7 @@ public sealed class PythonReFiniteResultPolicyTests
     }
 
     [Fact]
-    public void WorkOnlyTimeoutRetainsInputAndPreCancellationRetainsToken()
+    public void DepthLimitedTimeoutOmitsTheSubjectAndPreCancellationRetainsToken()
     {
         var regex = new Utf8PythonRegex("z", options: PythonReCompileOptions.None, policy: new Utf8RegexPolicy()
         {
@@ -78,8 +78,11 @@ public sealed class PythonReFiniteResultPolicyTests
         });
         long ticks = 0;
         using var clock = Utf8ExecutionDeadline.UseClockForDiagnostics(() => ticks++ * 1000);
-        var error = Assert.Throws<RegexMatchTimeoutException>(() => regex.IsMatch("xxxxxxxx"u8));
-        Assert.Equal("xxxxxxxx", error.Input);
+        var input = new byte[4 * 1_048_576];
+        input.AsSpan().Fill((byte)'x');
+        "😀"u8.CopyTo(input);
+        var error = Assert.Throws<RegexMatchTimeoutException>(() => regex.IsMatch(input));
+        Assert.Empty(error.Input);
         using var cancellation = new CancellationTokenSource();
         cancellation.Cancel();
         var canceled = Assert.Throws<OperationCanceledException>(() => regex.IsMatch("x"u8, 0, cancellation.Token));

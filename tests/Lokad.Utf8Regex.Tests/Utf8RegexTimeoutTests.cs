@@ -17,7 +17,7 @@ public sealed class Utf8RegexTimeoutTests
         var input = CreateCatastrophicInput();
 
         var exception = Assert.Throws<RegexMatchTimeoutException>(() => regex.IsMatch(input));
-        Assert.Equal(input.Length, exception.Input.Length);
+        Assert.Empty(exception.Input);
     }
 
     [Fact]
@@ -35,7 +35,7 @@ public sealed class Utf8RegexTimeoutTests
         input[^2] = (byte)'!';
 
         var exception = Assert.Throws<RegexMatchTimeoutException>(() => regex.IsMatch(input));
-        Assert.Equal(input.Length, exception.Input.Length);
+        Assert.Empty(exception.Input);
     }
 
     [Fact]
@@ -52,7 +52,7 @@ public sealed class Utf8RegexTimeoutTests
         input[^2] = (byte)'!';
 
         var exception = Assert.Throws<RegexMatchTimeoutException>(() => regex.IsMatch(input));
-        Assert.Equal(input.Length, exception.Input.Length);
+        Assert.Empty(exception.Input);
     }
 
     [Fact]
@@ -237,8 +237,8 @@ public sealed class Utf8RegexTimeoutTests
         var diagnostics = Utf8SearchDiagnosticsSession.Start(_ => clock.Advance(501));
         try
         {
-            Assert.Equal(text, Check(() => regex.IsMatch(input)).Input);
-            Assert.Equal(text, Check(() => regex.Match(input)).Input);
+            Assert.Empty(Check(() => regex.IsMatch(input)).Input);
+            Assert.Empty(Check(() => regex.Match(input)).Input);
             Assert.Empty(Check(() => Utf8MatchSequence.First(regex.CreateMatchCursor(input))).Input);
             Check(() => regex.Count(input));
             Check(() =>
@@ -309,15 +309,15 @@ public sealed class Utf8RegexTimeoutTests
             MatchTimeout = timeout
         });
         var isMatchException = Assert.Throws<RegexMatchTimeoutException>(() => regex.IsMatch(input));
-        Assert.Equal(text, isMatchException.Input);
+        Assert.Empty(isMatchException.Input);
         Assert.Equal("(a+)+$", isMatchException.Pattern);
         Assert.Equal(timeout, isMatchException.MatchTimeout);
         var countException = Assert.Throws<RegexMatchTimeoutException>(() => regex.Count(input));
-        Assert.Equal(text, countException.Input);
+        Assert.Empty(countException.Input);
         Assert.Equal("(a+)+$", countException.Pattern);
         Assert.Equal(timeout, countException.MatchTimeout);
         var matchException = Assert.Throws<RegexMatchTimeoutException>(() => regex.Match(input));
-        Assert.Equal(text, matchException.Input);
+        Assert.Empty(matchException.Input);
         Assert.Equal("(a+)+$", matchException.Pattern);
         Assert.Equal(timeout, matchException.MatchTimeout);
         var detailedException = Assert.Throws<RegexMatchTimeoutException>(() => Utf8MatchSequence.First(regex.CreateMatchCursor(input)));
@@ -329,7 +329,7 @@ public sealed class Utf8RegexTimeoutTests
             var enumerator = regex.EnumerateMatches(input);
             _ = enumerator.MoveNext();
         });
-        Assert.Equal(text, enumerateException.Input);
+        Assert.Empty(enumerateException.Input);
         Assert.Equal("(a+)+$", enumerateException.Pattern);
         Assert.Equal(timeout, enumerateException.MatchTimeout);
         var fromOffsetException = Assert.Throws<RegexMatchTimeoutException>(() =>
@@ -337,7 +337,7 @@ public sealed class Utf8RegexTimeoutTests
             var enumerator = regex.EnumerateMatches(input, 0);
             _ = enumerator.MoveNext();
         });
-        Assert.Equal(text, fromOffsetException.Input);
+        Assert.Empty(fromOffsetException.Input);
         Assert.Equal("(a+)+$", fromOffsetException.Pattern);
         Assert.Equal(timeout, fromOffsetException.MatchTimeout);
         var splitException = Assert.Throws<RegexMatchTimeoutException>(() =>
@@ -345,11 +345,11 @@ public sealed class Utf8RegexTimeoutTests
             var enumerator = regex.EnumerateSplits(input, int.MaxValue);
             _ = enumerator.MoveNext();
         });
-        Assert.Equal(text, splitException.Input);
+        Assert.Empty(splitException.Input);
         Assert.Equal("(a+)+$", splitException.Pattern);
         Assert.Equal(timeout, splitException.MatchTimeout);
         var replaceException = Assert.Throws<RegexMatchTimeoutException>(() => regex.Replace(input, "z"u8));
-        Assert.Equal(text, replaceException.Input);
+        Assert.Empty(replaceException.Input);
         Assert.Equal("(a+)+$", replaceException.Pattern);
         Assert.Equal(timeout, replaceException.MatchTimeout);
         Assert.True(regex.Inspection.PreparedRegex.ScalarProgram is not null);

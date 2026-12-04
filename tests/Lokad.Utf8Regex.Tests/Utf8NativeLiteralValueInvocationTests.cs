@@ -85,7 +85,7 @@ public sealed class Utf8NativeLiteralValueInvocationTests
                 var failure = Assert.Throws<RegexMatchTimeoutException>(Run);
                 Assert.Equal(pattern, failure.Pattern);
                 Assert.Equal(regex.MatchTimeout, failure.MatchTimeout);
-                Assert.Equal(Encoding.UTF8.GetString(input), failure.Input);
+                Assert.Empty(failure.Input);
             }
             else Assert.Equal(source.Token, Assert.Throws<OperationCanceledException>(Run).CancellationToken);
             Assert.True(entered);

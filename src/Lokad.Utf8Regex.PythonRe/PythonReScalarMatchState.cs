@@ -148,7 +148,7 @@ internal struct PythonReScalarMatchState
         catch (Utf8ExecutionDeadlineExpiredException)
         {
             Dispose();
-            throw TimeoutFailure(input);
+            throw TimeoutFailure();
         }
         catch
         {
@@ -204,10 +204,9 @@ internal struct PythonReScalarMatchState
     private readonly Utf8ResourceLimitExceededException ResourceFailure()
         => _invocation.Budget.CreateResourceFailure();
 
-    internal readonly RegexMatchTimeoutException TimeoutFailure(ReadOnlySpan<byte> input)
-        => Utf8Regex.CreateMatchTimeoutException(_invocation.Ledger.HasMemoryAllowance ? ReadOnlySpan<byte>.Empty : input,
-            _timeoutSource is Utf8PythonRegex regex ? regex.Pattern : (string)_timeoutSource,
-            _timeout, _invocation.Budget.Limits);
+    internal readonly RegexMatchTimeoutException TimeoutFailure()
+        => Utf8Regex.CreateMatchTimeoutException(
+            _timeoutSource is Utf8PythonRegex regex ? regex.Pattern : (string)_timeoutSource, _timeout);
 
     internal void Checkpoint()
     {

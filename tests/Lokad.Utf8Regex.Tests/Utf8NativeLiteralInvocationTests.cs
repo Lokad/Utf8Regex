@@ -379,7 +379,7 @@ public sealed class Utf8NativeLiteralInvocationTests
             var cancelled = false;
             try { _ = enumerator.MoveNext(); }
             catch (OperationCanceledException e) { Assert.Equal(source.Token, e.CancellationToken); cancelled = true; }
-            catch (RegexMatchTimeoutException e) { Assert.Equal("target", e.Pattern); Assert.Equal(regex.MatchTimeout, e.MatchTimeout); Assert.Equal(Encoding.UTF8.GetString(input), e.Input); cancelled = true; }
+            catch (RegexMatchTimeoutException e) { Assert.Equal("target", e.Pattern); Assert.Equal(regex.MatchTimeout, e.MatchTimeout); Assert.Empty(e.Input); cancelled = true; }
             Assert.True(cancelled);
             Assert.True(entered);
             Assert.False(enumerator.Current.Success);

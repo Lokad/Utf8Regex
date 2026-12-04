@@ -92,7 +92,7 @@ public ref struct Utf8ValueSplitEnumerator
         catch (Utf8ExecutionDeadlineExpiredException) when (_timeoutRegex is not null)
         {
             _matchCursor.AbortOwnedSplitMatches();
-            throw _matchCursor.CreateMatchTimeoutException(_input, _timeoutRegex.Pattern, _timeoutRegex.MatchTimeout);
+            throw _timeoutRegex.CreateMatchTimeoutException();
         }
         catch (InvalidOperationException error) when (error is not Utf8ResourceLimitExceededException && _matchCursor.HasResourceLimitBreach)
         {

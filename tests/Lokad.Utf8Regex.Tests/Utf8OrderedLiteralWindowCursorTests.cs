@@ -229,7 +229,7 @@ public sealed class Utf8OrderedLiteralWindowCursorTests
         }
         Assert.NotNull(observed);
         Assert.Equal(pattern, observed.Pattern);
-        Assert.Equal(text, observed.Input);
+        Assert.Empty(observed.Input);
         Assert.Equal(timeout, observed.MatchTimeout);
         AssertOwned(regex);
     }

@@ -85,7 +85,7 @@ public sealed partial class Utf8PythonRegex
             invocation.Budget.LimitBreach != Utf8ExecutionLimitKind.None)
         { throw invocation.Budget.CreateResourceFailure(); }
         catch (Utf8ExecutionDeadlineExpiredException)
-        { throw CreateMatchTimeoutException(input, Pattern); }
+        { throw CreateMatchTimeoutException(); }
     }
 
     private bool TryGetFullMatchLiteralRepeat(Span<byte> encoded,
@@ -140,7 +140,7 @@ public sealed partial class Utf8PythonRegex
         }
         catch (Utf8ExecutionDeadlineExpiredException)
         {
-            throw CreateMatchTimeoutException(input, Pattern);
+            throw CreateMatchTimeoutException();
         }
     }
 
@@ -175,7 +175,7 @@ public sealed partial class Utf8PythonRegex
         { throw invocation.Budget.CreateResourceFailure(); }
         catch (Utf8ExecutionDeadlineExpiredException)
         {
-            throw CreateMatchTimeoutException(input, Pattern);
+            throw CreateMatchTimeoutException();
         }
         finally { results.Release(ref invocation); }
     }
@@ -209,7 +209,7 @@ public sealed partial class Utf8PythonRegex
         }
         catch (Utf8ExecutionDeadlineExpiredException)
         {
-            throw CreateMatchTimeoutException(input, Pattern);
+            throw CreateMatchTimeoutException();
         }
     }
 

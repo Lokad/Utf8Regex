@@ -32,13 +32,13 @@ public sealed partial class Utf8Regex
                 invocation.ShareStorageForCursor();
                 cursor = new Utf8OperationMatchCursor(program, input, invocation, startOffsetInBytes);
             }
-            return new Utf8ValueMatchEnumerator(cursor).WithTimeoutMapping(input, this);
+            return new Utf8ValueMatchEnumerator(cursor).WithTimeoutMapping(this);
         }
         catch (InvalidOperationException error) when (error is not Utf8ResourceLimitExceededException && invocation.Budget.LimitBreach != Utf8ExecutionLimitKind.None)
         {
             throw CreateExecutionResourceFailure(ref invocation);
         }
-        catch (Utf8ExecutionDeadlineExpiredException) { throw CreateMatchTimeoutException(input); }
+        catch (Utf8ExecutionDeadlineExpiredException) { throw CreateMatchTimeoutException(); }
     }
 
     private bool CanUseNativeOffsetCursor(ref Utf8SliceInvocation invocation, out bool anchored)

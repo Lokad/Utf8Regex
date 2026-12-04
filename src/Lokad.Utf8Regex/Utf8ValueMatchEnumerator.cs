@@ -14,14 +14,12 @@ public ref struct Utf8ValueMatchEnumerator
     private Utf8OperationMatchCursor _cursor;
     internal ulong DiagnosticCheckpointCount => _cursor.DiagnosticCheckpointCount;
     internal bool DebugIsOwnedSlice => _cursor.DebugIsOwnedSlice;
-    private ReadOnlySpan<byte> _timeoutInput;
     private Utf8Regex? _timeoutRegex;
 
     internal Utf8ValueMatchEnumerator(Utf8OperationMatchCursor cursor)
     {
         _cursor = cursor;
         _programMemory = null;
-        _timeoutInput = default;
         _timeoutRegex = null;
     }
 
@@ -61,19 +59,17 @@ public ref struct Utf8ValueMatchEnumerator
         }
         catch (Utf8ExecutionDeadlineExpiredException) when (_timeoutRegex is not null)
         {
-            throw _cursor.CreateMatchTimeoutException(_timeoutInput, _timeoutRegex.Pattern, _timeoutRegex.MatchTimeout);
+            throw _timeoutRegex.CreateMatchTimeoutException();
         }
     }
 
-    internal Utf8ValueMatchEnumerator WithTimeoutMapping(
-        ReadOnlySpan<byte> input, Utf8Regex regex)
+    internal Utf8ValueMatchEnumerator WithTimeoutMapping(Utf8Regex regex)
     {
         if (regex.MatchTimeout == Regex.InfiniteMatchTimeout)
         {
             return this;
         }
 
-        _timeoutInput = input;
         _timeoutRegex = regex;
         return this;
     }

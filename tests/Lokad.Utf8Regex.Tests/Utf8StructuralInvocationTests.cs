@@ -238,7 +238,7 @@ public sealed class Utf8StructuralInvocationTests
                 var timeout = Assert.Throws<RegexMatchTimeoutException>(Run);
                 Assert.Equal(pattern, timeout.Pattern);
                 Assert.Equal(regex.MatchTimeout, timeout.MatchTimeout);
-                Assert.Equal(text, timeout.Input);
+                Assert.Empty(timeout.Input);
             }
             else Assert.Equal(source.Token, Assert.Throws<OperationCanceledException>(Run).CancellationToken);
             Assert.True(entered);

@@ -180,7 +180,7 @@ public sealed class Utf8ScalarCaptureContinuationTests
             if (expire)
             {
                 var failure = Assert.Throws<RegexMatchTimeoutException>(() => Invoke(regex, input, operation, source.Token));
-                Assert.Equal(operation == "detailed" ? string.Empty : text, failure.Input);
+                Assert.Empty(failure.Input);
                 Assert.Equal(pattern, failure.Pattern);
                 Assert.Equal(timeout, failure.MatchTimeout);
             }

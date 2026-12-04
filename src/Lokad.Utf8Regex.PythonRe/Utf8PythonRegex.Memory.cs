@@ -28,7 +28,7 @@ public sealed partial class Utf8PythonRegex : IDisposable
         if (deadline.IsInfinite) return;
         try { deadline.CheckNow(); }
         catch (Utf8ExecutionDeadlineExpiredException)
-        { throw new RegexMatchTimeoutException(string.Empty, Pattern, MatchTimeout); }
+        { throw CreateMatchTimeoutException(); }
         token.ThrowIfCancellationRequested();
     }
 

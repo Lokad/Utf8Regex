@@ -168,10 +168,9 @@ invocation with the caller token and an absolute deadline. Entry
 cancellation precedes program use and argument checks. Cooperative cancellation
 throws with the originating token. Deadline expiry throws
 `RegexMatchTimeoutException`, retaining the original pattern on PythonRe's own
-path. Delegated Core operations can propagate their own exception. Shared
-working admission and finite working/result-byte policies omit the subject from
-timeout diagnostics. Synchronous matching, counting, splitting and substitution
-check the original token and deadline after refunding caller-funded working
+path. Delegated Core operations can propagate their own exception. The
+exception's `Input` is always empty. Synchronous matching, counting, splitting
+and substitution check the original token and deadline after refunding caller-funded working
 storage and releasing program and template-cache uses. Late interruption clears
 the requested `Match` slots and refunds any substitution receipt still owned by
 the operation.

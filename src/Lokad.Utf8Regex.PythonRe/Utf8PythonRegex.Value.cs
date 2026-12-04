@@ -202,7 +202,7 @@ public sealed partial class Utf8PythonRegex
             invocation.Budget.LimitBreach != Utf8ExecutionLimitKind.None)
         { throw invocation.Budget.CreateResourceFailure(); }
         catch (Utf8ExecutionDeadlineExpiredException)
-        { throw CreateMatchTimeoutException(input, Pattern); }
+        { throw CreateMatchTimeoutException(); }
     }
 
     /// <summary>Counts non-overlapping matches at or after a zero-based UTF-8 byte offset, observing cancellation during matching and required result processing.</summary>

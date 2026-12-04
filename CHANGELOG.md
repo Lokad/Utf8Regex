@@ -10,6 +10,9 @@
   case-sensitive suffixes after `(?-i)`.
 - Check deadlines during Core's anchored span enumeration with the default
   start offset, including before returning a hit or miss.
+- Core and PythonRe matching timeouts always leave
+  `RegexMatchTimeoutException.Input` empty to avoid copying the subject after
+  expiry. The exception still carries the pattern and timeout.
 - Speed up Core search and counting for terminal literal alternatives that
   share a repeated ASCII class, including suffixes that extend beyond the run.
 - Speed up short compiled `IsMatch` calls for absolute-start patterns.

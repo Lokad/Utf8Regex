@@ -182,7 +182,7 @@ public sealed class Utf8IdentifierCursorTests
             {
                 var exception = Assert.Throws<RegexMatchTimeoutException>(Run);
                 Assert.Equal(pattern, exception.Pattern);
-                Assert.Equal(text, exception.Input);
+                Assert.Empty(exception.Input);
                 Assert.Equal(regex.MatchTimeout, exception.MatchTimeout);
             }
             else Assert.Equal(source.Token, Assert.Throws<OperationCanceledException>(Run).CancellationToken);
@@ -275,7 +275,7 @@ public sealed class Utf8IdentifierCursorTests
         try { _ = cursor.MoveNext(); } catch (Exception exception) { observed = exception; }
         var timeout = Assert.IsType<RegexMatchTimeoutException>(observed);
         Assert.Equal(Patterns[0], timeout.Pattern);
-        Assert.Equal(text, timeout.Input);
+        Assert.Empty(timeout.Input);
         Assert.Equal(regex.MatchTimeout, timeout.MatchTimeout);
         Assert.False(cursor.Current.Success);
         Assert.True(regex.Inspection.PreparedRegex.ScalarProgram is not null);

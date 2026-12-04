@@ -28,7 +28,7 @@ public sealed class PythonReTemplateAuthorityTests
         construction.Budget.CheckpointHook = hook;
         var error = Assert.Throws<RegexMatchTimeoutException>(() => Run(regex, result, CancellationToken.None));
         Assert.Equal(TimeSpan.FromMilliseconds(200), error.MatchTimeout);
-        Assert.Equal("😀a", error.Input);
+        Assert.Empty(error.Input);
         Assert.Equal(regex.Pattern, error.Pattern);
         Assert.Equal(8, checkpoints);
         Assert.Equal(0, regex.DebugReplacementPlanCacheEntryCount);

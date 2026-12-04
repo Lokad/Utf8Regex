@@ -339,7 +339,7 @@ public sealed class Utf8NativeFamilyInvocationTests
             {
                 Assert.Equal(regex.Pattern, e.Pattern);
                 Assert.Equal(regex.MatchTimeout, e.MatchTimeout);
-                Assert.Equal(Encoding.UTF8.GetString(input), e.Input);
+                Assert.Empty(e.Input);
                 failed = true;
             }
             Assert.True(failed);
@@ -446,7 +446,7 @@ public sealed class Utf8NativeFamilyInvocationTests
             Assert.True(entered);
             Assert.Equal(pattern, timeout.Pattern);
             Assert.Equal(regex.MatchTimeout, timeout.MatchTimeout);
-            Assert.Equal(Encoding.UTF8.GetString(input), timeout.Input);
+            Assert.Empty(timeout.Input);
             Assert.True(regex.Inspection.PreparedRegex.ScalarProgram is not null);
         }
         finally { session.Complete(); }
@@ -480,7 +480,7 @@ public sealed class Utf8NativeFamilyInvocationTests
             Assert.True(entered);
             Assert.Equal(regex.Pattern, timeout.Pattern);
             Assert.Equal(regex.MatchTimeout, timeout.MatchTimeout);
-            Assert.Equal(Encoding.UTF8.GetString(input), timeout.Input);
+            Assert.Empty(timeout.Input);
             Assert.True(regex.Inspection.PreparedRegex.ScalarProgram is not null);
         }
         finally { session.Complete(); }

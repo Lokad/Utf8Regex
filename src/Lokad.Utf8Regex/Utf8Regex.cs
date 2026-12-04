@@ -896,7 +896,7 @@ public sealed partial class Utf8Regex : IDisposable
     private Utf8ValueMatchEnumerator EnumerateMatchesWithoutToken(ReadOnlySpan<byte> input)
     {
         if (HasFiniteExecutionLimits)
-            return OwnedSliceEnumerateMatches(input, _ownedSliceProgram, CancellationToken.None).WithTimeoutMapping(input, this);
+            return OwnedSliceEnumerateMatches(input, _ownedSliceProgram, CancellationToken.None).WithTimeoutMapping(this);
         // The classifier admits complete ASCII case fibers for folded literals.
         ref readonly var anchored = ref _anchoredLiteral;
         if (anchored.HasValue)
@@ -907,7 +907,7 @@ public sealed partial class Utf8Regex : IDisposable
                     : Utf8ExecutionRoute.FallbackDirectAnchoredAsciiLiteralSuffix);
             return new Utf8ValueMatchEnumerator(
                 new Utf8OperationMatchCursor(input, anchored.LiteralUtf8, CreateExecutionBudget(), anchored.Kind))
-                .WithTimeoutMapping(input, this);
+                .WithTimeoutMapping(this);
         }
 
         // Exact byte candidates are scalar-aligned. The prepared cursor
@@ -915,7 +915,7 @@ public sealed partial class Utf8Regex : IDisposable
         if (!_canUseUnmeteredScalarBoundaryLiterals && GetOwnedSliceProgram(input) is { } ownedProgram)
         {
             return OwnedSliceEnumerateMatches(input, ownedProgram, CancellationToken.None)
-                .WithTimeoutMapping(input, this);
+                .WithTimeoutMapping(this);
         }
 
         if (UsesRightToLeft())
@@ -928,16 +928,16 @@ public sealed partial class Utf8Regex : IDisposable
                 !_preparedRegex.SearchPlan.HasTrailingLiteralRequirement)
             {
                 var cursor = new Utf8OperationMatchCursor(input, _preparedRegex, CreateExecutionBudget(), rightToLeft: true);
-                return new Utf8ValueMatchEnumerator(cursor).WithTimeoutMapping(input, this);
+                return new Utf8ValueMatchEnumerator(cursor).WithTimeoutMapping(this);
             }
 
             return OwnedSliceEnumerateMatches(input, _ownedSliceProgram, CancellationToken.None)
-                .WithTimeoutMapping(input, this);
+                .WithTimeoutMapping(this);
         }
 
         return new Utf8ValueMatchEnumerator(
             Utf8CompiledOperationCursorFactory.CreateMatchCursor(_preparedRegex, input, CreateExecutionBudget()))
-            .WithTimeoutMapping(input, this);
+            .WithTimeoutMapping(this);
     }
 
     private Utf8ValueMatchEnumerator OwnedSliceEnumerateMatches(ReadOnlySpan<byte> input, Utf8SliceProgram program, CancellationToken token)
@@ -958,7 +958,7 @@ public sealed partial class Utf8Regex : IDisposable
         }
         catch (Utf8ExecutionDeadlineExpiredException)
         {
-            throw CreateMatchTimeoutException(input);
+            throw CreateMatchTimeoutException();
         }
     }
 
@@ -970,7 +970,7 @@ public sealed partial class Utf8Regex : IDisposable
     {
         cancellationToken.ThrowIfCancellationRequested();
         if (HasFiniteExecutionLimits)
-            return OwnedSliceEnumerateMatches(input, _ownedSliceProgram, cancellationToken).WithTimeoutMapping(input, this);
+            return OwnedSliceEnumerateMatches(input, _ownedSliceProgram, cancellationToken).WithTimeoutMapping(this);
         // Single literals retain one invocation through entry, discovery and result
         // publication. Other shapes retain the scalar VM.
         // A possible non-ASCII folding partner stays in its existing semantic route.
@@ -987,9 +987,9 @@ public sealed partial class Utf8Regex : IDisposable
                 Utf8SliceBufferWork.Checkpoint(ref invocation);
                 return new Utf8ValueMatchEnumerator(new Utf8OperationMatchCursor(
                     input, _preparedRegex, UsesRightToLeft(), invocation))
-                    .WithTimeoutMapping(input, this);
+                    .WithTimeoutMapping(this);
             }
-            catch (Utf8ExecutionDeadlineExpiredException) { throw CreateMatchTimeoutException(input); }
+            catch (Utf8ExecutionDeadlineExpiredException) { throw CreateMatchTimeoutException(); }
         }
 
         if (!UsesRightToLeft() && !_requiresKelvinSignFallback &&
@@ -1003,9 +1003,9 @@ public sealed partial class Utf8Regex : IDisposable
             {
                 Utf8SliceBufferWork.Checkpoint(ref invocation);
                 return new Utf8ValueMatchEnumerator(new Utf8OperationMatchCursor(
-                    input, _preparedRegex, invocation)).WithTimeoutMapping(input, this);
+                    input, _preparedRegex, invocation)).WithTimeoutMapping(this);
             }
-            catch (Utf8ExecutionDeadlineExpiredException) { throw CreateMatchTimeoutException(input); }
+            catch (Utf8ExecutionDeadlineExpiredException) { throw CreateMatchTimeoutException(); }
         }
 
         if (HasNativeAnchoredOffsetLiteral() && CanUseNativeOffsetPlan())
@@ -1014,7 +1014,7 @@ public sealed partial class Utf8Regex : IDisposable
         if (GetOwnedSliceProgram(input, cancellationToken) is { } ownedProgram)
         {
             return OwnedSliceEnumerateMatches(input, ownedProgram, cancellationToken)
-                .WithTimeoutMapping(input, this);
+                .WithTimeoutMapping(this);
         }
 
         return EnumerateMatchesWithoutToken(input);
@@ -1124,7 +1124,7 @@ public sealed partial class Utf8Regex : IDisposable
         }
         catch (Utf8ExecutionDeadlineExpiredException)
         {
-            throw CreateMatchTimeoutException(input);
+            throw CreateMatchTimeoutException();
         }
     }
 
@@ -1147,7 +1147,7 @@ public sealed partial class Utf8Regex : IDisposable
         }
         catch (Utf8ExecutionDeadlineExpiredException)
         {
-            throw CreateMatchTimeoutException(input);
+            throw CreateMatchTimeoutException();
         }
         finally { programMemory?.ReleaseUse(); }
         if (programMemory is not null) CheckAfterRefunds(deadline, cancellationToken);
@@ -1249,7 +1249,7 @@ public sealed partial class Utf8Regex : IDisposable
         }
         catch (Utf8ExecutionDeadlineExpiredException)
         {
-            throw CreateMatchTimeoutException(input);
+            throw CreateMatchTimeoutException();
         }
     }
 
@@ -1258,15 +1258,12 @@ public sealed partial class Utf8Regex : IDisposable
         return Utf8ExecutionDeadline.Start(MatchTimeout);
     }
 
-    private RegexMatchTimeoutException CreateMatchTimeoutException(ReadOnlySpan<byte> input) =>
-        CreateMatchTimeoutException(input, Pattern, MatchTimeout, InvocationLimits);
+    internal RegexMatchTimeoutException CreateMatchTimeoutException() =>
+        CreateMatchTimeoutException(Pattern, MatchTimeout);
 
-    // Byte-bounded invocations must not copy a subject-sized diagnostic string
-    // after their deadline. Keep the original timeout authoritative rather than
-    // starting another admission/cleanup path while constructing its exception.
-    internal static RegexMatchTimeoutException CreateMatchTimeoutException(ReadOnlySpan<byte> input, string pattern, TimeSpan timeout, Utf8ExecutionLimits limits) =>
-        new(limits.MaxWorkingBytes != 0 || limits.MaxResultBytes != 0
-            ? string.Empty : Encoding.UTF8.GetString(input), pattern, timeout);
+    // Expired operations report the deadline without copying the subject.
+    internal static RegexMatchTimeoutException CreateMatchTimeoutException(string pattern, TimeSpan timeout) =>
+        new(string.Empty, pattern, timeout);
 
     internal bool CanUseNativeSplit()
     {

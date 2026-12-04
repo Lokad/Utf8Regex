@@ -92,7 +92,7 @@ public sealed partial class Utf8PythonRegex
                     static (template, state) => state.Self.PrepareReplacementPlan(template, state.Control), control, out memoryUse);
             }
         }
-        catch (Utf8ExecutionDeadlineExpiredException) { throw CreateMatchTimeoutException(input, Pattern); }
+        catch (Utf8ExecutionDeadlineExpiredException) { throw CreateMatchTimeoutException(); }
         finally { invocation.Ledger.Release(keyCharge); }
     }
 

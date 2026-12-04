@@ -172,7 +172,7 @@ public sealed class Utf8OrderedWindowInvocationTests
         if (expire)
         {
             var exception = Assert.Throws<RegexMatchTimeoutException>(Run);
-            Assert.Equal(pattern, exception.Pattern); Assert.Equal(text, exception.Input);
+            Assert.Equal(pattern, exception.Pattern); Assert.Empty(exception.Input);
             Assert.Equal(regex.MatchTimeout, exception.MatchTimeout);
         }
         else Assert.Equal(source.Token, Assert.Throws<OperationCanceledException>(Run).CancellationToken);

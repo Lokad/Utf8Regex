@@ -160,7 +160,7 @@ public sealed class PythonReOperationBoundaryTests
                 var error = Assert.IsType<RegexMatchTimeoutException>(failure);
                 Assert.Equal(pattern, error.Pattern);
                 Assert.Equal(timeout, error.MatchTimeout);
-                Assert.Equal(funded ? string.Empty : "item-12 other-345", error.Input);
+                Assert.Empty(error.Input);
             }
             else
             {

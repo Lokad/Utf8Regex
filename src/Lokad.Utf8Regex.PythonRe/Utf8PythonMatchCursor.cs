@@ -47,7 +47,7 @@ public sealed class Utf8PythonMatchCursor : IDisposable
         }
         catch (Utf8ExecutionDeadlineExpiredException)
         {
-            var failure = _discovery.TimeoutFailure(_input.Span);
+            var failure = _discovery.TimeoutFailure();
             Close(Status.Faulted);
             throw failure;
         }
@@ -164,7 +164,7 @@ public sealed class Utf8PythonMatchCursor : IDisposable
         }
         catch (Utf8ExecutionDeadlineExpiredException)
         {
-            var failure = _discovery.TimeoutFailure(_input.Span);
+            var failure = _discovery.TimeoutFailure();
             Close(Status.Faulted);
             throw failure;
         }

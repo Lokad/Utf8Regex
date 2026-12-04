@@ -210,10 +210,8 @@ public sealed partial class Utf8PythonRegex
 
     private Utf8ExecutionLimits InvocationLimits { get; }
 
-    private RegexMatchTimeoutException CreateMatchTimeoutException(ReadOnlySpan<byte> input, string pattern)
-        => _programMemory is not null
-            ? new RegexMatchTimeoutException(string.Empty, pattern, MatchTimeout)
-            : Utf8Regex.CreateMatchTimeoutException(input, pattern, MatchTimeout, InvocationLimits);
+    private RegexMatchTimeoutException CreateMatchTimeoutException()
+        => Utf8Regex.CreateMatchTimeoutException(Pattern, MatchTimeout);
 
     internal bool DebugUsesExactLiteralReplacement => _canUseExactLiteralReplacement;
 

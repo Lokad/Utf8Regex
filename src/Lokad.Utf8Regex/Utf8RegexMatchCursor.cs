@@ -307,7 +307,7 @@ public sealed class Utf8RegexMatchCursor : IDisposable
     }
 
     private System.Text.RegularExpressions.RegexMatchTimeoutException TimeoutFailure()
-        => Utf8Regex.CreateMatchTimeoutException(default, _regex?.Pattern ?? string.Empty, _timeout, _invocation.Budget.Limits);
+        => Utf8Regex.CreateMatchTimeoutException(_regex?.Pattern ?? string.Empty, _timeout);
 
     private void FinishExhausted()
     {
@@ -320,7 +320,7 @@ public sealed class Utf8RegexMatchCursor : IDisposable
             try { _invocation.Budget.CheckDeadline(); }
             catch (Utf8ExecutionDeadlineExpiredException)
             {
-                throw Utf8Regex.CreateMatchTimeoutException(default, regex.Pattern, _timeout, _invocation.Budget.Limits);
+                throw Utf8Regex.CreateMatchTimeoutException(regex.Pattern, _timeout);
             }
             _invocation.Budget.ThrowIfCancellationRequested();
         }

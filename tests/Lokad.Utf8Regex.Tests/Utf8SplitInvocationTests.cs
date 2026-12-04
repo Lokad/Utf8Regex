@@ -116,7 +116,7 @@ public sealed class Utf8SplitInvocationTests
         {
             Assert.Equal(regex.Pattern, exception.Pattern);
             Assert.Equal(regex.MatchTimeout, exception.MatchTimeout);
-            Assert.Equal(Encoding.UTF8.GetString(input), exception.Input);
+            Assert.Empty(exception.Input);
             expired = true;
         }
         Assert.True(expired);

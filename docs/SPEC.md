@@ -175,9 +175,8 @@ regex.IsMatch("cat horse"u8, canceled.Token); // throws with canceled.Token
 One absolute deadline covers a call, its cold replacement preparation and
 waits between cursor advances. It is enforced cooperatively, with no
 preemption of scheduling, GC or JIT work. Timeout throws
-`RegexMatchTimeoutException`. Its `Input` is empty with a finite working
-or result byte limit, on host-funded matching paths, and for memory cursors.
-Other Core calls can include the decoded input in the diagnostic.
+`RegexMatchTimeoutException` with the pattern and timeout. Its `Input` is
+always empty, so deadline reporting need not decode or retain the subject.
 
 ### Numeric limits
 

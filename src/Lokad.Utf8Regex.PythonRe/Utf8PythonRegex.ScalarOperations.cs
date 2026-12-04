@@ -60,7 +60,7 @@ public sealed partial class Utf8PythonRegex
             }
             catch (Utf8ExecutionDeadlineExpiredException)
             {
-                throw CreateMatchTimeoutException(input, Pattern);
+                throw CreateMatchTimeoutException();
             }
         }
         ValidateScalarStartOffset(input, startOffsetInBytes);
@@ -79,7 +79,7 @@ public sealed partial class Utf8PythonRegex
             state.WorkingInvocation.Budget.LimitBreach != Utf8ExecutionLimitKind.None)
         { throw state.WorkingInvocation.Budget.CreateResourceFailure(); }
         catch (Utf8ExecutionDeadlineExpiredException)
-        { throw state.TimeoutFailure(input); }
+        { throw state.TimeoutFailure(); }
         finally { state.Dispose(); }
     }
 
@@ -114,7 +114,7 @@ public sealed partial class Utf8PythonRegex
             state.WorkingInvocation.Budget.LimitBreach != Utf8ExecutionLimitKind.None)
         { throw state.WorkingInvocation.Budget.CreateResourceFailure(); }
         catch (Utf8ExecutionDeadlineExpiredException)
-        { throw state.TimeoutFailure(input); }
+        { throw state.TimeoutFailure(); }
         finally { state.Dispose(); }
     }
 

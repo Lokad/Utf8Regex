@@ -62,7 +62,7 @@ public sealed class Utf8CoreResultPolicyTests
     }
 
     [Fact]
-    public void WorkOnlyTimeoutKeepsExistingDiagnosticInput()
+    public void DepthLimitedTimeoutOmitsTheSubject()
     {
         var regex = new Utf8Regex("z", options: RegexOptions.CultureInvariant, policy: new Utf8RegexPolicy
         {
@@ -76,22 +76,26 @@ public sealed class Utf8CoreResultPolicyTests
         long ticks = 0;
         using var clock = Utf8ExecutionDeadline.UseClockForDiagnostics(() => ticks++ * 1000);
         var error = Assert.Throws<RegexMatchTimeoutException>(() => regex.Count(input));
-        Assert.Equal("xxxxxxxx", error.Input);
+        Assert.Empty(error.Input);
     }
 
-    [Fact]
-    public void CopiedMatchAndSplitCursorsOmitInputAfterAnInterveningWait()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void SpanAndMemoryCursorsOmitInputAfterAnInterveningWait(bool finite)
     {
         var regex = new Utf8Regex(".", options: RegexOptions.CultureInvariant, policy: new Utf8RegexPolicy
         {
             MatchTimeout = TimeSpan.FromMilliseconds(200),
             ResourcePolicy = new()
             {
-                MaxWorkingBytes = 1_048_576,
-                MaxResultBytes = 1_048_576
+                MaxWorkingBytes = finite ? 1_048_576UL : null,
+                MaxResultBytes = finite ? 1_048_576UL : null
             }
         });
-        var input = "😀a"u8.ToArray();
+        var input = new byte[4 * 1_048_576];
+        input.AsSpan().Fill((byte)'a');
+        "😀"u8.CopyTo(input);
         long ticks = 0;
         using var clock = Utf8ExecutionDeadline.UseClockForDiagnostics(() => ticks);
         var cursor = regex.EnumerateMatches(input);
@@ -111,6 +115,15 @@ public sealed class Utf8CoreResultPolicyTests
         ticks = 250;
         try { _ = split.MoveNext(); Assert.Fail("Split deadline must expire."); }
         catch (RegexMatchTimeoutException error) { Assert.Empty(error.Input); Assert.Equal(".", error.Pattern); }
+
+        ticks = 0;
+        using var memory = regex.CreateMatchCursor(input);
+        Assert.True(memory.MoveNext(out _));
+        ticks = 250;
+        var timeout = Assert.Throws<RegexMatchTimeoutException>(() => memory.MoveNext(out _));
+        Assert.Empty(timeout.Input);
+        Assert.Equal(".", timeout.Pattern);
+        Assert.Equal(TimeSpan.FromMilliseconds(200), timeout.MatchTimeout);
     }
 
     private static Utf8Regex Create(string pattern, ulong result, RegexOptions options = RegexOptions.CultureInvariant,

@@ -157,7 +157,7 @@ public sealed class Utf8SliceReplacementLifetimeTests
                 var exception = Assert.Throws<RegexMatchTimeoutException>(
                     () => Replace(regex, input, replacement, operation, null));
                 Assert.True(entered);
-                Assert.Equal(text, exception.Input);
+                Assert.Empty(exception.Input);
                 Assert.Equal("(a|ab)+$", exception.Pattern);
                 Assert.Equal(timeout, exception.MatchTimeout);
             }

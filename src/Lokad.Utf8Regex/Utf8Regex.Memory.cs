@@ -43,7 +43,7 @@ public sealed partial class Utf8Regex
         catch (InvalidOperationException error) when (error is not Utf8ResourceLimitExceededException &&
             invocation.Budget.LimitBreach != Utf8ExecutionLimitKind.None)
         { throw CreateExecutionResourceFailure(ref invocation); }
-        catch (Utf8ExecutionDeadlineExpiredException) { throw CreateMatchTimeoutException(ReadOnlySpan<byte>.Empty); }
+        catch (Utf8ExecutionDeadlineExpiredException) { throw CreateMatchTimeoutException(); }
     }
 
     /// <summary>Tests for a match with optional shared admission for temporary matching storage.</summary>
@@ -56,7 +56,7 @@ public sealed partial class Utf8Regex
             return IsMatchFunded(input, cancellationToken, workingMemoryAllowance);
 
         try { return IsMatchCore(input, cancellationToken); }
-        catch (Utf8ExecutionDeadlineExpiredException) { throw CreateMatchTimeoutException(input); }
+        catch (Utf8ExecutionDeadlineExpiredException) { throw CreateMatchTimeoutException(); }
     }
 
     private bool IsMatchFunded(ReadOnlySpan<byte> input, CancellationToken cancellationToken,
@@ -81,7 +81,7 @@ public sealed partial class Utf8Regex
         }
         catch (InvalidOperationException error) when (error is not Utf8ResourceLimitExceededException && invocation.Budget.LimitBreach != Utf8ExecutionLimitKind.None)
         { throw CreateExecutionResourceFailure(ref invocation); }
-        catch (Utf8ExecutionDeadlineExpiredException) { throw CreateMatchTimeoutException(ReadOnlySpan<byte>.Empty); }
+        catch (Utf8ExecutionDeadlineExpiredException) { throw CreateMatchTimeoutException(); }
     }
 
     /// <summary>Counts matches with optional shared admission for temporary matching storage.</summary>
@@ -94,7 +94,7 @@ public sealed partial class Utf8Regex
             return CountFunded(input, cancellationToken, workingMemoryAllowance);
 
         try { return CountCore(input, cancellationToken); }
-        catch (Utf8ExecutionDeadlineExpiredException) { throw CreateMatchTimeoutException(input); }
+        catch (Utf8ExecutionDeadlineExpiredException) { throw CreateMatchTimeoutException(); }
     }
 
     private int CountFunded(ReadOnlySpan<byte> input, CancellationToken cancellationToken,
@@ -121,7 +121,7 @@ public sealed partial class Utf8Regex
         catch (InvalidOperationException error) when (error is not Utf8ResourceLimitExceededException &&
             invocation.Budget.LimitBreach != Utf8ExecutionLimitKind.None)
         { throw CreateExecutionResourceFailure(ref invocation); }
-        catch (Utf8ExecutionDeadlineExpiredException) { throw CreateMatchTimeoutException(ReadOnlySpan<byte>.Empty); }
+        catch (Utf8ExecutionDeadlineExpiredException) { throw CreateMatchTimeoutException(); }
     }
 
     private static void ReleaseFundedInvocation(ref Utf8SliceInvocation invocation, Utf8FundedStorage? programMemory)
@@ -133,7 +133,7 @@ public sealed partial class Utf8Regex
     private void CheckAfterRefunds(Utf8ExecutionDeadline deadline, CancellationToken token)
     {
         try { deadline.CheckNow(token); }
-        catch (Utf8ExecutionDeadlineExpiredException) { throw CreateMatchTimeoutException(ReadOnlySpan<byte>.Empty); }
+        catch (Utf8ExecutionDeadlineExpiredException) { throw CreateMatchTimeoutException(); }
     }
 
     private void FinishFundedInvocation(ref Utf8SliceInvocation invocation)
