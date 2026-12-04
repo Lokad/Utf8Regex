@@ -1733,6 +1733,19 @@ internal static class Utf8SliceLowerer
         finally { lowerer.ReleaseConstructionStorage(); }
     }
 
+    internal static Utf8SliceProgram LowerSettledDecimalChain(Utf8OwnedTreeParser.SettledDecimalChain root,
+        Utf8BoundedProgramEmitter.Compilation proofCompilation, Utf8ConstructionBudget budget)
+    {
+        var lowerer = CreateSettledLowering(0, budget);
+        try
+        {
+            lowerer.EnsureCapacity(5 * root.Copies + 7, exact: true);
+            lowerer.EmitSettledDecimalChain(root);
+            return FinishLowering(lowerer, false, true, false, false, true, proofCompilation);
+        }
+        finally { lowerer.ReleaseConstructionStorage(); }
+    }
+
     private static Lowering CreateSettledLowering(int captures, Utf8ConstructionBudget budget)
     {
         var catalog = Utf8CaptureCatalog.BorrowSmallUnnamed(captures, budget)!;
@@ -2264,6 +2277,27 @@ internal static class Utf8SliceLowerer
                 EmitCaptureStart(1, 0);
                 EmitSettledRepeat(root.Second);
                 EmitCaptureEnd(1, 0);
+            }
+            finally { Budget.LeaveDepth(); }
+        }
+
+        internal void EmitSettledDecimalChain(Utf8OwnedTreeParser.SettledDecimalChain root)
+        {
+            Budget.EnterDepth();
+            try
+            {
+                var decimalAtom = Utf8OwnedTreeSliceLowerer.GetCanonicalUnicodeShorthand(
+                    Utf8ScalarAsciiProjector.Shorthand.Decimal, false);
+                EmitOwnedBoundary(true, Utf8SliceWordKind.Unicode);
+                for (var copy = 0; copy < root.Copies; copy++)
+                {
+                    if (!EmitOwnedCounterRepeat(root.Minimum, root.Maximum, false, decimalAtom))
+                        throw new InvalidOperationException("The settled decimal repeat could not be emitted.");
+                    EmitLiteral('.', false);
+                }
+                if (!EmitOwnedCounterRepeat(root.LastMinimum, root.LastMaximum, false, decimalAtom))
+                    throw new InvalidOperationException("The settled decimal repeat could not be emitted.");
+                EmitOwnedBoundary(true, Utf8SliceWordKind.Unicode);
             }
             finally { Budget.LeaveDepth(); }
         }

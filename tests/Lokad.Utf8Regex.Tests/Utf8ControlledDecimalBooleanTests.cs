@@ -227,10 +227,12 @@ public sealed class Utf8ControlledDecimalBooleanTests
     {
         var input = Encoding.UTF8.GetBytes(text);
         using var tokenSource = new CancellationTokenSource();
+        using var uncompiled = new Utf8Regex(pattern, RegexOptions.CultureInvariant);
         using var ordinary = new Utf8Regex(pattern, RegexOptions.Compiled);
         using var limited = new Utf8Regex(pattern, RegexOptions.Compiled,
             new() { ResourcePolicy = new() { MaxWorkingBytes = 4096 } });
         var expected = new Utf8CaptureRange(start, end);
+        Assert.Equal(expected, uncompiled.Match(input));
         Assert.Equal(expected, ordinary.Match(input));
         Assert.Equal(expected, limited.Match(input, cancellationToken: tokenSource.Token));
         Span<Utf8CaptureRange> slots = stackalloc Utf8CaptureRange[1];

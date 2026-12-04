@@ -99,6 +99,33 @@ internal static class Utf8OwnedTreeParser
     internal readonly record struct SettledCapturePair(Utf8ScalarAsciiProjector.Shorthand First,
         Utf8ScalarAsciiProjector.Shorthand Second);
 
+    internal readonly record struct SettledDecimalChain(int Copies, int Minimum, int Maximum, int LastMinimum, int LastMaximum);
+
+    internal static SettledDecimalChain ReadSettledDecimalChain(in Utf8ConstructionPattern pattern)
+    {
+        var text = pattern.Text.AsSpan();
+        if (text.Length is < 27 or > 56 || !text.StartsWith(@"\b(?:\d{", StringComparison.Ordinal) ||
+            !text.EndsWith(@"\b", StringComparison.Ordinal))
+            return default;
+
+        var position = 7;
+        if (!ReadBrace(pattern, ref position, out var minimum, out var maximum, out _, out _) ||
+            minimum == 0 || maximum <= minimum || maximum > 3 ||
+            !text[position..].StartsWith(@"\.){", StringComparison.Ordinal))
+            return default;
+        position += 3;
+        if (!ReadBrace(pattern, ref position, out var copies, out var lastCopy, out _, out _) ||
+            copies is < 2 or > 3 || lastCopy != copies ||
+            !text[position..].StartsWith(@"\d{", StringComparison.Ordinal))
+            return default;
+        position += 2;
+        if (!ReadBrace(pattern, ref position, out var lastMinimum, out var lastMaximum, out _, out _) ||
+            lastMinimum == 0 || lastMaximum <= lastMinimum || lastMaximum > 3 || position != text.Length - 2)
+            return default;
+
+        return new(copies, minimum, maximum, lastMinimum, lastMaximum);
+    }
+
     internal static SettledCapturePair ReadSettledCapturePair(ReadOnlySpan<char> text)
     {
         // Each unnamed capture contains one canonical greedy plus. The

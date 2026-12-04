@@ -80,6 +80,26 @@ internal static class Utf8RegexPreparer
         finally { budget.LeaveDepth(); }
     }
 
+    internal static Utf8PreparedRegex PrepareSettledDecimalChain(Utf8OwnedTreeParser.SettledDecimalChain root,
+        Utf8BoundedProgramEmitter.Compilation proofCompilation, Utf8ConstructionBudget budget)
+    {
+        budget.EnterDepth();
+        try
+        {
+            var program = Utf8SliceLowerer.LowerSettledDecimalChain(root, proofCompilation, budget);
+            var searchPlan = Utf8SearchPlan.Prepare(new Utf8SearchFacts
+            {
+                MinRequiredLength = root.Copies * (root.Minimum + 1) + root.LastMinimum,
+                MaxPossibleLength = root.Copies * (4 * root.Maximum + 1) + 4 * root.LastMaximum,
+                LeadingBoundary = Utf8BoundaryRequirement.Boundary,
+                TrailingBoundary = Utf8BoundaryRequirement.Boundary,
+            }, program, budget);
+            return Utf8PreparedRegex.Create(default, NativeExecutionKind.FallbackRegex,
+                program, searchPlan, null, default, budget);
+        }
+        finally { budget.LeaveDepth(); }
+    }
+
     internal static Utf8PreparedRegex Prepare(in Utf8RegexAnalysis analyzedRegex, RegexOptions scalarOptions,
         Utf8BoundedProgramEmitter.Compilation proofCompilation = default, Utf8ConstructionBudget? budget = null)
     {
