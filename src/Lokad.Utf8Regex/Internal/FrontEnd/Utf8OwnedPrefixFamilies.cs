@@ -30,6 +30,17 @@ internal static class Utf8OwnedPrefixFamilies
         byte[][]? prefixes = null;
         try
         {
+            if (!budget.HasActiveCheckpoint &&
+                root is { Kind: Utf8TreeNodeKind.Concatenate, Children: Utf8TreeNode[] children } &&
+                children is [var assertion, var atom, ..] && IsEmptyPrefix(assertion.Kind) &&
+                IsStoppedClass(atom, limitUnfoldedProduct: (options & RegexOptions.IgnoreCase) == 0))
+            {
+                // This flat prefix stops at its first atom. The enclosing
+                // rollback keeps the two depth admissions of the usual walk.
+                budget.EnterDepth();
+                budget.EnterDepth();
+                return null;
+            }
             prefixes = FindCore(root, options, budget);
             if (prefixes is not null) scope?.Complete();
             return prefixes;
