@@ -23,29 +23,14 @@ internal static class Utf8FrontEnd
         using var owner = budget is null ? Utf8ConstructionScope.Enter() : null;
         budget ??= owner!.Budget;
         if (!pattern.IsUtf8 && options == RegexOptions.CultureInvariant && scalarOptions == options &&
-            !budget.HasActiveCheckpoint &&
-            Utf8OwnedTreeParser.ReadSettledRoot(pattern.Text) is
-                { First: not Utf8ScalarAsciiProjector.Shorthand.None } settledRoot &&
-            !budget.HasMemoryAllowance &&
+            !budget.HasActiveCheckpoint && !budget.HasMemoryAllowance &&
             budget.Maximum == Utf8ConstructionScope.DefaultInstructionCapacity &&
             budget.MaximumBytes == Utf8ConstructionScope.DefaultBufferBytes &&
-            budget.MaximumDepth == Utf8ConstructionScope.DefaultDepth)
+            budget.MaximumDepth == Utf8ConstructionScope.DefaultDepth &&
+            TryPrepareSettledSource(pattern, proofCompilation, budget) is { } prepared)
         {
             root = null;
             executionPatternOffset = 0;
-            var prepared = Utf8RegexPreparer.PrepareSettledRoot(pattern.Text, settledRoot, proofCompilation, budget);
-            owner?.Complete();
-            return prepared;
-        }
-        if (!pattern.IsUtf8 && pattern.Text.Length >= 11 && pattern.Text[0] == '\\' && pattern.Text[1] == 's' &&
-            options == RegexOptions.CultureInvariant && scalarOptions == options && !budget.HasActiveCheckpoint &&
-            !budget.HasMemoryAllowance && budget.Maximum == Utf8ConstructionScope.DefaultInstructionCapacity &&
-            budget.MaximumBytes == Utf8ConstructionScope.DefaultBufferBytes && budget.MaximumDepth == Utf8ConstructionScope.DefaultDepth &&
-            Utf8OwnedTreeParser.ReadSettledClassWindow(pattern) is { LiteralLength: > 0 } settledWindow)
-        {
-            root = null;
-            executionPatternOffset = 0;
-            var prepared = Utf8RegexPreparer.PrepareSettledClassWindow(pattern.Text, settledWindow, proofCompilation, budget);
             owner?.Complete();
             return prepared;
         }
@@ -57,6 +42,26 @@ internal static class Utf8FrontEnd
         executionPatternOffset = analysis.SemanticRegex.ExecutionPatternOffset;
         owner?.Complete();
         return result;
+    }
+
+    private static Utf8PreparedRegex? TryPrepareSettledSource(in Utf8ConstructionPattern pattern,
+        Utf8BoundedProgramEmitter.Compilation proofCompilation, Utf8ConstructionBudget budget)
+    {
+        var text = pattern.Text;
+        if (text.Length < 5) return null;
+        if (text[0] == '(')
+            return Utf8OwnedTreeParser.ReadSettledCapturePair(text) is
+                { First: not Utf8ScalarAsciiProjector.Shorthand.None } pair
+                ? Utf8RegexPreparer.PrepareSettledCapturePair(text, pair, proofCompilation, budget)
+                : null;
+        if (text[0] == '\\' && text[1] == 's' && text[2] is '[' or '(')
+            return Utf8OwnedTreeParser.ReadSettledClassWindow(pattern) is { LiteralLength: > 0 } classWindow
+                ? Utf8RegexPreparer.PrepareSettledClassWindow(text, classWindow, proofCompilation, budget)
+                : null;
+        return Utf8OwnedTreeParser.ReadSettledRoot(text) is
+            { First: not Utf8ScalarAsciiProjector.Shorthand.None } sequence
+            ? Utf8RegexPreparer.PrepareSettledRoot(text, sequence, proofCompilation, budget)
+            : null;
     }
 
     internal static Utf8RegexAnalysis Analyze(string pattern, RegexOptions options)

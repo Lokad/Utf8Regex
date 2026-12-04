@@ -59,6 +59,27 @@ internal static class Utf8RegexPreparer
         finally { budget.LeaveDepth(); }
     }
 
+    internal static Utf8PreparedRegex PrepareSettledCapturePair(string pattern, Utf8OwnedTreeParser.SettledCapturePair root,
+        Utf8BoundedProgramEmitter.Compilation proofCompilation, Utf8ConstructionBudget budget)
+    {
+        budget.EnterDepth();
+        try
+        {
+            var separator = pattern.AsSpan(5, pattern.Length - 10);
+            var program = Utf8SliceLowerer.LowerSettledCapturePair(root, separator, proofCompilation, budget);
+            var required = budget.EncodeUtf8(separator, separator.Length);
+            var searchPlan = Utf8SearchPlan.Prepare(new(Utf8SearchKind.ExactAsciiLiteral)
+            {
+                LiteralUtf8 = required,
+                RequiredPrefilterLiteralUtf8 = required,
+                MinRequiredLength = separator.Length + 2,
+            }, program, budget);
+            return Utf8PreparedRegex.Create(new(false, true, HasUnboundedRepeat: true), NativeExecutionKind.FallbackRegex,
+                program, searchPlan, null, default, budget);
+        }
+        finally { budget.LeaveDepth(); }
+    }
+
     internal static Utf8PreparedRegex Prepare(in Utf8RegexAnalysis analyzedRegex, RegexOptions scalarOptions,
         Utf8BoundedProgramEmitter.Compilation proofCompilation = default, Utf8ConstructionBudget? budget = null)
     {

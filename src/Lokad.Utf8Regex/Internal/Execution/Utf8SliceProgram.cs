@@ -1684,11 +1684,7 @@ internal static class Utf8SliceLowerer
         Utf8OwnedTreeParser.SettledRootSequence root, ReadOnlySpan<char> trailing,
         Utf8BoundedProgramEmitter.Compilation proofCompilation, Utf8ConstructionBudget budget)
     {
-        var catalog = Utf8CaptureCatalog.BorrowSmallUnnamed(0, budget)!;
-        var lowerer = new Lowering(catalog.GroupNames, false, false, false, Utf8ScalarCaseBehavior.Invariant, false, budget)
-        {
-            CaptureCatalog = catalog,
-        };
+        var lowerer = CreateSettledLowering(0, budget);
         try
         {
             var boundaries = root.WordBoundaries ? 2 : 0;
@@ -1698,10 +1694,10 @@ internal static class Utf8SliceLowerer
             {
                 if (!leading.IsEmpty) lowerer.EmitUnfoldedAsciiRun(leading);
                 if (root.WordBoundaries) lowerer.EmitOwnedBoundary(true, Utf8SliceWordKind.Unicode);
-                EmitRepeat(lowerer, root.First);
-                if (root.Second != Utf8ScalarAsciiProjector.Shorthand.None) EmitRepeat(lowerer, root.Second);
-                if (root.Third != Utf8ScalarAsciiProjector.Shorthand.None) EmitRepeat(lowerer, root.Third);
-                if (root.Fourth != Utf8ScalarAsciiProjector.Shorthand.None) EmitRepeat(lowerer, root.Fourth);
+                lowerer.EmitSettledRepeat(root.First);
+                if (root.Second != Utf8ScalarAsciiProjector.Shorthand.None) lowerer.EmitSettledRepeat(root.Second);
+                if (root.Third != Utf8ScalarAsciiProjector.Shorthand.None) lowerer.EmitSettledRepeat(root.Third);
+                if (root.Fourth != Utf8ScalarAsciiProjector.Shorthand.None) lowerer.EmitSettledRepeat(root.Fourth);
                 lowerer.EmitUnfoldedAsciiRun(trailing);
                 if (root.WordBoundaries) lowerer.EmitOwnedBoundary(true, Utf8SliceWordKind.Unicode);
             }
@@ -1709,23 +1705,12 @@ internal static class Utf8SliceLowerer
             return FinishLowering(lowerer, false, true, false, false, true, proofCompilation);
         }
         finally { lowerer.ReleaseConstructionStorage(); }
-
-        static void EmitRepeat(Lowering lowerer, Utf8ScalarAsciiProjector.Shorthand shorthand)
-        {
-            var atom = Utf8OwnedTreeSliceLowerer.GetCanonicalUnicodeShorthand(shorthand, false);
-            if (!lowerer.EmitOwnedCounterRepeat(1, long.MaxValue, false, atom))
-                throw new InvalidOperationException("The settled shorthand could not be emitted.");
-        }
     }
 
     internal static Utf8SliceProgram LowerSettledClassWindow(Utf8OwnedTreeParser.SettledClassWindow root,
         ReadOnlySpan<char> literal, Utf8BoundedProgramEmitter.Compilation proofCompilation, Utf8ConstructionBudget budget)
     {
-        var catalog = Utf8CaptureCatalog.BorrowSmallUnnamed(root.Captures ? 1 : 0, budget)!;
-        var lowerer = new Lowering(catalog.GroupNames, false, false, false, Utf8ScalarCaseBehavior.Invariant, false, budget)
-        {
-            CaptureCatalog = catalog,
-        };
+        var lowerer = CreateSettledLowering(root.Captures ? 1 : 0, budget);
         try
         {
             lowerer.EnsureCapacity(literal.Length + (root.Captures ? 9 : 7), exact: true);
@@ -1733,6 +1718,28 @@ internal static class Utf8SliceLowerer
             return FinishLowering(lowerer, false, true, false, false, true, proofCompilation);
         }
         finally { lowerer.ReleaseConstructionStorage(); }
+    }
+
+    internal static Utf8SliceProgram LowerSettledCapturePair(Utf8OwnedTreeParser.SettledCapturePair root,
+        ReadOnlySpan<char> separator, Utf8BoundedProgramEmitter.Compilation proofCompilation, Utf8ConstructionBudget budget)
+    {
+        var lowerer = CreateSettledLowering(2, budget);
+        try
+        {
+            lowerer.EnsureCapacity(separator.Length + 13, exact: true);
+            lowerer.EmitSettledCapturePair(root, separator);
+            return FinishLowering(lowerer, false, true, false, false, true, proofCompilation);
+        }
+        finally { lowerer.ReleaseConstructionStorage(); }
+    }
+
+    private static Lowering CreateSettledLowering(int captures, Utf8ConstructionBudget budget)
+    {
+        var catalog = Utf8CaptureCatalog.BorrowSmallUnnamed(captures, budget)!;
+        return new(catalog.GroupNames, false, false, false, Utf8ScalarCaseBehavior.Invariant, false, budget)
+        {
+            CaptureCatalog = catalog,
+        };
     }
 
     private readonly record struct EmissionRequest(Utf8SliceNode Node, bool Program, bool RightToLeft, bool? LookaheadPositive = null);
@@ -2234,6 +2241,29 @@ internal static class Utf8SliceLowerer
                 if (!EmitBoundedNode(space))
                     throw new InvalidOperationException("The settled class window could not be emitted.");
                 arena.Complete();
+            }
+            finally { Budget.LeaveDepth(); }
+        }
+
+        internal void EmitSettledRepeat(Utf8ScalarAsciiProjector.Shorthand shorthand)
+        {
+            var atom = Utf8OwnedTreeSliceLowerer.GetCanonicalUnicodeShorthand(shorthand, false);
+            if (!EmitOwnedCounterRepeat(1, long.MaxValue, false, atom))
+                throw new InvalidOperationException("The settled shorthand could not be emitted.");
+        }
+
+        internal void EmitSettledCapturePair(Utf8OwnedTreeParser.SettledCapturePair root, ReadOnlySpan<char> separator)
+        {
+            Budget.EnterDepth();
+            try
+            {
+                EmitCaptureStart(0, 0);
+                EmitSettledRepeat(root.First);
+                EmitCaptureEnd(0, 0);
+                EmitUnfoldedAsciiRun(separator);
+                EmitCaptureStart(1, 0);
+                EmitSettledRepeat(root.Second);
+                EmitCaptureEnd(1, 0);
             }
             finally { Budget.LeaveDepth(); }
         }

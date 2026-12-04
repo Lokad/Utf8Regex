@@ -96,6 +96,29 @@ internal static class Utf8OwnedTreeParser
             Second != Utf8ScalarAsciiProjector.Shorthand.None ? 2 : 1;
     }
 
+    internal readonly record struct SettledCapturePair(Utf8ScalarAsciiProjector.Shorthand First,
+        Utf8ScalarAsciiProjector.Shorthand Second);
+
+    internal static SettledCapturePair ReadSettledCapturePair(ReadOnlySpan<char> text)
+    {
+        // Each unnamed capture contains one canonical greedy plus. The
+        // complete separator is an ordinary literal in the same grammar.
+        if (text.Length is < 12 or > AsciiLiteralRunLength + 10 || text[0] != '(' || text[4] != ')' ||
+            text[^5] != '(' || text[^1] != ')')
+            return default;
+
+        var firstOffset = 1;
+        var first = ReadRepeat(text, ref firstOffset);
+        if (first == Utf8ScalarAsciiProjector.Shorthand.None) return default;
+        var secondOffset = text.Length - 4;
+        var second = ReadRepeat(text, ref secondOffset);
+        if (second == Utf8ScalarAsciiProjector.Shorthand.None) return default;
+
+        foreach (var character in text[5..^5])
+            if (!char.IsAscii(character) || !IsLiteralChar(character)) return default;
+        return new(first, second);
+    }
+
     internal static SettledRootSequence ReadSettledRoot(ReadOnlySpan<char> pattern)
     {
         // A settled root has up to four canonical greedy-plus terms and a
@@ -120,18 +143,21 @@ internal static class Utf8OwnedTreeParser
         var trailing = body[offset..];
         if (trailing.Length is < 2 or > AsciiLiteralRunLength || !IsAsciiAlphanumeric(trailing)) return default;
         return new(leadingLength, boundaries ? offset + 2 : offset, boundaries, first, second, third, fourth);
-
-        static Utf8ScalarAsciiProjector.Shorthand ReadRepeat(ReadOnlySpan<char> body, ref int offset)
-        {
-            if (body.Length - offset < 3 || body[offset] != '\\' || body[offset + 2] != '+' ||
-                Utf8ScalarClass.GetUnicodeShorthand(body[offset + 1]) is not { } scalar ||
-                scalar.CanonicalPositiveShorthand == Utf8ScalarAsciiProjector.Shorthand.None)
-                return Utf8ScalarAsciiProjector.Shorthand.None;
-
-            offset += 3;
-            return scalar.CanonicalPositiveShorthand;
-        }
     }
+
+    private static Utf8ScalarAsciiProjector.Shorthand ReadRepeat(ReadOnlySpan<char> body, ref int offset)
+    {
+        if (body.Length - offset < 3 || body[offset] != '\\' || body[offset + 2] != '+' ||
+            Utf8ScalarClass.GetUnicodeShorthand(body[offset + 1]) is not { } scalar ||
+            scalar.CanonicalPositiveShorthand == Utf8ScalarAsciiProjector.Shorthand.None)
+            return Utf8ScalarAsciiProjector.Shorthand.None;
+
+        offset += 3;
+        return scalar.CanonicalPositiveShorthand;
+    }
+
+    private static bool IsLiteralChar(char character) =>
+        character is not ('\\' or '.' or '[' or '{' or '(' or ')' or '|' or '*' or '+' or '?' or '^' or '$');
 
     private static bool IsAsciiAlphanumeric(ReadOnlySpan<char> literal)
     {
@@ -3341,22 +3367,6 @@ internal static class Utf8OwnedTreeParser
             }
 
             return true;
-        }
-
-        static bool IsLiteralChar(char character)
-        {
-            return character != '\\' &&
-                character != '.' &&
-                character != '[' &&
-                character != '{' &&
-                character != '(' &&
-                character != ')' &&
-                character != '|' &&
-                character != '*' &&
-                character != '+' &&
-                character != '?' &&
-                character != '^' &&
-                character != '$';
         }
 
         static bool IsQuantifierStart(char character)
