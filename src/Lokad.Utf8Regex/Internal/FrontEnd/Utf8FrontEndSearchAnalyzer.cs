@@ -44,6 +44,17 @@ internal static class Utf8FrontEndSearchAnalyzer
             TrailingBoundary = trailingBoundary,
         };
 
+        // A single captured category and its reference can supply a width
+        // but no literal candidate. The complete scalar shape rules out
+        // alternate prefixes and anchors before the tree walks.
+        if (program is { ReadsCaptures: true, Instructions:
+            [ { Kind: Utf8SliceInstructionKind.CaptureStart },
+              { Kind: Utf8SliceInstructionKind.CategorySet or Utf8SliceInstructionKind.Shorthand },
+              { Kind: Utf8SliceInstructionKind.CaptureEnd },
+              { Kind: Utf8SliceInstructionKind.Backref },
+              { Kind: Utf8SliceInstructionKind.Accept } ] } && !budget.HasActiveCheckpoint)
+            return facts;
+
         // Keep search priority and prepare each candidate only when it can be used.
         if (TrySelectTrailingFixedLengthAnchor(root, width, out var trailingKind))
             return facts with { Kind = trailingKind };
