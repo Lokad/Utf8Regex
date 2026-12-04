@@ -22,6 +22,20 @@ internal static class Utf8FrontEnd
     {
         using var owner = budget is null ? Utf8ConstructionScope.Enter() : null;
         budget ??= owner!.Budget;
+        if (!pattern.IsUtf8 && options == RegexOptions.CultureInvariant && scalarOptions == options &&
+            !budget.HasActiveCheckpoint &&
+            Utf8OwnedTreeParser.ReadSettledRoot(pattern.Text) is { LeadingLength: > 0 } settledRoot &&
+            !budget.HasMemoryAllowance &&
+            budget.Maximum == Utf8ConstructionScope.DefaultInstructionCapacity &&
+            budget.MaximumBytes == Utf8ConstructionScope.DefaultBufferBytes &&
+            budget.MaximumDepth == Utf8ConstructionScope.DefaultDepth)
+        {
+            root = null;
+            executionPatternOffset = 0;
+            var prepared = Utf8RegexPreparer.PrepareSettledRoot(pattern.Text, settledRoot, proofCompilation, budget);
+            owner?.Complete();
+            return prepared;
+        }
         var analysis = Analyze(pattern, options, budget, deferFallbackSearch: true);
         var result = Utf8RegexPreparer.Prepare(analysis, scalarOptions, proofCompilation, budget);
         // The caller may read the root while deriving literal capture facts.

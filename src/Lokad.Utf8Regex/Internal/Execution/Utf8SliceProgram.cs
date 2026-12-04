@@ -1680,6 +1680,34 @@ internal static class Utf8SliceLowerer
         finally { lowerer.ReleaseConstructionStorage(); }
     }
 
+    internal static Utf8SliceProgram LowerSettledRoot(ReadOnlySpan<char> leading,
+        Utf8ScalarAsciiProjector.Shorthand shorthand, ReadOnlySpan<char> trailing,
+        Utf8BoundedProgramEmitter.Compilation proofCompilation, Utf8ConstructionBudget budget)
+    {
+        var catalog = Utf8CaptureCatalog.BorrowSmallUnnamed(0, budget)!;
+        var lowerer = new Lowering(catalog.GroupNames, false, false, false, Utf8ScalarCaseBehavior.Invariant, false, budget)
+        {
+            CaptureCatalog = catalog,
+        };
+        try
+        {
+            // Two runs, four counter instructions and a final Accept.
+            lowerer.EnsureCapacity(leading.Length + trailing.Length + 5, exact: true);
+            budget.EnterDepth();
+            try
+            {
+                lowerer.EmitUnfoldedAsciiRun(leading);
+                var atom = Utf8OwnedTreeSliceLowerer.GetCanonicalUnicodeShorthand(shorthand, false);
+                if (!lowerer.EmitOwnedCounterRepeat(1, long.MaxValue, false, atom))
+                    throw new InvalidOperationException("The settled shorthand could not be emitted.");
+                lowerer.EmitUnfoldedAsciiRun(trailing);
+            }
+            finally { budget.LeaveDepth(); }
+            return FinishLowering(lowerer, false, true, false, false, true, proofCompilation);
+        }
+        finally { lowerer.ReleaseConstructionStorage(); }
+    }
+
     private readonly record struct EmissionRequest(Utf8SliceNode Node, bool Program, bool RightToLeft, bool? LookaheadPositive = null);
 
     private struct EmissionFrame(Utf8SliceNode root, bool program, bool rightToLeft, Lowering? owner, bool? lookaheadPositive)
@@ -2634,6 +2662,11 @@ internal static class Utf8SliceLowerer
 
         private bool EmitOwnedCounterRepeat(Utf8TreeNode term, Utf8SliceNode? atom, byte[]? mask = null, bool negatedMask = false,
             int asciiRange = 0)
+            => EmitOwnedCounterRepeat(term.M, term.IsUnboundedRepeat ? long.MaxValue : term.N,
+                term.Kind is Utf8TreeNodeKind.Onelazy or Utf8TreeNodeKind.Setlazy, atom, mask, negatedMask, asciiRange);
+
+        internal bool EmitOwnedCounterRepeat(int minimum, long maximum, bool lazy, Utf8SliceNode? atom, byte[]? mask = null,
+            bool negatedMask = false, int asciiRange = 0)
         {
             // These atom bodies have no captures and cannot match empty.
             // Keep the repeat and its body at their original live depths.
@@ -2641,15 +2674,13 @@ internal static class Utf8SliceLowerer
             try
             {
                 Budget.Checkpoint();
-                var maximum = term.IsUnboundedRepeat ? long.MaxValue : term.N;
-                ValidateRepeatBounds(term.M, maximum);
+                ValidateRepeatBounds(minimum, maximum);
                 var mark = BeginCounterRepeat(out var counter);
                 if (atom is null) EmitBoundedAsciiSet(mask!, negatedMask, asciiRange);
                 else if (!EmitBoundedNode(atom, mask)) return false;
                 Budget.Checkpoint();
-                var kind = term.Kind is Utf8TreeNodeKind.Onelazy or Utf8TreeNodeKind.Setlazy
-                    ? Utf8SliceInstructionKind.RepeatLazy : Utf8SliceInstructionKind.RepeatGreedy;
-                FinishCounterRepeat(mark, counter, term.M, maximum, kind, 0, false);
+                var kind = lazy ? Utf8SliceInstructionKind.RepeatLazy : Utf8SliceInstructionKind.RepeatGreedy;
+                FinishCounterRepeat(mark, counter, minimum, maximum, kind, 0, false);
                 return true;
             }
             finally { Budget.LeaveDepth(); }
@@ -2870,19 +2901,26 @@ internal static class Utf8SliceLowerer
         {
             // Only the forward, ordinary emitter reaches this checked ASCII
             // run. There is no parallel NonBacktracking scope vector to fill.
-            var destination = AppendSpan(count);
-            const int checkpointInterval = 64;
-            if (source is byte[] utf8)
+            if (source is not byte[] utf8)
             {
-                for (var index = 0; index < destination.Length; index++)
-                {
-                    if (index % checkpointInterval == 0) Budget.Checkpoint();
-                    destination[index] = new(Utf8SliceInstructionKind.Literal, utf8[index], 0, 0, 0);
-                }
+                var text = source is Utf8TreeNode node ? node.LiteralText.Span : ((string)source).AsSpan();
+                EmitUnfoldedAsciiRun(text[..count]);
                 return;
             }
 
-            var text = source is Utf8TreeNode node ? node.LiteralText.Span : ((string)source).AsSpan();
+            var destination = AppendSpan(count);
+            const int checkpointInterval = 64;
+            for (var index = 0; index < destination.Length; index++)
+            {
+                if (index % checkpointInterval == 0) Budget.Checkpoint();
+                destination[index] = new(Utf8SliceInstructionKind.Literal, utf8[index], 0, 0, 0);
+            }
+        }
+
+        internal void EmitUnfoldedAsciiRun(ReadOnlySpan<char> text)
+        {
+            var destination = AppendSpan(text.Length);
+            const int checkpointInterval = 64;
             for (var index = 0; index < destination.Length; index++)
             {
                 if (index % checkpointInterval == 0) Budget.Checkpoint();

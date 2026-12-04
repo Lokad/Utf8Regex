@@ -16,6 +16,35 @@ internal static class Utf8OwnedTreeParser
     private const int Infinite = 2147483647;
     private const int AsciiLiteralRunLength = 64;
 
+    internal readonly record struct SettledRootSequence(int LeadingLength, int TrailingOffset,
+        Utf8ScalarAsciiProjector.Shorthand Class);
+
+    internal static SettledRootSequence ReadSettledRoot(ReadOnlySpan<char> pattern)
+    {
+        // The entire root must consist of two completed ASCII literal runs
+        // around one canonical shorthand with a greedy plus.
+        if (pattern.Length is < 7 or > 2 * AsciiLiteralRunLength + 3) return default;
+        var leadingLength = pattern.IndexOf('\\');
+        var trailingOffset = leadingLength + 3;
+        var trailingLength = pattern.Length - trailingOffset;
+        if (leadingLength is < 2 or > AsciiLiteralRunLength ||
+            trailingLength is < 2 or > AsciiLiteralRunLength ||
+            pattern[leadingLength + 2] != '+' ||
+            Utf8ScalarClass.GetUnicodeShorthand(pattern[leadingLength + 1]) is not { } scalar ||
+            scalar.CanonicalPositiveShorthand == Utf8ScalarAsciiProjector.Shorthand.None ||
+            !IsAlphanumeric(pattern[trailingOffset..]) || !IsAlphanumeric(pattern[..leadingLength]))
+            return default;
+
+        return new(leadingLength, trailingOffset, scalar.CanonicalPositiveShorthand);
+
+        static bool IsAlphanumeric(ReadOnlySpan<char> literal)
+        {
+            foreach (var character in literal)
+                if (!char.IsAsciiLetterOrDigit(character)) return false;
+            return true;
+        }
+    }
+
     public static Utf8OwnedRegexTree? TryParse(string pattern, RegexOptions options)
         => TryParse(pattern, options, out _);
 

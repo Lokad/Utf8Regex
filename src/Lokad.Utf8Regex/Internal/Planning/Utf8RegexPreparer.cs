@@ -5,6 +5,33 @@ namespace Lokad.Utf8Regex.Internal.Planning;
 
 internal static class Utf8RegexPreparer
 {
+    internal static Utf8PreparedRegex PrepareSettledRoot(string pattern, Utf8OwnedTreeParser.SettledRootSequence root,
+        Utf8BoundedProgramEmitter.Compilation proofCompilation, Utf8ConstructionBudget budget)
+    {
+        budget.EnterDepth();
+        try
+        {
+            var leading = pattern.AsSpan(0, root.LeadingLength);
+            var trailing = pattern.AsSpan(root.TrailingOffset);
+            var program = Utf8SliceLowerer.LowerSettledRoot(leading, root.Class, trailing, proofCompilation, budget);
+
+            // The unbounded class ends the fixed prefix. Both literal runs
+            // are mandatory and the longest supplies the required needle.
+            var leadingBytes = budget.EncodeUtf8(leading, leading.Length);
+            var required = trailing.Length > leading.Length
+                ? budget.EncodeUtf8(trailing, trailing.Length) : leadingBytes;
+            var searchPlan = Utf8SearchPlan.Prepare(new(Utf8SearchKind.FixedDistanceAsciiLiteral)
+            {
+                LiteralUtf8 = leadingBytes,
+                RequiredPrefilterLiteralUtf8 = required,
+                MinRequiredLength = leading.Length + 1 + trailing.Length,
+            }, program, budget);
+            return Utf8PreparedRegex.Create(new(false, false, HasUnboundedRepeat: true),
+                NativeExecutionKind.FallbackRegex, program, searchPlan, null, default, budget);
+        }
+        finally { budget.LeaveDepth(); }
+    }
+
     internal static Utf8PreparedRegex Prepare(in Utf8RegexAnalysis analyzedRegex, RegexOptions scalarOptions,
         Utf8BoundedProgramEmitter.Compilation proofCompilation = default, Utf8ConstructionBudget? budget = null)
     {
