@@ -1600,7 +1600,7 @@ internal static class Utf8SliceLowerer
                         ?? throw new InvalidOperationException("Missing assertion parent.");
                     parent.LastSubprogram = program;
                 }
-                finally { owner.Dispose(); }
+                finally { owner.ReleaseConstructionStorage(); }
             }
             return null;
         }
@@ -1611,7 +1611,7 @@ internal static class Utf8SliceLowerer
                 ref var frame = ref Peek(frameCount, ref rootFrame, ref secondFrame, ref thirdFrame,
                     ref fourthFrame, ref fifthFrame, overflow);
                 frame.Scratch?.Dispose();
-                if (frame.Program) frame.Owner?.Dispose();
+                if (frame.Program) frame.Owner?.ReleaseConstructionStorage();
                 Pop(ref frameCount, ref frame, budget, overflow);
             }
             overflow?.Dispose();
@@ -1663,7 +1663,7 @@ internal static class Utf8SliceLowerer
                 (ulong)reservation.Instructions <= budget.Maximum - budget.Reserved &&
                 reservation.Instructions <= budget.AvailableArrayCapacity<Utf8SliceInstruction>())
             {
-                lowerer.Instructions.EnsureCapacity(reservation.Instructions, exact: true);
+                lowerer.EnsureCapacity(reservation.Instructions, exact: true);
                 if (reservation.SetMasks >= 3 && budget.MaximumDepth == Utf8ConstructionScope.DefaultDepth &&
                     !budget.CancellationToken.CanBeCanceled && budget.Deadline.IsInfinite &&
                     reservation.SetMasks <= budget.AvailableArrayCapacity<byte[]>())
@@ -1677,7 +1677,7 @@ internal static class Utf8SliceLowerer
             return FinishLowering(lowerer, empty, true, false, tree.UsesLiteralClassBracketSyntax,
                 true, proofCompilation);
         }
-        finally { lowerer.Dispose(); }
+        finally { lowerer.ReleaseConstructionStorage(); }
     }
 
     private readonly record struct EmissionRequest(Utf8SliceNode Node, bool Program, bool RightToLeft, bool? LookaheadPositive = null);
@@ -1703,9 +1703,8 @@ internal static class Utf8SliceLowerer
     {
         // A full buffer needs only its final Accept slot. Grow to the finished
         // extent so Take can transfer this array without allocating again.
-        var buffer = lowerer.Instructions;
-        if (buffer.Count == buffer.Capacity)
-            buffer.EnsureCapacity(checked(buffer.Count + 1), exact: true);
+        if (lowerer.Count == lowerer.Capacity)
+            lowerer.EnsureCapacity(checked(lowerer.Count + 1), exact: true);
         lowerer.Emit(new Utf8SliceInstruction(Utf8SliceInstructionKind.Accept, 0, 0, 0, 0));
         var assertions = lowerer.TakeAssertions();
 
@@ -1726,7 +1725,7 @@ internal static class Utf8SliceLowerer
             }
         }
 
-        var instructions = lowerer.Instructions.Take();
+        var instructions = lowerer.Take();
         if (!lowerer.MirrorExecute && !lowerer.NonBacktracking && lowerer.RepeatCount != 0)
             MarkBoundedEndTails(instructions, lowerer.HasAlternation, lowerer.Budget);
         if (lowerer.HasNullableNonBacktrackingLoop && lowerer.NonBacktrackingScopes is { } scopes)
@@ -1844,10 +1843,8 @@ internal static class Utf8SliceLowerer
         };
     }
 
-    private sealed class Lowering
+    private sealed class Lowering : Utf8ConstructionBuffer<Utf8SliceInstruction>
     {
-        internal readonly Utf8ConstructionBuffer<Utf8SliceInstruction> Instructions;
-        internal readonly Utf8ConstructionBudget Budget;
         internal Utf8ConstructionBuffer<Func<int, int>>? BackreferenceLowerings;
         // A single table already owns its payload. Stage that reference in
         // place and acquire a vector only when the program needs its slots.
@@ -1877,9 +1874,8 @@ internal static class Utf8SliceLowerer
         internal bool Failed;
 
         internal Lowering(string[]? groupNames, bool maintainBalance, bool matchCaseInsensitive, bool mirrorExecute, Utf8ScalarCaseBehavior caseBehavior, bool nonBacktracking, Utf8ConstructionBudget budget)
+            : base(budget, instructions: true)
         {
-            Budget = budget;
-            Instructions = new(budget, true);
             GroupNames = groupNames;
             MaintainBalance = maintainBalance;
             MatchCaseInsensitive = matchCaseInsensitive;
@@ -1893,9 +1889,9 @@ internal static class Utf8SliceLowerer
             if (groupNames is not null) GroupCount = groupNames.Length - 1;
         }
 
-        internal void Dispose()
+        internal void ReleaseConstructionStorage()
         {
-            Instructions.Dispose();
+            Dispose();
             BackreferenceLowerings?.Dispose();
             DisposeTable<byte[]>(_setMasks);
             DisposeTable<Utf8SliceNode.CategorySetMember[]>(_categorySetMembers);
@@ -1922,7 +1918,7 @@ internal static class Utf8SliceLowerer
 
         internal void Emit(Utf8SliceInstruction instruction)
         {
-            Instructions.Add(instruction);
+            Add(instruction);
             NonBacktrackingScopes?.Add(NonBacktrackingScope);
         }
 
@@ -2186,7 +2182,7 @@ internal static class Utf8SliceLowerer
         private void EmitLiteralRun(object source, int scalarCount, bool foldCase, bool rightToLeft,
             bool useInvariantAsciiSets)
         {
-            Instructions.EnsureCapacity(checked(Instructions.Count + scalarCount));
+            EnsureCapacity(checked(Count + scalarCount));
             if (source is byte[] utf8)
             {
                 ReadOnlySpan<byte> remaining = utf8;
@@ -2328,7 +2324,7 @@ internal static class Utf8SliceLowerer
         private int StartBranch(bool hasNext)
         {
             if (!hasNext) return -1;
-            var fork = Instructions.Count;
+            var fork = Count;
             Emit(new(Utf8SliceInstructionKind.Fork, 0, 0, 0, 0));
             return fork;
         }
@@ -2337,9 +2333,9 @@ internal static class Utf8SliceLowerer
         {
             var fork = StartBranch(hasNext: true);
             if (!lazy) return fork;
-            var skip = Instructions.Count;
+            var skip = Count;
             Emit(new(Utf8SliceInstructionKind.Jump, 0, 0, 0, 0));
-            Patch(fork, Instructions.Count);
+            Patch(fork, Count);
             return skip;
         }
 
@@ -2348,10 +2344,10 @@ internal static class Utf8SliceLowerer
             if (fork < 0) return;
             // Unpublished jumps link back to earlier exits. A one-based
             // index gives each branch list a zero sentinel.
-            var exit = Instructions.Count + 1;
+            var exit = Count + 1;
             Emit(new(Utf8SliceInstructionKind.Jump, jump, 0, 0, 0));
             jump = exit;
-            Patch(fork, Instructions.Count);
+            Patch(fork, Count);
         }
 
         private void FinishAlternation(int jump)
@@ -2360,8 +2356,8 @@ internal static class Utf8SliceLowerer
             {
                 Budget.Checkpoint();
                 var exit = jump - 1;
-                jump = Instructions[exit].A;
-                Patch(exit, Instructions.Count);
+                jump = this[exit].A;
+                Patch(exit, Count);
             }
         }
 
@@ -2562,7 +2558,7 @@ internal static class Utf8SliceLowerer
             {
                 // The class emits exactly one instruction. Resolve the same
                 // fork and continuation without staging a frame to patch them.
-                var fail = Instructions.Count + (positive ? 4 : 3);
+                var fail = Count + (positive ? 4 : 3);
                 Emit(new(Utf8SliceInstructionKind.Fork, positive ? fail : fail + 1, 1,
                     Utf8SliceInstruction.InlineClassAssertion, positive ? 1 : 0));
                 Budget.EnterDepth();
@@ -2624,7 +2620,7 @@ internal static class Utf8SliceLowerer
                 if (!EmitOwnedNode(body, catalog, arena, depth + 1, ref facts, ref requiredLiteral, false, out var bodyWidth, out _))
                     return false;
                 Budget.Checkpoint();
-                Patch(exit, Instructions.Count);
+                Patch(exit, Count);
                 if (measureWidth)
                 {
                     var width = new Utf8OwnedFindOptimizations.WidthAccumulator(term.Kind);
@@ -2728,22 +2724,22 @@ internal static class Utf8SliceLowerer
             try
             {
                 ReserveSmallUnroll(repeat.M, upper);
-                var start = Instructions.Count;
+                var start = Count;
                 var firstCounter = RepeatCount;
                 Budget.Checkpoint();
                 var requiredLiteral = default(Utf8OwnedRequiredLiterals.LeafSelection);
                 if (!EmitOwnedNode(body, catalog, arena, depth + 1, ref facts, ref requiredLiteral, false, out var bodyWidth, out _))
                     return false;
-                var end = Instructions.Count;
+                var end = Count;
                 var counterCount = RepeatCount - firstCounter;
                 for (var copy = 1; copy < repeat.M; copy++)
                 {
-                    var offset = Instructions.Count - start;
+                    var offset = Count - start;
                     var counterOffset = RepeatCount - firstCounter;
                     for (var index = start; index < end; index++)
                     {
                         Budget.Checkpoint();
-                        var instruction = Instructions[index];
+                        var instruction = this[index];
                         Emit(instruction.Kind switch
                         {
                             Utf8SliceInstructionKind.RepeatGreedy or Utf8SliceInstructionKind.RepeatLazy =>
@@ -2829,7 +2825,7 @@ internal static class Utf8SliceLowerer
                     prepareUnbranchedSearch: false, proofCompilation: default);
                 return true;
             }
-            finally { body.Dispose(); }
+            finally { body.ReleaseConstructionStorage(); }
         }
 
         private Utf8SliceProgram CreateSingleAtomBody(Utf8SliceNode node, string[] groupNames, bool rightToLeft)
@@ -2874,7 +2870,7 @@ internal static class Utf8SliceLowerer
         {
             // Only the forward, ordinary emitter reaches this checked ASCII
             // run. There is no parallel NonBacktracking scope vector to fill.
-            var destination = Instructions.AppendSpan(count);
+            var destination = AppendSpan(count);
             const int checkpointInterval = 64;
             if (source is byte[] utf8)
             {
@@ -2983,7 +2979,7 @@ internal static class Utf8SliceLowerer
                             else
                             {
                                 var copies = frame.Maximum == long.MaxValue ? frame.Minimum : frame.Maximum;
-                                Budget.CheckReplacementMinimum((ulong)Instructions.Capacity, (ulong)Instructions.Count + (ulong)copies);
+                                Budget.CheckReplacementMinimum((ulong)Capacity, (ulong)Count + (ulong)copies);
                             }
                             frame.Stage = 1;
                         }
@@ -3023,7 +3019,7 @@ internal static class Utf8SliceLowerer
                                 if (!frame.NullableLoop)
                                     Emit(new(Utf8SliceInstructionKind.Jump, frame.Mark, 0, 0, 0));
                                 NonBacktrackingScope = frame.ParentScope;
-                                Patch(frame.Mark, Instructions.Count);
+                                Patch(frame.Mark, Count);
                                 frame.Stage = 4;
                             }
                             else
@@ -3036,7 +3032,7 @@ internal static class Utf8SliceLowerer
                         if (frame.Stage == 2 && frame.Index < frame.Maximum)
                         {
                             frame.Scratch ??= Utf8ConstructionBuffer<int>.Create(Budget);
-                            frame.Mark = Instructions.Count;
+                            frame.Mark = Count;
                             Emit(new(Utf8SliceInstructionKind.Fork, 0, repeat.Lazy ? 1 : 0, 0, 0));
                             frame.ParentScope = NonBacktrackingScope;
                             frame.NullableLoop = repeat.Body.Facts is { CanMatchEmpty: true, IsZeroWidth: false };
@@ -3051,7 +3047,7 @@ internal static class Utf8SliceLowerer
                             return true;
                         }
                         if (frame.Scratch is { } remainingExits)
-                            foreach (var exit in remainingExits) { Budget.Checkpoint(); Patch(exit, Instructions.Count); }
+                            foreach (var exit in remainingExits) { Budget.Checkpoint(); Patch(exit, Count); }
                         break;
                     }
                     if (frame.Stage == 0 && !MirrorExecute && repeat.Minimum is 2 or 3 && repeat.Minimum == repeat.Maximum)
@@ -3096,10 +3092,10 @@ internal static class Utf8SliceLowerer
                         {
                             if (repeat.Minimum == 0)
                             {
-                                frame.Jump = Instructions.Count;
+                                frame.Jump = Count;
                                 Emit(new(Utf8SliceInstructionKind.Fork, 0, 0, 0, 0));
                             }
-                            frame.Mark = Instructions.Count;
+                            frame.Mark = Count;
                             frame.Stage = 3;
                             request = new(repeat.Body, false, false);
                             return true;
@@ -3109,13 +3105,13 @@ internal static class Utf8SliceLowerer
                     {
                         // Each completed body has already advanced the input.
                         // A plain fork preserves greedy exits and capture undo.
-                        Emit(new(Utf8SliceInstructionKind.Fork, Instructions.Count + 2, 0, 0, 0));
+                        Emit(new(Utf8SliceInstructionKind.Fork, Count + 2, 0, 0, 0));
                         // Jump.B carries the required delimiter plus one, or zero
                         // for a loop without a proved delimiter.
                         var delimiter = GetDelimitedAsciiRunByte(repeat.Body);
                         HasCounterlessAlternationLoop |= delimiter < 0;
                         Emit(new(Utf8SliceInstructionKind.Jump, frame.Mark, delimiter + 1, 0, 0));
-                        if (repeat.Minimum == 0) Patch(frame.Jump, Instructions.Count);
+                        if (repeat.Minimum == 0) Patch(frame.Jump, Count);
                         break;
                     }
                     // Zero or one iteration needs a branch, not a counter or
@@ -3133,7 +3129,7 @@ internal static class Utf8SliceLowerer
                             request = new(repeat.Body, false, MirrorExecute);
                             return true;
                         }
-                        Patch(frame.Mark, Instructions.Count);
+                        Patch(frame.Mark, Count);
                         break;
                     }
                     if (frame.Stage == 0)
@@ -3145,7 +3141,7 @@ internal static class Utf8SliceLowerer
                     }
                     var stopBytes = FindGuardedRepeatStopBytes(repeat, frame.Mark);
                     var orderedBodyConsumes = repeat is { Maximum: long.MaxValue, Minimum: <= 1 } &&
-                        Instructions.Count < 64 && Instructions.Count - frame.Mark > 2 &&
+                        Count < 64 && Count - frame.Mark > 2 &&
                         repeat.Body.Facts.Minimum > 0;
                     var repeatKind = repeat.Lazy ? Utf8SliceInstructionKind.RepeatLazy : Utf8SliceInstructionKind.RepeatGreedy;
                     if (repeat.GuardEmptyAfterMinimum && repeat.Minimum > 0 && repeat.Minimum < repeat.Maximum &&
@@ -3211,19 +3207,19 @@ internal static class Utf8SliceLowerer
                 case Utf8SliceNode.AtomicNode atomic:
                     if (frame.Stage == 0)
                     {
-                        frame.Mark = Instructions.Count;
+                        frame.Mark = Count;
                         Emit(new(Utf8SliceInstructionKind.Fork, 0, 2, 0, 0));
                         frame.Stage = 1;
                         request = new(atomic.Body, false, MirrorExecute);
                         return true;
                     }
                     Emit(new(Utf8SliceInstructionKind.AtomicCommit, 0, 0, 0, 0));
-                    var atomicJump = Instructions.Count;
+                    var atomicJump = Count;
                     Emit(new(Utf8SliceInstructionKind.Jump, 0, 0, 0, 0));
-                    var atomicFail = Instructions.Count;
+                    var atomicFail = Count;
                     Emit(new(Utf8SliceInstructionKind.Fail, 0, 0, 0, 0));
                     Patch(frame.Mark, atomicFail);
-                    Patch(atomicJump, Instructions.Count);
+                    Patch(atomicJump, Count);
                     break;
                 case Utf8SliceNode.ConditionalNode conditional:
                     if (conditional.TestBody is { } testBody)
@@ -3235,7 +3231,7 @@ internal static class Utf8SliceLowerer
                         switch (frame.Stage)
                         {
                             case 0:
-                                frame.Mark = Instructions.Count;
+                                frame.Mark = Count;
                                 Emit(new(Utf8SliceInstructionKind.Fork, 0, 0, 0, 0));
                                 frame.Stage = 1;
                                 request = new(testBody, false, MirrorExecute, true); return true;
@@ -3243,35 +3239,35 @@ internal static class Utf8SliceLowerer
                                 frame.Stage = 2;
                                 request = new(conditional.YesBody, false, MirrorExecute); return true;
                             case 2:
-                                frame.Jump = Instructions.Count;
+                                frame.Jump = Count;
                                 Emit(new(Utf8SliceInstructionKind.Jump, 0, 0, 0, 0));
-                                Patch(frame.Mark, Instructions.Count);
+                                Patch(frame.Mark, Count);
                                 frame.Stage = 3;
                                 request = new(testBody, false, MirrorExecute, false); return true;
                             case 3:
                                 frame.Stage = 4;
                                 request = new(conditional.NoBody, false, MirrorExecute); return true;
                             default:
-                                Patch(frame.Jump, Instructions.Count); break;
+                                Patch(frame.Jump, Count); break;
                         }
                         break;
                     }
                     if (frame.Stage == 0)
                     {
-                        frame.Mark = Instructions.Count;
+                        frame.Mark = Count;
                         Emit(new(Utf8SliceInstructionKind.TestGroup, conditional.TestSlot, 0, 0, 0));
                         frame.Stage = 1;
                         request = new(conditional.YesBody, false, MirrorExecute); return true;
                     }
                     if (frame.Stage == 1)
                     {
-                        frame.Jump = Instructions.Count;
+                        frame.Jump = Count;
                         Emit(new(Utf8SliceInstructionKind.Jump, 0, 0, 0, 0));
-                        Instructions[frame.Mark] = new(Utf8SliceInstructionKind.TestGroup, conditional.TestSlot, Instructions.Count, 0, 0);
+                        this[frame.Mark] = new(Utf8SliceInstructionKind.TestGroup, conditional.TestSlot, Count, 0, 0);
                         frame.Stage = 2;
                         request = new(conditional.NoBody, false, MirrorExecute); return true;
                     }
-                    Patch(frame.Jump, Instructions.Count);
+                    Patch(frame.Jump, Count);
                     break;
                 case Utf8SliceNode.LookaheadNode ahead:
                     return EmitLookahead(ahead.Body, ahead.Positive, ref frame, out request);
@@ -3331,7 +3327,7 @@ internal static class Utf8SliceLowerer
         private int BeginCounterRepeat(out int counter)
         {
             counter = RepeatCount++;
-            var mark = Instructions.Count;
+            var mark = Count;
             Emit(new(Utf8SliceInstructionKind.RepeatGreedy, 0, 0, 0, 0));
             return mark;
         }
@@ -3340,9 +3336,9 @@ internal static class Utf8SliceLowerer
             Utf8SliceInstructionKind kind, int stopBytes, bool orderedBodyConsumes)
         {
             Emit(new(Utf8SliceInstructionKind.RepeatEnd, mark, stopBytes, orderedBodyConsumes ? 1 : 0, 0));
-            var exit = Instructions.Count;
+            var exit = Count;
             Emit(new(Utf8SliceInstructionKind.RepeatExit, counter, 0, 0, 0));
-            Instructions[mark] = new(kind, exit, counter, unchecked((int)minimum),
+            this[mark] = new(kind, exit, counter, unchecked((int)minimum),
                 maximum == long.MaxValue ? -1 : unchecked((int)maximum));
         }
 
@@ -3408,15 +3404,15 @@ internal static class Utf8SliceLowerer
 
         private void ReserveSmallUnroll(int copies, int instructionsPerCopy)
         {
-            if (Instructions.Capacity >= 32 || Budget.HasMemoryAllowance ||
+            if (Capacity >= 32 || Budget.HasMemoryAllowance ||
                 Budget.MaximumBytes != Utf8ConstructionScope.DefaultBufferBytes ||
                 Budget.Maximum != Utf8ConstructionScope.DefaultInstructionCapacity) return;
 
-            var upper = (uint)(Instructions.Count + copies * instructionsPerCopy);
+            var upper = (uint)(Count + copies * instructionsPerCopy);
             var capacity = (int)BitOperations.RoundUpToPowerOf2(upper);
             if ((ulong)capacity <= Budget.Maximum - Budget.Reserved &&
                 capacity <= Budget.AvailableArrayCapacity<Utf8SliceInstruction>())
-                Instructions.EnsureCapacity(capacity, exact: true);
+                EnsureCapacity(capacity, exact: true);
         }
 
         private static int GetDelimitedAsciiRunByte(Utf8SliceNode body)
@@ -3432,10 +3428,10 @@ internal static class Utf8SliceLowerer
         private void CompleteNullableNonBacktrackingIteration(ref EmissionFrame frame, int continueAt)
         {
             var scope = NonBacktrackingScope ?? throw new InvalidOperationException("Missing nullable iteration scope.");
-            scope.End = Instructions.Count;
-            scope.ContinueAt = continueAt < 0 ? Instructions.Count + 1 : continueAt;
+            scope.End = Count;
+            scope.ContinueAt = continueAt < 0 ? Count + 1 : continueAt;
             frame.Scratch ??= Utf8ConstructionBuffer<int>.Create(Budget);
-            frame.Scratch.Add(Instructions.Count);
+            frame.Scratch.Add(Count);
             // Lifting replaces this marker with the continuation after scalar
             // progress or the patched repeat exit after an empty completion.
             Emit(new(Utf8SliceInstructionKind.Jump, 0, 0, 0, 0));
@@ -3452,7 +3448,7 @@ internal static class Utf8SliceLowerer
                 frame.Stage = 1;
                 if (!MirrorExecute)
                 {
-                    frame.Mark = Instructions.Count;
+                    frame.Mark = Count;
                     Emit(new(Utf8SliceInstructionKind.Fork, 0, 1, 0, 0));
                 }
                 request = new(body, MirrorExecute, false);
@@ -3470,32 +3466,32 @@ internal static class Utf8SliceLowerer
                 return false;
             }
             var first = frame.Mark + 1;
-            var inlinePrefixLength = Utf8SliceAssertion.FindInlineLiteralPrefixLength(Instructions.Span,
-                first, Instructions.Count, Budget);
+            var inlinePrefixLength = Utf8SliceAssertion.FindInlineLiteralPrefixLength(Span,
+                first, Count, Budget);
             var inlineBody = inlinePrefixLength >= 0 ? inlinePrefixLength + 1 : 0;
-            if (Instructions.Count - first == 1 && Instructions[first].IsInlineAssertionClass)
+            if (Count - first == 1 && this[first].IsInlineAssertionClass)
                 inlineBody = Utf8SliceInstruction.InlineClassAssertion;
             Emit(new(Utf8SliceInstructionKind.Commit, 0, 0, 0, 0));
             if (positive)
             {
-                var jump = Instructions.Count;
+                var jump = Count;
                 Emit(new(Utf8SliceInstructionKind.Jump, 0, 0, 0, 0));
-                var fail = Instructions.Count;
+                var fail = Count;
                 Emit(new(Utf8SliceInstructionKind.Fail, 0, 0, 0, 0));
                 Patch(frame.Mark, fail);
-                Patch(jump, Instructions.Count);
+                Patch(jump, Count);
             }
             else
             {
                 Emit(new(Utf8SliceInstructionKind.Fail, 0, 0, 0, 0));
-                Patch(frame.Mark, Instructions.Count);
+                Patch(frame.Mark, Count);
             }
             // Preserve the emitted edges for program analyses. The runner can
             // evaluate a proved body at the fork without materializing its frame.
             if (inlineBody != 0)
             {
-                var target = Instructions[frame.Mark].A;
-                Instructions[frame.Mark] = new(Utf8SliceInstructionKind.Fork, target, 1,
+                var target = this[frame.Mark].A;
+                this[frame.Mark] = new(Utf8SliceInstructionKind.Fork, target, 1,
                     inlineBody, positive ? 1 : 0);
             }
             return false;
@@ -3506,7 +3502,7 @@ internal static class Utf8SliceLowerer
             if (MirrorExecute || repeat.Lazy || repeat.Minimum != 0 || repeat.Maximum != long.MaxValue ||
                 repeat.Body is not Utf8SliceNode.AlternationNode)
                 return 0;
-            var code = Instructions.Span;
+            var code = Span;
             var atom = code.Length - 1;
             if (code[atom] is not { Kind: Utf8SliceInstructionKind.Dot, A: 1 }) return 0;
 
@@ -3561,8 +3557,8 @@ internal static class Utf8SliceLowerer
 
         private void Patch(int index, int target)
         {
-            var existing = Instructions[index];
-            Instructions[index] = new Utf8SliceInstruction(existing.Kind, target, existing.B, existing.C, existing.D);
+            var existing = this[index];
+            this[index] = new Utf8SliceInstruction(existing.Kind, target, existing.B, existing.C, existing.D);
         }
     }
 }

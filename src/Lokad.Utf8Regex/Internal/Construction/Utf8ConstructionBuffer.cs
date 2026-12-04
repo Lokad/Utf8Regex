@@ -5,7 +5,7 @@ namespace Lokad.Utf8Regex.Internal;
 /// <summary>Exact array-backed construction vector/stack. Admission covers both
 /// extents during growth and final copying; Take transfers the final array loan.
 /// Elements borrowed from callers retain their independent ownership.</summary>
-internal sealed class Utf8ConstructionBuffer<T>(Utf8ConstructionBudget budget, bool instructions) : IDisposable
+internal class Utf8ConstructionBuffer<T>(Utf8ConstructionBudget budget, bool instructions) : IDisposable
 {
     private T[] _items = [];
     // Opt-in descriptor acquisition for construction-owned parser collections.
