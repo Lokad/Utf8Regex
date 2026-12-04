@@ -205,8 +205,7 @@ internal static class Utf8OwnedTreeParser
                 }
                 finally { finalization.Dispose(); }
             }
-            var culture = state.ConstructionCulture;
-            var result = Utf8OwnedRegexTree.Create(root, treeOptions, culture, captureCatalog,
+            var result = Utf8OwnedRegexTree.Create(root, treeOptions, state.CaseBehavior, captureCatalog,
                 state.UsesLiteralClassBracketSyntax, state.UsesIgnoreCase, features, literalEligibility);
             leadingOptions = state.LeadingGlobalOptions;
             storage.Complete();
@@ -3981,7 +3980,6 @@ internal static class Utf8OwnedTreeParser
         public Utf8ConstructionPattern Pattern;
         public int PatternLength { readonly get; private set; }
         public RegexOptions Options;
-        public CultureInfo ConstructionCulture;
         public Utf8ScalarCaseBehavior CaseBehavior;
         public int Position;
         public int Groups;
@@ -4018,10 +4016,9 @@ internal static class Utf8OwnedTreeParser
             // checks it repeatedly regardless of the borrowed storage kind.
             PatternLength = pattern.Length;
             Options = options;
-            ConstructionCulture = (options & RegexOptions.CultureInvariant) != 0
-                ? CultureInfo.InvariantCulture
-                : CultureInfo.CurrentCulture;
-            CaseBehavior = Utf8SliceCaseEquivalences.GetBehavior(ConstructionCulture, options);
+            CaseBehavior = (options & RegexOptions.CultureInvariant) != 0
+                ? Utf8ScalarCaseBehavior.Invariant
+                : Utf8SliceCaseEquivalences.GetBehavior(CultureInfo.CurrentCulture);
             LeadingGlobalOptions = (0, options);
             ExpressionBranchDepth = -1;
         }

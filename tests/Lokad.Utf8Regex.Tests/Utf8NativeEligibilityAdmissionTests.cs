@@ -1,4 +1,3 @@
-using System.Globalization;
 using System.Text.RegularExpressions;
 using Lokad.Utf8Regex.Internal.Execution;
 using Lokad.Utf8Regex.Internal.FrontEnd;
@@ -19,7 +18,7 @@ public sealed class Utf8NativeEligibilityAdmissionTests
     }
 
     private static Utf8OwnedRegexTree Tree(Utf8TreeNode root) => Utf8OwnedRegexTree.Create(root, RegexOptions.CultureInvariant,
-        CultureInfo.InvariantCulture, Seed.CaptureCatalog, false, false, default, default);
+        Utf8ScalarCaseBehavior.Invariant, Seed.CaptureCatalog, false, false, default, default);
 
     private static Utf8OwnedRegexTree Make(int depth)
     {

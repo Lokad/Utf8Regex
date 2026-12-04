@@ -74,7 +74,7 @@ public sealed class Utf8OwnedTreeContinuationTests
             parent.Children = body;
             body = parent;
         }
-        var wrapped = Utf8OwnedRegexTree.Create(body, tree.Options, tree.Culture, tree.CaptureCatalog,
+        var wrapped = Utf8OwnedRegexTree.Create(body, tree.Options, tree.CaseBehavior, tree.CaptureCatalog,
             tree.UsesLiteralClassBracketSyntax, tree.UsesIgnoreCase, tree.Features, tree.LiteralEligibility);
         AssertDeepTree(wrapped, depth);
     }

@@ -1,4 +1,3 @@
-using System.Globalization;
 using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Text.RegularExpressions;
@@ -106,9 +105,9 @@ public sealed class Utf8TreeObjectAdmissionTests
             var checkpoint = owner.Budget.ReservedBytes;
             Utf8OwnedRegexTree? result = null;
             var failure = Record.Exception(() => result = full
-                ? Utf8OwnedRegexTree.Create(seed.Root, seed.Options, seed.Culture, seed.CaptureCatalog,
+                ? Utf8OwnedRegexTree.Create(seed.Root, seed.Options, seed.CaseBehavior, seed.CaptureCatalog,
                     true, true, seed.Features, seed.LiteralEligibility)
-                : Utf8OwnedRegexTree.Create(seed.Root, seed.Options, seed.Culture, null,
+                : Utf8OwnedRegexTree.Create(seed.Root, seed.Options, seed.CaseBehavior, null,
                     false, false, seed.Features, seed.LiteralEligibility));
             Assert.Equal(0ul, owner.Budget.Depth);
             if (cutoff < maximum)
@@ -123,7 +122,7 @@ public sealed class Utf8TreeObjectAdmissionTests
                 Assert.NotNull(result);
                 Assert.Equal(128 + loan, owner.Budget.ReservedBytes);
                 Assert.Same(seed.Root, result.Root);
-                Assert.Same(CultureInfo.InvariantCulture, result.Culture);
+                Assert.Equal(seed.CaseBehavior, result.CaseBehavior);
                 Assert.Equal(full, result.UsesLiteralClassBracketSyntax);
                 Assert.Equal(full, result.UsesIgnoreCase);
                 Assert.Equal(seed.Features, result.Features);

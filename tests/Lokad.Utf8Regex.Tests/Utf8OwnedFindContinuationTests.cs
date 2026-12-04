@@ -21,7 +21,7 @@ public sealed class Utf8OwnedFindContinuationTests
             wrapper.Children = body;
             body = wrapper;
         }
-        return Utf8OwnedRegexTree.Create(body, tree.Options, tree.Culture, tree.CaptureCatalog,
+        return Utf8OwnedRegexTree.Create(body, tree.Options, tree.CaseBehavior, tree.CaptureCatalog,
             tree.UsesLiteralClassBracketSyntax, tree.UsesIgnoreCase, tree.Features, tree.LiteralEligibility);
     }
 

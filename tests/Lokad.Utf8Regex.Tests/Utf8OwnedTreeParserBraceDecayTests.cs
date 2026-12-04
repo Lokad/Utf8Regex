@@ -1,4 +1,3 @@
-using System.Globalization;
 using System.Text;
 using System.Text.RegularExpressions;
 using Lokad.Utf8Regex.Internal.FrontEnd;
@@ -67,7 +66,6 @@ public sealed class Utf8OwnedTreeParserBraceDecayTests
         Assert.Equal(oracle.GetGroupNumbers().Length, actual.CaptureCatalog!.GroupNumbers.Length);
         Assert.Equal(oracle.GetGroupNames(), actual.CaptureCatalog!.GroupNames);
         Assert.Equal((RegexOptions)options, actual.Options);
-        Assert.Equal(CultureInfo.InvariantCulture.Name, actual.Culture?.Name);
         var product = new Utf8Regex(pattern, options: (RegexOptions)options);
         AssertProductMatchesOracle(oracle, product, inputs);
     }

@@ -1,5 +1,4 @@
 using System.Text.RegularExpressions;
-using System.Globalization;
 using System.Text;
 using Lokad.Utf8Regex.Internal.FrontEnd;
 
@@ -235,7 +234,6 @@ public sealed class Utf8OwnedTreeParserTests
         Assert.Equal(oracle.GetGroupNumbers().Length, actual.CaptureCatalog!.GroupNumbers.Length);
         Assert.Equal(oracle.GetGroupNames(), actual.CaptureCatalog!.GroupNames);
         Assert.Equal(RegexOptions.CultureInvariant, actual.Options);
-        Assert.Equal(CultureInfo.InvariantCulture.Name, actual.Culture?.Name);
     }
 
     [Theory]
@@ -248,7 +246,6 @@ public sealed class Utf8OwnedTreeParserTests
         Assert.Equal(oracle.GetGroupNumbers().Length, actual.CaptureCatalog!.GroupNumbers.Length);
         Assert.Equal(oracle.GetGroupNames(), actual.CaptureCatalog!.GroupNames);
         Assert.Equal((RegexOptions)expectedOptions, actual.Options);
-        Assert.Equal(CultureInfo.InvariantCulture.Name, actual.Culture?.Name);
     }
 
     public static IEnumerable<object?[]> DeclineCases()
@@ -341,7 +338,6 @@ public sealed class Utf8OwnedTreeParserTests
         Assert.Equal(oracle.GetGroupNumbers().Length, actual.CaptureCatalog!.GroupNumbers.Length);
         Assert.Equal(oracle.GetGroupNames(), actual.CaptureCatalog!.GroupNames);
         Assert.Equal((RegexOptions)expectedOptions, actual.Options);
-        Assert.Equal((options & RegexOptions.CultureInvariant) != 0 ? CultureInfo.InvariantCulture.Name : CultureInfo.CurrentCulture.Name, actual.Culture?.Name);
     }
 
 }

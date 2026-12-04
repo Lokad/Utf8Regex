@@ -38,7 +38,7 @@ public sealed class Utf8OwnedSearchContinuationTests
         Assert.NotNull(tree);
         var body = tree.Root;
         for (var index = 0; index < depth; index++) body = Parent(kind, body);
-        var wrapped = Utf8OwnedRegexTree.Create(body, tree.Options, tree.Culture, tree.CaptureCatalog,
+        var wrapped = Utf8OwnedRegexTree.Create(body, tree.Options, tree.CaseBehavior, tree.CaptureCatalog,
             tree.UsesLiteralClassBracketSyntax, tree.UsesIgnoreCase, tree.Features, tree.LiteralEligibility);
         return new Utf8SemanticRegex(pattern, options, 0, options, wrapped);
     }

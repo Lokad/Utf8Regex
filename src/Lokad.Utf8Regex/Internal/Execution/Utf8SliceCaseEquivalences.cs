@@ -20,10 +20,9 @@ internal enum Utf8ScalarCaseBehavior : byte
 /// </summary>
 internal static class Utf8SliceCaseEquivalences
 {
-    internal static Utf8ScalarCaseBehavior GetBehavior(CultureInfo? culture, RegexOptions options)
+    internal static Utf8ScalarCaseBehavior GetBehavior(CultureInfo culture)
     {
-        if ((options & RegexOptions.CultureInvariant) != 0 || culture is null || culture.Name.Length == 0)
-            return Utf8ScalarCaseBehavior.Invariant;
+        if (culture.Name.Length == 0) return Utf8ScalarCaseBehavior.Invariant;
         return culture.TextInfo.ToLower('I') == '\u0131'
             ? Utf8ScalarCaseBehavior.Turkic : Utf8ScalarCaseBehavior.NonTurkic;
     }

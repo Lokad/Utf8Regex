@@ -19,8 +19,8 @@ internal static class Utf8NativeExecutionAnalyzer
             return false;
         }
         var executionOptions = semanticRegex.ExecutionOptions;
-        if (semanticRegex.RuntimeTree is { UsesIgnoreCase: true } foldedTree &&
-            Utf8SliceCaseEquivalences.GetBehavior(foldedTree.Culture, executionOptions) != Utf8ScalarCaseBehavior.Invariant)
+        if (semanticRegex.RuntimeTree is { UsesIgnoreCase: true, CaseBehavior: not Utf8ScalarCaseBehavior.Invariant } &&
+            (executionOptions & RegexOptions.CultureInvariant) == 0)
         {
             // Native invariant byte folds cannot stand in for construction-
             // culture scalar equivalence, including scoped inline options.

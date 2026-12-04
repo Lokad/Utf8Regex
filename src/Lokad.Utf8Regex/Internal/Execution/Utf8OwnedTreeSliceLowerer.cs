@@ -191,7 +191,7 @@ internal static class Utf8OwnedTreeSliceLowerer
         // range on aaabab after a later match. Regression oracles use the
         // ordinary engine for this diagnosed case, per the user's guidance.
         var hasCaptureWritingLazyRange = false;
-        var caseBehavior = Utf8SliceCaseEquivalences.GetBehavior(tree.Culture, options);
+        var caseBehavior = (options & RegexOptions.CultureInvariant) != 0 ? Utf8ScalarCaseBehavior.Invariant : tree.CaseBehavior;
         if ((options & RegexOptions.Compiled) != 0)
             proofCompilation = proofCompilation == Utf8BoundedProgramEmitter.Compilation.Tiered
                 ? Utf8BoundedProgramEmitter.Compilation.EagerOrTiered : Utf8BoundedProgramEmitter.Compilation.Eager;

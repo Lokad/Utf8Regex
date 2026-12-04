@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Text;
 using System.Text.RegularExpressions;
+using Lokad.Utf8Regex.Internal.Execution;
 using Lokad.Utf8Regex.Internal.FrontEnd;
 
 namespace Lokad.Utf8Regex.Tests;
@@ -74,15 +75,20 @@ public sealed class Utf8OwnedOptionPreludeTests
     }
 
     [Theory]
-    [InlineData(RegexOptions.None)]
-    [InlineData(RegexOptions.CultureInvariant)]
-    public void ParserUsesTheConstructionCulture(RegexOptions options)
+    [InlineData("tr-TR", RegexOptions.None, (byte)Utf8ScalarCaseBehavior.Turkic)]
+    [InlineData("en-US", RegexOptions.None, (byte)Utf8ScalarCaseBehavior.NonTurkic)]
+    [InlineData("tr-TR", RegexOptions.CultureInvariant, (byte)Utf8ScalarCaseBehavior.Invariant)]
+    [InlineData("", RegexOptions.None, (byte)Utf8ScalarCaseBehavior.Invariant)]
+    public void ParserUsesTheConstructionCulture(string culture, RegexOptions options, byte expected)
     {
-        var expected = (options & RegexOptions.CultureInvariant) != 0
-            ? CultureInfo.InvariantCulture
-            : CultureInfo.CurrentCulture;
-        var tree = Utf8OwnedTreeParser.TryParse("(?i)a", options);
-        Assert.NotNull(tree);
-        Assert.Same(expected, tree.Culture);
+        var saved = CultureInfo.CurrentCulture;
+        try
+        {
+            CultureInfo.CurrentCulture = CultureInfo.GetCultureInfo(culture);
+            var tree = Utf8OwnedTreeParser.TryParse("(?i)a", options);
+            Assert.NotNull(tree);
+            Assert.Equal(expected, (byte)tree.CaseBehavior);
+        }
+        finally { CultureInfo.CurrentCulture = saved; }
     }
 }

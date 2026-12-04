@@ -1,4 +1,3 @@
-using System.Globalization;
 using System.Text;
 using System.Text.RegularExpressions;
 using Lokad.Utf8Regex.Internal.FrontEnd;
@@ -238,7 +237,6 @@ public sealed class Utf8OwnedTreeParserGroupTests
         Assert.Equal(oracle.GetGroupNumbers().Length, actual.CaptureCatalog!.GroupNumbers.Length);
         Assert.Equal(oracle.GetGroupNames(), actual.CaptureCatalog!.GroupNames);
         Assert.Equal((RegexOptions)options, actual.Options);
-        Assert.Equal((options & (int)RegexOptions.CultureInvariant) != 0 ? CultureInfo.InvariantCulture.Name : CultureInfo.CurrentCulture.Name, actual.Culture?.Name);
         AssertGroupNameMapping(oracle, actual.CaptureCatalog!.NameToNumber);
         AssertGroupNumberMapping(oracle, actual.CaptureCatalog!.SparseMapping);
     }
@@ -253,7 +251,6 @@ public sealed class Utf8OwnedTreeParserGroupTests
         Assert.Equal(3, actual.CaptureCatalog!.GroupNumbers.Length);
         Assert.Equal(new[] { "0", "1", "2" }, actual.CaptureCatalog!.GroupNames);
         Assert.Equal(RegexOptions.NonBacktracking | RegexOptions.RightToLeft, actual.Options);
-        Assert.Equal(CultureInfo.CurrentCulture.Name, actual.Culture?.Name);
         Assert.Null(actual.CaptureCatalog!.NameToNumber);
         Assert.Null(actual.CaptureCatalog!.SparseMapping);
     }
