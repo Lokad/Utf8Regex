@@ -145,7 +145,7 @@ public sealed class ExactUtf8LiteralFamilyBoundaryTests
     {
         using var owner = Utf8ConstructionScope.Enter();
         var data = AsciiSearch.CreateExactLiteralSearchData(family);
-        return Utf8SearchPlan.GetLiteralOverlap(family, data, owner.Budget);
+        return AsciiSearch.GetLiteralOverlap(family, data, owner.Budget);
     }
 
     [Fact]

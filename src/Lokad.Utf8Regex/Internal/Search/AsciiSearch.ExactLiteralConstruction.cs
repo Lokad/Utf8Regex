@@ -114,6 +114,100 @@ internal static partial class AsciiSearch
         finally { budget.LeaveDepth(); }
     }
 
+    internal static Utf8AlternateLiteralOverlapKind GetLiteralOverlap(byte[][] literals,
+        in AsciiExactLiteralSearchData data, Utf8ConstructionBudget budget)
+    {
+        const Utf8AlternateLiteralOverlapKind both = Utf8AlternateLiteralOverlapKind.SameStartPrefix |
+            Utf8AlternateLiteralOverlapKind.ProperStart;
+        budget.Checkpoint();
+        var overlap = Utf8AlternateLiteralOverlapKind.None;
+        if (literals.Length < 2) return overlap;
+        if (data.ShortestLength == 0)
+        {
+            // Exact search canonicalizes the unconditional family to one
+            // empty bucket. The caller still has the original alternatives.
+            foreach (var literal in literals)
+            {
+                budget.Checkpoint();
+                if (literal.Length > 1) return both;
+                if (literal.Length == 1) overlap = Utf8AlternateLiteralOverlapKind.SameStartPrefix;
+            }
+            return overlap;
+        }
+
+        // A complete one-byte suffix needs only its existing head bucket.
+        foreach (var literal in literals)
+        {
+            budget.Checkpoint();
+            if (literal.Length > 1 && data.FindBucket(literal[^1]) >= 0)
+            {
+                overlap = Utf8AlternateLiteralOverlapKind.ProperStart;
+                break;
+            }
+        }
+        if (overlap == Utf8AlternateLiteralOverlapKind.ProperStart && data.Buckets.Length == literals.Length)
+            return overlap;
+
+        foreach (var bucket in data.Buckets)
+        {
+            budget.Checkpoint();
+            var group = bucket.Literals;
+            for (var index = 0; index < group.Length; index++)
+            {
+                budget.Checkpoint();
+                var literal = group[index];
+                if ((overlap & Utf8AlternateLiteralOverlapKind.SameStartPrefix) == 0)
+                {
+                    for (var next = index + 1; next < group.Length; next++)
+                    {
+                        budget.Checkpoint();
+                        var alternate = group[next];
+                        if (literal.Length == alternate.Length || !HaveCommonLiteralPrefix(literal, alternate, budget)) continue;
+                        overlap |= Utf8AlternateLiteralOverlapKind.SameStartPrefix;
+                        break;
+                    }
+                }
+                if ((overlap & Utf8AlternateLiteralOverlapKind.ProperStart) == 0 && literal.Length > 2 &&
+                    HasProperStartOverlap(literal, data, budget))
+                    overlap |= Utf8AlternateLiteralOverlapKind.ProperStart;
+                if (overlap == both) return overlap;
+            }
+        }
+
+        return overlap;
+    }
+
+    private static bool HasProperStartOverlap(ReadOnlySpan<byte> literal,
+        in AsciiExactLiteralSearchData data, Utf8ConstructionBudget budget)
+    {
+        var firstBytes = data.FirstByteSearch;
+        var interior = literal[1..^1];
+        var offset = 0;
+        while (offset < interior.Length)
+        {
+            budget.Checkpoint();
+            var length = Math.Min(2048, interior.Length - offset);
+            var relative = firstBytes.IndexOf(interior.Slice(offset, length));
+            if (relative < 0)
+            {
+                offset += length;
+                continue;
+            }
+
+            offset += relative;
+            var bucket = data.Buckets[data.FindBucket(interior[offset])];
+            var suffix = literal[(offset + 1)..];
+            foreach (var alternate in bucket.Literals)
+            {
+                budget.Checkpoint();
+                if (HaveCommonLiteralPrefix(suffix, alternate, budget)) return true;
+            }
+            offset++;
+        }
+        return false;
+    }
+
+
     // The overlap proof needs either literal to prefix the other.
     internal static bool HaveCommonLiteralPrefix(ReadOnlySpan<byte> first, ReadOnlySpan<byte> second,
         Utf8ConstructionBudget budget)
@@ -205,4 +299,12 @@ internal static partial class AsciiSearch
         }
         return new(prefixLength, map);
     }
+}
+
+[Flags]
+internal enum Utf8AlternateLiteralOverlapKind : byte
+{
+    None = 0,
+    SameStartPrefix = 1,
+    ProperStart = 2,
 }
