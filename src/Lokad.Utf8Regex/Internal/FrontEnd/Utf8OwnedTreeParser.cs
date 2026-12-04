@@ -46,7 +46,7 @@ internal static class Utf8OwnedTreeParser
         OwnedParseContext context = default;
         context.State.Initialize(pattern, options, storage);
         context.CompactFoldedAlternation = options == (RegexOptions.IgnoreCase | RegexOptions.CultureInvariant) &&
-            pattern.Length >= AsciiLiteralRunLength + 2 &&
+            context.State.PatternLength >= AsciiLiteralRunLength + 2 &&
             HasWidePlainAsciiAlternation(pattern, budget);
         try
         {
@@ -347,7 +347,7 @@ internal static class Utf8OwnedTreeParser
 
                     if (character == '\\')
                     {
-                        var head = state.Position + 1 < state.Pattern.Length ? state.Pattern[state.Position + 1] : '\0';
+                        var head = state.Position + 1 < state.PatternLength ? state.Pattern[state.Position + 1] : '\0';
                         if (TryTakeEscapedAtom(ref state, head) is { } specialAtom)
                         {
                             FlushRun(state, ref frame, run);
@@ -399,7 +399,7 @@ internal static class Utf8OwnedTreeParser
                         var asciiAlphanumeric = char.IsAsciiLetterOrDigit(character);
                         if (asciiAlphanumeric &&
                             ((state.Options & RegexOptions.IgnoreCase) == 0
-                                ? state.Position + 1 < state.Pattern.Length &&
+                                ? state.Position + 1 < state.PatternLength &&
                                   char.IsAsciiLetterOrDigit(state.Pattern[state.Position + 1]) &&
                                   TryAppendAsciiRun(ref run, ref state, ref frame, 2)
                                 : context.CompactFoldedAlternation &&
@@ -517,7 +517,7 @@ internal static class Utf8OwnedTreeParser
                     }
 
                     if (character == '(' &&
-                        state.Position + 2 < state.Pattern.Length &&
+                        state.Position + 2 < state.PatternLength &&
                         state.Pattern[state.Position + 1] == '?'
                         && (IsScopeFlag(state.Pattern[state.Position + 2]) || state.Pattern[state.Position + 2] is '-' or '+'))
                     {
@@ -812,7 +812,7 @@ internal static class Utf8OwnedTreeParser
             // These units cannot open grammar or change lexical options. The
             // caller checked interruption and the first unit (two when minimum is 2).
             var start = state.Position;
-            var limit = Math.Min(AsciiLiteralRunLength, state.Pattern.Length - start);
+            var limit = Math.Min(AsciiLiteralRunLength, state.PatternLength - start);
             if (limit < minimum) return false;
             var length = minimum == 2 ? 2 : 1;
             while (length < limit && char.IsAsciiLetterOrDigit(state.Pattern[start + length])) length++;
@@ -844,11 +844,11 @@ internal static class Utf8OwnedTreeParser
             if ((state.Options & RegexOptions.IgnoreCase) != 0) return false;
             var start = state.Position;
             var pattern = state.Pattern;
-            var limit = Math.Min(AsciiLiteralRunLength, pattern.Length - start);
+            var limit = Math.Min(AsciiLiteralRunLength, state.PatternLength - start);
             var length = 0;
             while (length < limit && char.IsAsciiLetterOrDigit(pattern[start + length])) length++;
             var end = start + length;
-            if (length < 2 || end == pattern.Length || pattern[end] is not ('|' or ')')) return false;
+            if (length < 2 || end == state.PatternLength || pattern[end] is not ('|' or ')')) return false;
 
             // A plain arm is already the concatenation's sole terminal. Keep
             // its depth admission and let the existing parser consume its delimiter.
@@ -893,7 +893,7 @@ internal static class Utf8OwnedTreeParser
         {
             if (state.Pattern.IsUtf8 ||
                 (state.Options & (RegexOptions.IgnoreCase | RegexOptions.IgnorePatternWhitespace)) != 0 ||
-                state.Pattern.Length - state.Position < 2)
+                state.PatternLength - state.Position < 2)
                 return false;
             var start = state.Position;
             var second = state.Pattern[start + 1];
@@ -1069,7 +1069,7 @@ internal static class Utf8OwnedTreeParser
                     var octal = 0;
                     var octalDigits = 0;
                     while (octalDigits < 2 &&
-                        state.Position + 1 < state.Pattern.Length &&
+                        state.Position + 1 < state.PatternLength &&
                         state.Pattern[state.Position + 1] >= '0' &&
                         state.Pattern[state.Position + 1] <= '7')
                     {
@@ -1092,7 +1092,7 @@ internal static class Utf8OwnedTreeParser
                     // supplementary scalar keeps that same spelling behavior.
                     if (scalar <= 0xffff && IsWordChar((char)scalar) && ((state.Options & RegexOptions.ECMAScript) == 0 ||
                         escaped is 'p' or 'P' ||
-                        escaped == 'k' && (state.Position + 1 >= state.Pattern.Length || state.Pattern[state.Position + 1] is not ('<' or '\''))))
+                        escaped == 'k' && (state.Position + 1 >= state.PatternLength || state.Pattern[state.Position + 1] is not ('<' or '\''))))
                     {
                         return state.Fail(Utf8PatternError.InvalidEscape);
                     }
@@ -1145,12 +1145,12 @@ internal static class Utf8OwnedTreeParser
             if ((state.Options & RegexOptions.IgnoreCase) == 0)
             {
                 var start = state.Position + 1;
-                var negated = start < state.Pattern.Length && state.Pattern[start] == '^';
+                var negated = start < state.PatternLength && state.Pattern[start] == '^';
                 if (negated) start++;
                 var end = start;
                 var firstLow = 0;
                 var firstEnd = 0;
-                if (state.Pattern.Length - start >= 4 && state.Pattern[start + 1] == '-' &&
+                if (state.PatternLength - start >= 4 && state.Pattern[start + 1] == '-' &&
                     IsPlainAsciiInterval(state.Pattern[start], state.Pattern[start + 2]))
                 {
                     firstLow = state.Pattern[start];
@@ -1239,7 +1239,8 @@ internal static class Utf8OwnedTreeParser
                 const int rangeStart = 3;
                 const int rangeLimit = rangeStart + maxMembers * 2;
                 var pattern = state.Pattern;
-                if (firstEnd != 0 && pattern.Length - end >= 4 && pattern[end + 1] == '-' && pattern[end + 3] == ']')
+                var sourceLength = state.PatternLength;
+                if (firstEnd != 0 && sourceLength - end >= 4 && pattern[end + 1] == '-' && pattern[end + 3] == ']')
                 {
                     int secondLow = pattern[end];
                     int secondHigh = pattern[end + 2];
@@ -1269,7 +1270,7 @@ internal static class Utf8OwnedTreeParser
                     data[rangeEnd++] = firstEnd;
                 }
                 var cursor = end;
-                while (cursor < pattern.Length && pattern[cursor] != ']')
+                while (cursor < sourceLength && pattern[cursor] != ']')
                 {
                     if (rangeEnd == rangeLimit) return null;
                     int low = pattern[cursor++];
@@ -1277,7 +1278,7 @@ internal static class Utf8OwnedTreeParser
                     if (low >= 128) return null;
                     if (low == '\\')
                     {
-                        if (cursor >= pattern.Length) return null;
+                        if (cursor >= sourceLength) return null;
                         var escaped = pattern[cursor++];
                         if (predicates.IsEmpty && (state.Options & RegexOptions.ECMAScript) == 0 &&
                             Utf8ScalarClass.GetUnicodeShorthand(escaped) is { } shorthand)
@@ -1293,17 +1294,17 @@ internal static class Utf8OwnedTreeParser
                         low = DecodeSimpleEscape(escaped, inClass: true);
                         if (low < 0) return null;
                         high = low;
-                        if (pattern.Length - cursor >= 2 && pattern[cursor] == '-' && pattern[cursor + 1] != ']')
+                        if (sourceLength - cursor >= 2 && pattern[cursor] == '-' && pattern[cursor + 1] != ']')
                             return null;
                     }
                     else if (low == '-')
                     {
-                        if (cursor == pattern.Length || pattern[cursor] != ']') return null;
+                        if (cursor == sourceLength || pattern[cursor] != ']') return null;
                     }
                     else
                     {
                         if (!IsPlainClassEndpoint(low)) return null;
-                        if (pattern.Length - cursor >= 2 && pattern[cursor] == '-' && pattern[cursor + 1] != ']')
+                        if (sourceLength - cursor >= 2 && pattern[cursor] == '-' && pattern[cursor + 1] != ']')
                         {
                             high = pattern[cursor + 1];
                             if (!IsPlainAsciiInterval(low, high)) return null;
@@ -1391,7 +1392,7 @@ internal static class Utf8OwnedTreeParser
                 {
                     if (hasPending &&
                         pendingCanStartRange &&
-                        state.Position + 1 < state.Pattern.Length &&
+                        state.Position + 1 < state.PatternLength &&
                         state.Pattern[state.Position + 1] != ']' &&
                         state.Pattern[state.Position + 1] != '[')
                     {
@@ -1412,7 +1413,7 @@ internal static class Utf8OwnedTreeParser
                         continue;
                     }
 
-                    if (state.Position + 1 < state.Pattern.Length &&
+                    if (state.Position + 1 < state.PatternLength &&
                         state.Pattern[state.Position + 1] == '[' &&
                         (hasPending || categories.Count != 0 || ranges.Count != 0))
                     {
@@ -1426,7 +1427,7 @@ internal static class Utf8OwnedTreeParser
                     }
 
                     if (!hasPending &&
-                        state.Position + 1 < state.Pattern.Length &&
+                        state.Position + 1 < state.PatternLength &&
                         state.Pattern[state.Position + 1] == '-' &&
                         IsRangeEndAhead(state, 2))
                     {
@@ -1459,7 +1460,7 @@ internal static class Utf8OwnedTreeParser
                     continue;
                 }
                 if (!TryReadClassScalar(ref state, out var atom, out pendingCanStartRange)) return false;
-                if (state.Position < state.Pattern.Length &&
+                if (state.Position < state.PatternLength &&
                     state.Pattern[state.Position] == '-' &&
                     IsRangeEndAhead(state, 1))
                 {
@@ -1551,7 +1552,7 @@ internal static class Utf8OwnedTreeParser
         {
             // state.Position is at '-'; true when a set or category escape
             // follows, which the provider rejects in upper-bound position.
-            if (state.Position + 1 >= state.Pattern.Length || state.Pattern[state.Position + 1] != '\\')
+            if (state.Position + 1 >= state.PatternLength || state.Pattern[state.Position + 1] != '\\')
             {
                 return false;
             }
@@ -1582,7 +1583,7 @@ internal static class Utf8OwnedTreeParser
         static bool IsRangeEndAhead(in ParserState state, int offset)
         {
             var index = state.Position + offset;
-            if (index >= state.Pattern.Length || state.Pattern[index] is ']' or '[') return false;
+            if (index >= state.PatternLength || state.Pattern[index] is ']' or '[') return false;
             if (state.Pattern[index] != '\\') return true;
             // Only an escape needs a speculative decode. Keep its position
             // and any diagnostic separate from the active parser state.
@@ -1616,7 +1617,7 @@ internal static class Utf8OwnedTreeParser
         static bool TryTakeClassOctal(ref ParserState state, out char value)
         {
             value = (char)0;
-            if (state.Position + 1 >= state.Pattern.Length)
+            if (state.Position + 1 >= state.PatternLength)
             {
                 return false;
             }
@@ -1631,7 +1632,7 @@ internal static class Utf8OwnedTreeParser
             var number = 0;
             while (length < 3 &&
                 ((state.Options & RegexOptions.ECMAScript) == 0 || number < 32) &&
-                state.Position + 1 + length < state.Pattern.Length &&
+                state.Position + 1 + length < state.PatternLength &&
                 state.Pattern[state.Position + 1 + length] >= '0' &&
                 state.Pattern[state.Position + 1 + length] <= '7')
             {
@@ -1662,7 +1663,7 @@ internal static class Utf8OwnedTreeParser
                 return true;
             }
             // Escaped '-' stays literal. Other decoded scalars can start ranges.
-            canStartRange = state.Position + 1 < state.Pattern.Length && state.Pattern[state.Position + 1] != '-';
+            canStartRange = state.Position + 1 < state.PatternLength && state.Pattern[state.Position + 1] != '-';
             return DecodeEscape(ref state, out value, inClass: true);
         }
 
@@ -1708,7 +1709,7 @@ internal static class Utf8OwnedTreeParser
             Utf8ConstructionBuffer<(int Low, int High)> ranges, Utf8ConstructionBuffer<int> categories)
         {
             // state.Position is at the backslash; nothing is consumed on failure.
-            if (state.Position + 1 >= state.Pattern.Length)
+            if (state.Position + 1 >= state.PatternLength)
             {
                 return false;
             }
@@ -1785,7 +1786,7 @@ internal static class Utf8OwnedTreeParser
         {
             // state.Position is at the backslash of \p or \P.
             var open = state.Position + 2;
-            if (open >= state.Pattern.Length || state.Pattern[open] != '{')
+            if (open >= state.PatternLength || state.Pattern[open] != '{')
             {
                 return state.Fail(Utf8PatternError.InvalidProperty);
             }
@@ -1793,13 +1794,13 @@ internal static class Utf8OwnedTreeParser
             // Charge only examined characters. Charging the remaining pattern
             // at every property made repeated short properties quadratic.
             var close = open + 1;
-            while (close < state.Pattern.Length)
+            while (close < state.PatternLength)
             {
                 Utf8ConstructionScope.Checkpoint();
                 if (state.Pattern[close] == '}') break;
                 close++;
             }
-            if (close == state.Pattern.Length)
+            if (close == state.PatternLength)
             {
                 return state.Fail(Utf8PatternError.InvalidProperty);
             }
@@ -2099,7 +2100,7 @@ internal static class Utf8OwnedTreeParser
         {
             knownSlot = 0;
             var end = state.Position + 2;
-            while (end < state.Pattern.Length && state.Pattern[end] >= '0' && state.Pattern[end] <= '9')
+            while (end < state.PatternLength && state.Pattern[end] >= '0' && state.Pattern[end] <= '9')
             {
                 Utf8ConstructionScope.Checkpoint();
                 end++;
@@ -2123,7 +2124,7 @@ internal static class Utf8OwnedTreeParser
 
         static string? TryScanNamedBackref(ref ParserState state)
         {
-            if (state.Position + 2 >= state.Pattern.Length)
+            if (state.Position + 2 >= state.PatternLength)
             {
                 return null;
             }
@@ -2165,7 +2166,7 @@ internal static class Utf8OwnedTreeParser
                 return true;
             }
 
-            return opener == '<' && (state.Position + 1 >= state.Pattern.Length || (state.Pattern[state.Position + 1] != '=' && state.Pattern[state.Position + 1] != '!'));
+            return opener == '<' && (state.Position + 1 >= state.PatternLength || (state.Pattern[state.Position + 1] != '=' && state.Pattern[state.Position + 1] != '!'));
         }
 
         static bool FinishNumbering(ref ParserState state, ref Utf8TreeNode root, out Utf8CaptureCatalog catalog)
@@ -2984,7 +2985,7 @@ internal static class Utf8OwnedTreeParser
                 return true;
             }
 
-            if (marker == '<' && state.Position + 1 < state.Pattern.Length)
+            if (marker == '<' && state.Position + 1 < state.PatternLength)
             {
                 var direction = state.Pattern[state.Position + 1];
                 if (direction == '=')
@@ -3111,7 +3112,7 @@ internal static class Utf8OwnedTreeParser
         };
         static bool IsCommentAhead(in ParserState state)
         {
-            return state.Position + 2 < state.Pattern.Length &&
+            return state.Position + 2 < state.PatternLength &&
                 state.Pattern[state.Position + 1] == '?' &&
                 state.Pattern[state.Position + 2] == '#';
         }
@@ -3306,7 +3307,7 @@ internal static class Utf8OwnedTreeParser
                         state.Position = start;
                         if (!state.AtEnd && state.Pattern[state.Position] == '?')
                         {
-                            if (state.Position + 1 >= state.Pattern.Length)
+                            if (state.Position + 1 >= state.PatternLength)
                             {
                                 state.Fail(Utf8PatternError.InvalidConditional);
                                 context.Fail();
@@ -3314,7 +3315,7 @@ internal static class Utf8OwnedTreeParser
                             }
                             var marker = state.Pattern[state.Position + 1];
                             if (marker is '#' or '\'' || IsScopeFlag(marker) || marker is '-' or '+' ||
-                                marker == '<' && state.Position + 2 < state.Pattern.Length && state.Pattern[state.Position + 2] is not '=' and not '!')
+                                marker == '<' && state.Position + 2 < state.PatternLength && state.Pattern[state.Position + 2] is not '=' and not '!')
                             {
                                 state.Fail(Utf8PatternError.InvalidConditional);
                                 context.Fail();
@@ -3972,6 +3973,7 @@ internal static class Utf8OwnedTreeParser
         private Utf8ConstructionSession _storage;
         public readonly Utf8ConstructionSession Storage => _storage;
         public Utf8ConstructionPattern Pattern;
+        public int PatternLength { readonly get; private set; }
         public RegexOptions Options;
         public CultureInfo ConstructionCulture;
         public Utf8ScalarCaseBehavior CaseBehavior;
@@ -4006,6 +4008,9 @@ internal static class Utf8OwnedTreeParser
         {
             _storage = storage;
             Pattern = pattern;
+            // Keep the source extent in the same units as Position. The grammar
+            // checks it repeatedly regardless of the borrowed storage kind.
+            PatternLength = pattern.Length;
             Options = options;
             ConstructionCulture = (options & RegexOptions.CultureInvariant) != 0
                 ? CultureInfo.InvariantCulture
@@ -4045,7 +4050,7 @@ internal static class Utf8OwnedTreeParser
                 positions[slot] = position;
         }
 
-        public readonly bool AtEnd => Position >= Pattern.Length;
+        public readonly bool AtEnd => Position >= PatternLength;
     }
 
     // Transient declaration/fixup fields live in admitted value-array storage.
