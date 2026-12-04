@@ -6,6 +6,17 @@ namespace Lokad.Utf8Regex.Tests;
 
 public sealed class Utf8NativeCompilationTests
 {
+    [Fact]
+    public void SettledMultilineLabelKeepsItsInlineOption()
+    {
+        using var tested = Utf8Regex.Compile(@"(?m)^\s*\w+:"u8, RegexOptions.CultureInvariant);
+        var input = "x heading:\n\u2003café: value\nΩ: next"u8;
+        var start = "x heading:\n"u8.Length;
+        Assert.Equal(RegexOptions.CultureInvariant, tested.Options);
+        Assert.Equal(new Utf8CaptureRange(start, start + "\u2003café:"u8.Length), tested.Match(input));
+        Assert.Equal(2, tested.Count(input));
+    }
+
     public static IEnumerable<object[]> Patterns() => Utf8OwnedTreeUtf8Tests.Patterns();
 
     [Theory]

@@ -233,6 +233,15 @@ internal static class Utf8OwnedTreeParser
     internal readonly record struct SettledCapturePair(Utf8ScalarAsciiProjector.Shorthand First,
         Utf8ScalarAsciiProjector.Shorthand Second);
 
+    internal static char ReadSettledMultilineLabelDelimiter(in Utf8ConstructionPattern pattern)
+    {
+        const string prefix = @"(?m)^\s*\w+";
+        if (pattern.Length != prefix.Length + 1 || !pattern.StartsWithAscii(0, prefix)) return '\0';
+        var delimiter = pattern[prefix.Length];
+        return delimiter is >= '!' and <= '~' && !Utf8AsciiBytePredicates.IsWord((byte)delimiter) &&
+            IsLiteralChar(delimiter) ? delimiter : '\0';
+    }
+
     internal readonly record struct SettledMixedAlternation(int Split, bool SequenceFirst, SettledRootSequence Sequence);
 
     internal static SettledMixedAlternation ReadSettledMixedAlternation(ReadOnlySpan<char> arms)

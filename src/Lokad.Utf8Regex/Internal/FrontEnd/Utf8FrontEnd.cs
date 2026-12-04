@@ -22,7 +22,8 @@ internal static class Utf8FrontEnd
     {
         using var owner = budget is null ? Utf8ConstructionScope.Enter() : null;
         budget ??= owner!.Budget;
-        if ((!pattern.IsUtf8 || pattern.Length is (12 or 13) && pattern[0] == '\\' && pattern[1] == 'd') &&
+        if ((!pattern.IsUtf8 || pattern.Length is (12 or 13) &&
+                (pattern[0] == '\\' && pattern[1] == 'd' || pattern[0] == '(' && pattern[1] == '?' && pattern[2] == 'm')) &&
             options == RegexOptions.CultureInvariant && scalarOptions == options &&
             !budget.HasActiveCheckpoint && !budget.HasMemoryAllowance &&
             budget.Maximum == Utf8ConstructionScope.DefaultInstructionCapacity &&
@@ -49,9 +50,15 @@ internal static class Utf8FrontEnd
         Utf8BoundedProgramEmitter.Compilation proofCompilation, Utf8ConstructionBudget budget)
     {
         if (pattern.IsUtf8)
+        {
+            if (pattern[0] == '(')
+                return Utf8OwnedTreeParser.ReadSettledMultilineLabelDelimiter(pattern) is not '\0' and var delimiter
+                    ? Utf8RegexPreparer.PrepareSettledUtf8MultilineLabel(delimiter, proofCompilation, budget)
+                    : null;
             return Utf8OwnedTreeParser.ReadSettledOptionalDecimalSeparator(pattern) is not '\0' and var separator
                 ? Utf8RegexPreparer.PrepareSettledOptionalDecimalTail(separator, proofCompilation, budget)
                 : null;
+        }
         var text = pattern.Text;
         if (text.Length < 5) return null;
         if (text[0] == '(')

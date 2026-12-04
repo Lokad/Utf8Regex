@@ -158,6 +158,26 @@ internal static class Utf8RegexPreparer
         finally { budget.LeaveDepth(); }
     }
 
+    internal static Utf8PreparedRegex PrepareSettledUtf8MultilineLabel(char delimiter,
+        Utf8BoundedProgramEmitter.Compilation proofCompilation, Utf8ConstructionBudget budget)
+    {
+        budget.EnterDepth();
+        try
+        {
+            var program = Utf8SliceLowerer.LowerSettledMultilineLabel(delimiter, proofCompilation, budget);
+            var required = budget.AllocateArray<byte>(1, false);
+            required[0] = (byte)delimiter;
+            var searchPlan = Utf8SearchPlan.Prepare(new Utf8SearchFacts
+            {
+                RequiredPrefilterLiteralUtf8 = required,
+                MinRequiredLength = 2,
+            }, program, budget);
+            return Utf8PreparedRegex.Create(new(true, false, HasUnboundedRepeat: true), NativeExecutionKind.FallbackRegex,
+                program, searchPlan, null, default, budget);
+        }
+        finally { budget.LeaveDepth(); }
+    }
+
     internal static Utf8PreparedRegex PrepareSettledDecimalChain(Utf8OwnedTreeParser.SettledDecimalChain root,
         Utf8BoundedProgramEmitter.Compilation proofCompilation, Utf8ConstructionBudget budget)
     {

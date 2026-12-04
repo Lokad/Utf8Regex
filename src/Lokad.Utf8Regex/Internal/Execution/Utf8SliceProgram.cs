@@ -1766,6 +1766,19 @@ internal static class Utf8SliceLowerer
         finally { lowerer.ReleaseConstructionStorage(); }
     }
 
+    internal static Utf8SliceProgram LowerSettledMultilineLabel(char delimiter,
+        Utf8BoundedProgramEmitter.Compilation proofCompilation, Utf8ConstructionBudget budget)
+    {
+        var lowerer = CreateSettledLowering(0, budget);
+        try
+        {
+            lowerer.EnsureCapacity(11, exact: true);
+            lowerer.EmitSettledMultilineLabel(delimiter);
+            return FinishLowering(lowerer, false, true, false, false, true, proofCompilation);
+        }
+        finally { lowerer.ReleaseConstructionStorage(); }
+    }
+
     internal static Utf8SliceProgram LowerSettledDecimalChain(Utf8OwnedTreeParser.SettledDecimalChain root,
         Utf8BoundedProgramEmitter.Compilation proofCompilation, Utf8ConstructionBudget budget)
     {
@@ -2322,11 +2335,24 @@ internal static class Utf8SliceLowerer
             finally { Budget.LeaveDepth(); }
         }
 
-        internal void EmitSettledRepeat(Utf8ScalarAsciiProjector.Shorthand shorthand)
+        internal void EmitSettledRepeat(Utf8ScalarAsciiProjector.Shorthand shorthand, int minimum = 1)
         {
             var atom = Utf8OwnedTreeSliceLowerer.GetCanonicalUnicodeShorthand(shorthand, false);
-            if (!EmitOwnedCounterRepeat(1, long.MaxValue, false, atom))
+            if (!EmitOwnedCounterRepeat(minimum, long.MaxValue, false, atom))
                 throw new InvalidOperationException("The settled shorthand could not be emitted.");
+        }
+
+        internal void EmitSettledMultilineLabel(char delimiter)
+        {
+            Budget.EnterDepth();
+            try
+            {
+                EmitAnchor(Utf8SliceAnchorKind.Beginning, multiline: true);
+                EmitSettledRepeat(Utf8ScalarAsciiProjector.Shorthand.Whitespace, minimum: 0);
+                EmitSettledRepeat(Utf8ScalarAsciiProjector.Shorthand.Word);
+                EmitLiteral(delimiter, false);
+            }
+            finally { Budget.LeaveDepth(); }
         }
 
         internal void EmitSettledSequence(ReadOnlySpan<char> leading, Utf8OwnedTreeParser.SettledRootSequence root,
