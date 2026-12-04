@@ -1295,7 +1295,8 @@ internal static partial class Utf8SliceRunner
 
     internal static bool CanScanShortOrderedClassFamily(Utf8SliceProgram program, int inputLength, int fromByte,
         in Utf8SearchPlan candidatePlan, ref Utf8SliceInvocation invocation) =>
-        fromByte == 0 && inputLength < 64 && HasOrderedClassFamilyPrefix(program, candidatePlan) &&
+        // The general ordered gate can decline repeat-led shapes below 256 bytes.
+        fromByte == 0 && inputLength < 256 && HasOrderedClassFamilyPrefix(program, candidatePlan) &&
         !program.RightToLeft && !program.IsNonBacktracking && !program.ReadsCaptures &&
         program.NonBacktrackingOrderedClosures.Length != 0 && program.NonBacktrackingOrderedConditions == 0 &&
         invocation.IsUnmetered && invocation.CheckpointHook is null;
