@@ -28,7 +28,6 @@ internal readonly struct Utf8SearchPlan
         var leadingBoundary = facts.LeadingBoundary;
         var trailingBoundary = facts.TrailingBoundary;
         Kind = kind;
-        LiteralUtf8 = literalUtf8;
         CanGuideFallbackStarts = canGuideFallbackStarts;
         TrailingLiteralUtf8 = trailingLiteralUtf8;
         MinRequiredLength = facts.MinRequiredLength;
@@ -127,7 +126,8 @@ internal readonly struct Utf8SearchPlan
 
     public Utf8SearchKind Kind { get; }
 
-    public byte[]? LiteralUtf8 { get; }
+    // The default and family searchers have no single literal.
+    public byte[]? LiteralUtf8 => PreparedSearcher.LiteralSearch.Needle;
 
     public bool CanGuideFallbackStarts { get; }
 
