@@ -75,6 +75,14 @@ internal static class Utf8OwnedTreeParser
                 while (frameCount != 0 && !context.Failed)
                 {
                     budget.Checkpoint();
+                    // At end of input a sole root arm is already the parser's result.
+                    if (frameCount == 1 && context.Node is not null && context.State.AtEnd &&
+                        alternation.FirstNode is null && alternation.Nodes is null)
+                    {
+                        frameCount = 0;
+                        budget.LeaveDepth();
+                        break;
+                    }
                     // Advance updates the current slot before the stack can grow or pop.
                     ref var frame = ref (frameCount <= localFrameCount
                         ? ref PeekLocal(frameCount, ref alternation, ref concatenation, ref third, ref fourth)
