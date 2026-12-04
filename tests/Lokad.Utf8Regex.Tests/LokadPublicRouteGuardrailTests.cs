@@ -53,6 +53,25 @@ public sealed class LokadPublicRouteGuardrailTests
         Assert.True(ReferenceEquals(regex.Inspection.CaptureCatalog, regex.Inspection.PreparedRegex.ScalarProgram!.CaptureCatalog));
     }
 
+    [Theory]
+    [InlineData(0)]
+    [InlineData(65)]
+    public void TerminalRepeatPrefixKeepsTheFirstPossibleLiteralAfterARejectedHit(int runLength)
+    {
+        using var regex = new Utf8Regex(@"\w+\s+Holmes", options: RegexOptions.CultureInvariant);
+        const string rejected = "Holmes! ΩHolmes! : Holmes! \u2003";
+        var first = new string('a', runLength) + "名\u2003Holmes";
+        var input = Encoding.UTF8.GetBytes(rejected + first + "! Holmes! Watson Holmes");
+        var match = regex.Match(input);
+
+        Assert.True(regex.IsMatch(input));
+        Assert.True(match.Success);
+        Assert.Equal(Encoding.UTF8.GetByteCount(rejected), match.StartOffsetInBytes);
+        Assert.Equal(Encoding.UTF8.GetByteCount(rejected + first), match.EndOffsetInBytes);
+        Assert.Equal(2, regex.Count(input));
+        Assert.Equal(0, regex.Count(Encoding.UTF8.GetBytes(rejected)));
+    }
+
     [Fact]
     public void LeipzigNameFamilyStaysOnLiteralFamilyEngine()
     {
