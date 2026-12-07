@@ -141,7 +141,7 @@ internal static partial class BenchmarkInspectReporter
                 counts.All(count => count >= measurement.RequestedIterations) &&
                 measurement.SampleMicroseconds is { Length: 6 } lanes &&
                 lanes.All(lane => lane.Length == measurement.Samples &&
-                    lane.All(duration => double.IsFinite(duration) && duration >= 20_000))) &&
+                    lane.All(duration => double.IsFinite(duration) && duration >= ReadmeMinimumSampleMicroseconds))) &&
             utf8Microseconds > 0 &&
             predecodedMicroseconds > 0 &&
             decodeMicroseconds > 0 &&

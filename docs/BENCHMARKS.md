@@ -121,9 +121,12 @@ to the measured corpus. Within its bounded `.` expression, Core counts
 scalars and .NET counts UTF-16 code units.
 
 Core and PCRE2 refresh lanes calibrate independently. Core's six-lane protocol
-targets 75 ms batches with one calibration confirmation. Samples below 20 ms
-prevent Core qualification. Python comparison batches consume the result
-checksum after timing.
+targets 75 ms batches with one calibration confirmation. If the first batch
+is shorter than 20 ms, the driver can log it as an additional calibration
+probe and resize the lane once before recording samples. Each recorded sample
+in that lane uses the same batch size. Recorded samples below 20 ms prevent
+Core qualification. Python comparison batches consume the result checksum
+after timing.
 
 Core and PythonRe attribution commands use caller-valid UTF-8 and report
 selected kernels alongside public operations. These timings are independent.

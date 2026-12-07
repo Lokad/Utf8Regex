@@ -25,6 +25,9 @@ internal static partial class BenchmarkInspectReporter
     private static bool s_wroteMeasurementEnvironment;
     private static BenchmarkEnvironmentJson? s_measurementEnvironment;
     private static int s_allocationSink;
+    private const int ReadmeTargetSampleMicroseconds = 75_000;
+    private const int ReadmeMinimumSampleMicroseconds = 20_000;
+    private const int ReadmeMaximumCalibrationIterations = 10_000_000;
 
     public static int RunInspectPattern(string pattern, string? optionsText)
     {
@@ -3137,10 +3140,23 @@ internal static partial class BenchmarkInspectReporter
             for (var position = 0; position < actions.Count; position++)
             {
                 var index = reverse ? actions.Count - position - 1 : position;
-                GC.Collect();
-                GC.WaitForPendingFinalizers();
-                GC.Collect();
-                var measurement = MeasureTimedCore(laneIterations[index], actions[index]);
+                var iterations = laneIterations[index];
+                var measurement = MeasureCollectedBatch(iterations, actions[index]);
+                // A lane can settle at a faster tier after its confirmation.
+                // Treat a short first batch as one last calibration probe,
+                // keeping one iteration count across all recorded samples.
+                if (sample == 0 && iterations < ReadmeMaximumCalibrationIterations &&
+                    measurement.Elapsed.TotalMicroseconds is > 0 and < ReadmeMinimumSampleMicroseconds)
+                {
+                    var elapsed = measurement.Elapsed.TotalMicroseconds;
+                    var revised = (int)Math.Min(Math.Ceiling(iterations * (double)ReadmeTargetSampleMicroseconds / elapsed),
+                        ReadmeMaximumCalibrationIterations);
+                    Console.Error.WriteLine(string.Create(CultureInfo.InvariantCulture,
+                        $"ComparisonRecalibration;Lane={laneNames[index]};Iterations={iterations};ElapsedMicroseconds={elapsed:F3};RevisedIterations={revised}"));
+                    sink ^= measurement.Sink;
+                    laneIterations[index] = revised;
+                    measurement = MeasureCollectedBatch(revised, actions[index]);
+                }
                 elapsedByAction[index][sample] = measurement.Elapsed;
                 sink ^= measurement.Sink;
             }
@@ -3195,28 +3211,32 @@ internal static partial class BenchmarkInspectReporter
         // per operation; normalize by their actual counts and alternate order.
         // Allocating decode lanes can accelerate after calibration. Leave
         // headroom above the unchanged 20 ms qualification floor.
-        const double targetSampleMicroseconds = 75_000;
-        var maximumIterations = Math.Max(requestedIterations, 10_000_000);
+        var maximumIterations = Math.Max(requestedIterations, ReadmeMaximumCalibrationIterations);
         var counts = new int[actions.Count];
         for (var lane = 0; lane < actions.Count; lane++)
         {
             var action = actions[lane];
             var cost = MeasureReadmeProbeMicrosecondsPerOperation(action, Math.Max(iterationTarget, 1_000_000));
-            var count = (int)Math.Clamp(Math.Ceiling(targetSampleMicroseconds / Math.Max(cost, double.Epsilon)),
+            var count = (int)Math.Clamp(Math.Ceiling(ReadmeTargetSampleMicroseconds / Math.Max(cost, double.Epsilon)),
                 requestedIterations, maximumIterations);
-            // One duration confirmation after calibration. Do not keep retrying
-            // noisy cases: raw samples below 20 ms remain unqualified.
+            // Confirm duration once here. A later short first batch can
+            // resize the lane once before any samples have been recorded.
             // Match sampling's GC preflight. Uncollected decode allocations
             // otherwise inflate this probe and leave its later samples too short.
-            GC.Collect();
-            GC.WaitForPendingFinalizers();
-            GC.Collect();
-            var elapsed = MeasureTimedCore(count, action).Elapsed.TotalMicroseconds;
-            if (elapsed > 0 && (elapsed < targetSampleMicroseconds * .8 || elapsed > targetSampleMicroseconds * 1.5))
-                count = (int)Math.Clamp(Math.Ceiling(count * targetSampleMicroseconds / elapsed), requestedIterations, maximumIterations);
+            var elapsed = MeasureCollectedBatch(count, action).Elapsed.TotalMicroseconds;
+            if (elapsed > 0 && (elapsed < ReadmeTargetSampleMicroseconds * .8 || elapsed > ReadmeTargetSampleMicroseconds * 1.5))
+                count = (int)Math.Clamp(Math.Ceiling(count * (double)ReadmeTargetSampleMicroseconds / elapsed), requestedIterations, maximumIterations);
             counts[lane] = count;
         }
         return counts;
+    }
+
+    private static (TimeSpan Elapsed, int Sink) MeasureCollectedBatch(int iterations, Func<int> action)
+    {
+        GC.Collect();
+        GC.WaitForPendingFinalizers();
+        GC.Collect();
+        return MeasureTimedCore(iterations, action);
     }
 
     private static double MeasureReadmeProbeMicrosecondsPerOperation(Func<int> action, int iterationTarget)
