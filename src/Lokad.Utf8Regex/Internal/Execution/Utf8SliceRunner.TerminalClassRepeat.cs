@@ -1075,19 +1075,18 @@ internal static partial class Utf8SliceRunner
         if (repeatIndex < 0 || code[repeatIndex] is not { Kind: Utf8SliceInstructionKind.RepeatGreedy } repeat ||
             !repeat.HasSingleAtomBody || !IsScalarRepeatAtom(code[repeatIndex + 1])) return 0;
 
-        // A shorter endpoint that can finish through the terminal dot and
-        // absolute end leaves no internal LF. Moving forward still allows the
-        // same end or the end after a consumed final LF. The greedy run keeps
-        // its preferred endpoint, and the VM still publishes both captures.
-        if (repeat.RepeatMaximum > 1)
-            return end - repeatIndex < 64 ? 1UL << (end - repeatIndex) : 0;
-        if (repeat.RepeatMinimum != 0 || repeat.RepeatMaximum != 1) return 0;
+        // The terminal dot reaches the same end on either side of the
+        // optional atom. For a required scalar, whole matches can also use
+        // this proof if the suffix is LF-free and captures are unobserved.
+        if (repeat is { RepeatMinimum: 0, RepeatMaximum: 1 } || repeat.RepeatMinimum == 1)
+        {
+            var exit = code[exitIndex];
+            code[exitIndex] = new(exit.Kind, exit.A, exit.B, exit.C | Utf8SliceInstruction.RepeatExitBeforeTerminalDotFlag, exit.D);
+        }
 
-        // The prepared terminal dot reaches the same end on either side of
-        // one non-LF scalar. The VM still publishes the greedy captures.
-        var exit = code[exitIndex];
-        code[exitIndex] = new(exit.Kind, exit.A, exit.B, exit.C | Utf8SliceInstruction.RepeatExitBeforeTerminalDotFlag, exit.D);
-        return 0;
+        // Moving forward from a shorter endpoint keeps the same end or the
+        // end after a consumed final LF. Keep the greedy capture endpoints.
+        return repeat.RepeatMaximum > 1 && end - repeatIndex < 64 ? 1UL << (end - repeatIndex) : 0;
     }
 
     private static bool IsScalarRepeatAtom(in Utf8SliceInstruction atom)

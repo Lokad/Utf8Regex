@@ -110,6 +110,33 @@ public sealed class Utf8OptionalRepeatTests
     }
 
     [Theory]
+    [InlineData("az?tail")]
+    [InlineData("😀é?tail")]
+    [InlineData("?tail")]
+    [InlineData("")]
+    [InlineData("a?tail\n")]
+    [InlineData("a?ta\nil")]
+    [InlineData("a\n?tail")]
+    public void TerminalDotAfterRequiredClassRetainsWholeRangeAndCaptures(string subject)
+    {
+        const string pattern = @"\A(?<run>[^ ?]+)(?<rest>.*)$";
+        const RegexOptions options = RegexOptions.Compiled | RegexOptions.CultureInvariant;
+        using var regex = new Utf8Regex(pattern, options);
+        using var source = new CancellationTokenSource();
+        var input = Encoding.UTF8.GetBytes(subject);
+        var expected = new Regex(pattern, options).Match(subject);
+
+        foreach (var token in new[] { CancellationToken.None, source.Token })
+        {
+            var actual = regex.Match(input, cancellationToken: token);
+            Assert.Equal(expected.Success, actual.Success);
+            if (expected.Success) Utf8MatchSequence.AssertRange(actual, subject, expected.Index, expected.Length);
+            Utf8MatchSequence.AssertCaptures(expected,
+                Utf8MatchSequence.First(regex.CreateMatchCursor(input, cancellationToken: token)), input, subject);
+        }
+    }
+
+    [Theory]
     [InlineData("///doc")]
     [InlineData("\u2003[|\t/// doc😀\n")]
     [InlineData("/")]

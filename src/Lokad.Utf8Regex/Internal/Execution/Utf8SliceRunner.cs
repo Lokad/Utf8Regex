@@ -2542,6 +2542,22 @@ internal static partial class Utf8SliceRunner
                             // tail allows the greedy range path to keep its maximum
                             // run. Boolean calls can still stop at the minimum.
                             var exit = instructions[instruction.A];
+                            if (exit.RepeatExitBeforeTerminalDot && instruction.RepeatMinimum == 1 &&
+                                captureStarts.IsEmpty && cursor.RequiredEnd is null &&
+                                input.Length - inputIndex <= 256 && invocation.CheckpointHook is null && invocation.IsUnmetered &&
+                                !input[inputIndex..].Contains((byte)'\n'))
+                            {
+                                // Once the first scalar satisfies the required repeat,
+                                // the two repeats together reach the final anchor.
+                                var breach = TryMatchOptionalScalar(program, instructions[programIndex + 1],
+                                    input, inputIndex, ref invocation, out var width);
+                                if (breach != Utf8ExecutionLimitKind.None)
+                                { failure = breach; goto Failure; }
+                                if (width == 0) { failed = true; break; }
+                                inputIndex = input.Length;
+                                programIndex = instructions.Length - 1;
+                                break;
+                            }
                             var unobservedDecimal = exit.RepeatExitUnobservedDecimal && captureStarts.Length == 0;
                             var rejectsShorter = exit.RepeatExitRejectsShorterEndpoints &&
                                 (!program.RightToLeft || invocation.CheckpointHook is null);
@@ -2556,7 +2572,7 @@ internal static partial class Utf8SliceRunner
                                 continuation = instruction.A + 1;
                                 ranWithoutRewind = true;
                             }
-                            else if (exit.RepeatExitBeforeTerminalDot && cursor.RequiredEnd is null &&
+                            else if (exit.RepeatExitBeforeTerminalDot && instruction.RepeatMinimum == 0 && cursor.RequiredEnd is null &&
                                 (inputIndex == input.Length || input[inputIndex] != '\n'))
                             {
                                 var breach = TryMatchOptionalScalar(program, instructions[programIndex + 1],
