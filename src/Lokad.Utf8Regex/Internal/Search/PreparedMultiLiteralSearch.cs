@@ -943,32 +943,45 @@ internal readonly partial struct PreparedMultiLiteralPackedNibbleSimdPrefilter
             var high0 = Vector512.Create(HighMaskVectors[0], HighMaskVectors[0]);
             var high1 = Vector512.Create(HighMaskVectors[1], HighMaskVectors[1]);
             var high2 = Vector512.Create(HighMaskVectors[2], HighMaskVectors[2]);
-            for (var block = 0; block < blockCount; block++)
+            var block = 0;
+            // Exact three-scalar families select these continuation offsets.
+            // The helper also checks the tables for other families with the same offsets.
+            var wideMask = Avx512Vbmi.IsSupported && offset0 == 2 && offset1 == 5 && offset2 == 8
+                ? FindContinuationBlock(blocks0, blocks1, blocks2, low0, low1, low2, high0, high1, high2, out block)
+                : 0;
+            if (wideMask == 0)
             {
-                var candidates = CreateAvx512Mask(blocks0[block], low0, high0, lowNibbleMask);
-                candidates &= CreateAvx512Mask(blocks1[block], low1, high1, lowNibbleMask);
-                if (Vector512.EqualsAll(candidates, zero)) continue;
-                candidates &= CreateAvx512Mask(blocks2[block], low2, high2, lowNibbleMask);
-                if (!Vector512.EqualsAll(candidates, zero))
+                for (; block < blockCount; block++)
                 {
-                    var wideMask = ~Vector512.ExtractMostSignificantBits(Vector512.Equals(candidates, zero));
-                    var matchMask = (uint)wideMask;
-                    var pendingBase = baseIndex + block * Vector512<byte>.Count;
-                    var nextStart = pendingBase + AvxLaneCount;
-                    if (matchMask == 0)
+                    var candidates = CreateAvx512Mask(blocks0[block], low0, high0, lowNibbleMask);
+                    candidates &= CreateAvx512Mask(blocks1[block], low1, high1, lowNibbleMask);
+                    if (Vector512.EqualsAll(candidates, zero)) continue;
+                    candidates &= CreateAvx512Mask(blocks2[block], low2, high2, lowNibbleMask);
+                    if (!Vector512.EqualsAll(candidates, zero))
                     {
-                        matchMask = (uint)(wideMask >> AvxLaneCount);
-                        pendingBase += AvxLaneCount;
-                        nextStart += AvxLaneCount;
+                        wideMask = ~Vector512.ExtractMostSignificantBits(Vector512.Equals(candidates, zero));
+                        break;
                     }
-                    // Preserve the compact pending mask. A lower-half false
-                    // candidate can require rescanning the upper half later.
-                    var lane = BitOperations.TrailingZeroCount(matchMask);
-                    candidateIndex = pendingBase + lane;
-                    state = new PreparedMultiLiteralScanState(nextStart,
-                        (int)(matchMask & (matchMask - 1)), pendingBase);
-                    return true;
                 }
+            }
+            if (wideMask != 0)
+            {
+                var matchMask = (uint)wideMask;
+                var pendingBase = baseIndex + block * Vector512<byte>.Count;
+                var nextStart = pendingBase + AvxLaneCount;
+                if (matchMask == 0)
+                {
+                    matchMask = (uint)(wideMask >> AvxLaneCount);
+                    pendingBase += AvxLaneCount;
+                    nextStart += AvxLaneCount;
+                }
+                // Preserve the compact pending mask. A lower-half false
+                // candidate can require rescanning the upper half later.
+                var lane = BitOperations.TrailingZeroCount(matchMask);
+                candidateIndex = pendingBase + lane;
+                state = new PreparedMultiLiteralScanState(nextStart,
+                    (int)(matchMask & (matchMask - 1)), pendingBase);
+                return true;
             }
             baseIndex += blockCount * Vector512<byte>.Count;
         }
@@ -1151,6 +1164,46 @@ internal readonly partial struct PreparedMultiLiteralPackedNibbleSimdPrefilter
 
         state = new PreparedMultiLiteralScanState(input.Length, 0, 0);
         return false;
+    }
+
+    private static ulong FindContinuationBlock(ReadOnlySpan<Vector512<byte>> blocks0,
+        ReadOnlySpan<Vector512<byte>> blocks1, ReadOnlySpan<Vector512<byte>> blocks2,
+        Vector512<byte> low0, Vector512<byte> low1, Vector512<byte> low2,
+        Vector512<byte> high0, Vector512<byte> high1, Vector512<byte> high2, out int block)
+    {
+        block = 0;
+        var zero = Vector512<byte>.Zero;
+        var allowed = Vector128.Create((byte)0, 0, 0, 0, 0, 0, 0, 0, 255, 255, 255, 255, 0, 0, 0, 0);
+        var allowedHalf = Vector256.Create(allowed, allowed);
+        if (!Vector512.EqualsAll((high0 | high1 | high2) & ~Vector512.Create(allowedHalf, allowedHalf), zero))
+            return 0;
+
+        // All members fit one 64-byte lookup indexed by the low six bits.
+        var selectors = Vector512.Create(
+            Vector256.Create(Vector128.Create((byte)8), Vector128.Create((byte)9)),
+            Vector256.Create(Vector128.Create((byte)10), Vector128.Create((byte)11)));
+        low0 &= Avx512BW.Shuffle(high0, selectors);
+        low1 &= Avx512BW.Shuffle(high1, selectors);
+        low2 &= Avx512BW.Shuffle(high2, selectors);
+        for (; block < blocks0.Length; block++)
+        {
+            var first = blocks0[block];
+            var second = blocks1[block];
+            var candidates = Avx512Vbmi.PermuteVar64x8(low0, first) & Avx512Vbmi.PermuteVar64x8(low1, second);
+            if (Vector512.EqualsAll(candidates, zero)) continue;
+            var third = blocks2[block];
+            candidates &= Avx512Vbmi.PermuteVar64x8(low2, third);
+            if (Vector512.EqualsAll(candidates, zero)) continue;
+
+            // Validate the ignored high bits only on surviving blocks.
+            var bit7 = Vector512.Create((byte)0x80);
+            var bit6 = Vector512.Create((byte)0x40);
+            candidates &= Vector512.Equals((first & second & third) & bit7, bit7) &
+                Vector512.Equals((first | second | third) & bit6, zero);
+            var mask = ~Vector512.ExtractMostSignificantBits(Vector512.Equals(candidates, zero));
+            if (mask != 0) return mask;
+        }
+        return 0;
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]

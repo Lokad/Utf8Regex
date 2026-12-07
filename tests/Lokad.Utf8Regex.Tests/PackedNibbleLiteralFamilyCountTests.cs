@@ -82,6 +82,25 @@ public sealed class PackedNibbleLiteralFamilyCountTests
             Assert.Equal(0, new Utf8Regex(pattern, options: options).Count(input));
     }
 
+    [Fact]
+    public void ContinuationLookupRejectsAsciiAliasesAtTheSelectedOffsets()
+    {
+        if (!(Sse2.IsSupported && Ssse3.IsSupported)) return;
+        var literals = Pattern.Split('|').Select(Encoding.UTF8.GetBytes).ToArray();
+        var prefilter = new PreparedMultiLiteralPackedNibbleSimdPrefilter(literals);
+        var asciiAliases = literals[0].Select(value => (byte)(value & 0x3f)).ToArray();
+        var subject = new byte[128 + literals[0].Length];
+        asciiAliases.CopyTo(subject.AsSpan(63));
+        var state = default(PreparedMultiLiteralScanState);
+
+        Assert.False(prefilter.TryFindNextCandidate(subject, ref state, out _));
+
+        literals[0].CopyTo(subject.AsSpan(63));
+        state = default;
+        Assert.True(prefilter.TryFindNextCandidate(subject, ref state, out var candidate));
+        Assert.Equal(63, candidate);
+    }
+
     [Theory]
     [InlineData(RegexOptions.CultureInvariant)]
     [InlineData(RegexOptions.CultureInvariant | RegexOptions.Compiled)]
