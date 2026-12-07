@@ -58,6 +58,19 @@ internal sealed partial class Utf8LiteralCompiledEngineRuntime
         return false;
     }
 
+    internal bool TryMatchSmallAsciiLiteralFamilyOutput(ReadOnlySpan<byte> input, out Utf8CaptureRange match)
+    {
+        match = default;
+        if (!_allowsSmallAsciiFamilyOutput || !_smallAsciiLiteralFamilyPrimitive.HasValue) return false;
+
+        // A synchronous match can borrow the immutable search in place.
+        ref readonly var family = ref Nullable.GetValueRefOrDefaultRef(in _smallAsciiLiteralFamilyPrimitive);
+        var floor = 0;
+        if (family.TryFindNextNonOverlapping(input, ref floor, out var start, out var length))
+            match = new(start, start + length);
+        return true;
+    }
+
     public bool IsMatch(ReadOnlySpan<byte> input, Utf8ExecutionDeadline budget)
     {
         if (TryStartSingleLiteralInvocation(budget, out var invocation))

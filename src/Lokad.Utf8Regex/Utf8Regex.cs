@@ -878,13 +878,11 @@ public sealed partial class Utf8Regex : IDisposable
 
     private Utf8CaptureRange MatchLiteral(ReadOnlySpan<byte> input, CancellationToken cancellationToken)
     {
-        if (!cancellationToken.CanBeCanceled && TryGetSmallAsciiLiteralFamilySearch(out var family) &&
-            !_ownedSliceProgram.IsNonBacktracking && Utf8SearchDiagnosticsSession.Current is null)
-        {
-            var floor = 0;
-            return family.TryFindNextNonOverlapping(input, ref floor, out var start, out var length)
-                ? new(start, start + length) : default;
-        }
+        if (!cancellationToken.CanBeCanceled && MatchTimeout == Regex.InfiniteMatchTimeout &&
+            _compiledEngineKind == Utf8CompiledEngineKind.LiteralFamily && _literalRuntime is { } familyRuntime &&
+            !_ownedSliceProgram.IsNonBacktracking && Utf8SearchDiagnosticsSession.Current is null &&
+            familyRuntime.TryMatchSmallAsciiLiteralFamilyOutput(input, out var familyMatch))
+            return familyMatch;
 
         if (CanStartNativeLiteralInvocation(cancellationToken))
             return MatchNativeLiteral(input, cancellationToken);
