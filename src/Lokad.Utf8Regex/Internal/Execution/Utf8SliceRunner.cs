@@ -2496,6 +2496,14 @@ internal static partial class Utf8SliceRunner
                                 break;
                             }
                         }
+                        if (instructions[programIndex + 1] is
+                            { Kind: Utf8SliceInstructionKind.Literal, A: >= 0 and < 128, B: 0, IsLiteralChoice: false } literal &&
+                            ((uint)inputIndex >= (uint)input.Length || input[inputIndex] != literal.A))
+                        {
+                            // A missing exact byte rules out the first arm.
+                            programIndex = instruction.A;
+                            break;
+                        }
                         var allowAcceptProof = !cursor.RequiredEnd.HasValue;
                         verifiedPrefix = GetForkPrefixLength(program, input, inputIndex, programIndex + 1,
                             allowAcceptProof, out var provesAccept,
