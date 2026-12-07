@@ -926,37 +926,35 @@ internal readonly partial struct PreparedMultiLiteralPackedNibbleSimdPrefilter
         if (Avx512BW.IsSupported && MaskLength == 3 &&
             baseIndex <= maxStart - (Vector512<byte>.Count - 1))
         {
-            var vectorLimit = maxStart - (Vector512<byte>.Count - 1);
+            var blockCount = (maxStart - baseIndex + 1) / Vector512<byte>.Count;
             var lowNibbleMask = Vector512.Create((byte)0x0F);
             var zero = Vector512<byte>.Zero;
             var offset0 = MaskOffsets[0];
             var offset1 = MaskOffsets[1];
             var offset2 = MaskOffsets[2];
+            // Each offset is inside the shortest needle. All three spans
+            // cover the same complete blocks of candidate starts.
+            var blocks0 = MemoryMarshal.Cast<byte, Vector512<byte>>(input[(baseIndex + offset0)..])[..blockCount];
+            var blocks1 = MemoryMarshal.Cast<byte, Vector512<byte>>(input[(baseIndex + offset1)..])[..blockCount];
+            var blocks2 = MemoryMarshal.Cast<byte, Vector512<byte>>(input[(baseIndex + offset2)..])[..blockCount];
             var low0 = Vector512.Create(LowMaskVectors[0], LowMaskVectors[0]);
             var low1 = Vector512.Create(LowMaskVectors[1], LowMaskVectors[1]);
             var low2 = Vector512.Create(LowMaskVectors[2], LowMaskVectors[2]);
             var high0 = Vector512.Create(HighMaskVectors[0], HighMaskVectors[0]);
             var high1 = Vector512.Create(HighMaskVectors[1], HighMaskVectors[1]);
             var high2 = Vector512.Create(HighMaskVectors[2], HighMaskVectors[2]);
-            while (baseIndex <= vectorLimit)
+            for (var block = 0; block < blockCount; block++)
             {
-                var candidates = CreateAvx512Mask(input, baseIndex + offset0,
-                    low0, high0, lowNibbleMask);
-                candidates &= CreateAvx512Mask(input, baseIndex + offset1,
-                    low1, high1, lowNibbleMask);
-                if (Vector512.EqualsAll(candidates, zero))
-                {
-                    baseIndex += Vector512<byte>.Count;
-                    continue;
-                }
-                candidates &= CreateAvx512Mask(input, baseIndex + offset2,
-                    low2, high2, lowNibbleMask);
+                var candidates = CreateAvx512Mask(blocks0[block], low0, high0, lowNibbleMask);
+                candidates &= CreateAvx512Mask(blocks1[block], low1, high1, lowNibbleMask);
+                if (Vector512.EqualsAll(candidates, zero)) continue;
+                candidates &= CreateAvx512Mask(blocks2[block], low2, high2, lowNibbleMask);
                 if (!Vector512.EqualsAll(candidates, zero))
                 {
                     var wideMask = ~Vector512.ExtractMostSignificantBits(Vector512.Equals(candidates, zero));
                     var matchMask = (uint)wideMask;
-                    var pendingBase = baseIndex;
-                    var nextStart = baseIndex + AvxLaneCount;
+                    var pendingBase = baseIndex + block * Vector512<byte>.Count;
+                    var nextStart = pendingBase + AvxLaneCount;
                     if (matchMask == 0)
                     {
                         matchMask = (uint)(wideMask >> AvxLaneCount);
@@ -971,8 +969,8 @@ internal readonly partial struct PreparedMultiLiteralPackedNibbleSimdPrefilter
                         (int)(matchMask & (matchMask - 1)), pendingBase);
                     return true;
                 }
-                baseIndex += Vector512<byte>.Count;
             }
+            baseIndex += blockCount * Vector512<byte>.Count;
         }
         if (Avx2.IsSupported)
         {
@@ -1157,13 +1155,11 @@ internal readonly partial struct PreparedMultiLiteralPackedNibbleSimdPrefilter
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private static Vector512<byte> CreateAvx512Mask(
-        ReadOnlySpan<byte> input,
-        int inputOffset,
+        Vector512<byte> window,
         Vector512<byte> lowMaskVector,
         Vector512<byte> highMaskVector,
         Vector512<byte> lowNibbleMask)
     {
-        var window = MemoryMarshal.Read<Vector512<byte>>(input[inputOffset..]);
         var low = window & lowNibbleMask;
         var high = Avx512BW.ShiftRightLogical(window.AsUInt16(), 4).AsByte() & lowNibbleMask;
         return Avx512BW.Shuffle(lowMaskVector, low) & Avx512BW.Shuffle(highMaskVector, high);
