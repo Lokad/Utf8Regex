@@ -10,6 +10,21 @@ public sealed class Utf8BoundedDotCandidateTests
 {
     private static Utf8ResourcePolicy Funded => new() { MaxDepth = 4096, MaxWorkingBytes = 1 << 20, MaxResultBytes = 1 << 20 };
 
+    [Fact]
+    public void CountWithVerifiedWordPrefixKeepsWhitespaceAndDotTailBoundaries()
+    {
+        const string pattern = @"\bawait\b\s+.{0,60}\bConfigureAwait\b";
+        const string cases = "xawait ConfigureAwait\nawait ConfigureAwaited\nawait  é ConfigureAwait\n" +
+            "await\n\tConfigureAwait\nawait x\nConfigureAwait\nawait xConfigureAwait\n";
+        var text = new string('x', 256) + "\n" + cases;
+        using var regex = new Utf8Regex(pattern, RegexOptions.Compiled);
+        using var source = new CancellationTokenSource();
+        var input = Encoding.UTF8.GetBytes(text);
+        Assert.Equal(2, new Regex(pattern, RegexOptions.Compiled).Count(text));
+        Assert.Equal(2, regex.Count(input, source.Token));
+        Assert.Equal(2, regex.Count(input));
+    }
+
     [Theory]
     [InlineData("A Tail xTail", RegexOptions.None, " ")]
     [InlineData("A Tail Tailx", RegexOptions.Compiled, " ")]

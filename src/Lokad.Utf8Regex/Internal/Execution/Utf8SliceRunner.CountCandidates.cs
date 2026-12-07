@@ -179,6 +179,57 @@ internal static partial class Utf8SliceRunner
             ? (repeated, follower, (int)code[index].RepeatMinimum) : default;
     }
 
+    private static (int Class, int Dot, int Boundary) GetExactPrefixBoundedDotTail(Utf8SliceProgram program, int prefix)
+    {
+        var code = program.Instructions;
+        if (prefix == 0 || code.Length - prefix < 10 || program.TerminalDotTail.Bytes is null || program.HasBalancing)
+            return default;
+        var repeatIndex = code[prefix].Kind == Utf8SliceInstructionKind.Boundary ? prefix + 1 : prefix;
+        if (code[repeatIndex] is not { Kind: Utf8SliceInstructionKind.RepeatGreedy, HasSingleAtomBody: true } repeat ||
+            !IsUnicodeSpace(program, code[repeatIndex + 1]) || !code[repeat.A].RepeatExitRejectsShorterEndpoints)
+            return default;
+        var dotIndex = repeat.A + 1;
+        if (code[dotIndex] is not { Kind: Utf8SliceInstructionKind.RepeatGreedy, HasSingleAtomBody: true,
+                RepeatMaximum: <= 64 } dot || code[dotIndex + 1].Kind != Utf8SliceInstructionKind.Dot)
+            return default;
+        var afterDot = dot.A + 1;
+        var hasBoundary = code[afterDot].Kind == Utf8SliceInstructionKind.Boundary;
+        return program.TerminalDotTail.Start == afterDot + (hasBoundary ? 1 : 0)
+            ? (repeatIndex, dotIndex, hasBoundary ? afterDot : -1) : default;
+    }
+
+    private static bool TryCountExactPrefixBoundedDotTail(Utf8SliceProgram program, ReadOnlySpan<byte> input,
+        int position, int prefix, (int Class, int Dot, int Boundary) tail, ref Utf8SliceInvocation invocation,
+        out Utf8SliceMatchOutcome outcome)
+    {
+        outcome = new(false, -1, Utf8ExecutionLimitKind.None);
+        if (tail.Class != prefix && !MatchesBoundary(program, program.Instructions[prefix], input, position))
+            return true;
+        var leading = RunClassRepeat(program, tail.Class, input, position, ref invocation);
+        if (leading.EndIndex < 0 || leading.Breach != Utf8ExecutionLimitKind.None)
+        {
+            outcome = new(false, -1, leading.Breach);
+            return true;
+        }
+
+        var code = program.Instructions;
+        var dot = code[tail.Dot];
+        if (code[dot.A - 1].D is > 0 and var packedTail &&
+            !MayMatchPreparedDotTail(program, input, leading.EndIndex, packedTail, (int)dot.RepeatMaximum,
+                code[tail.Dot + 1].A != 0, ref invocation, out var breach))
+        {
+            outcome = new(false, -1, breach);
+            return true;
+        }
+        var literal = program.TerminalDotTail;
+        if (!TryRunGreedyRepeatTerminalLiteral(program, tail.Dot, literal.Start, tail.Boundary,
+            input, leading.EndIndex, requiredEnd: null, ref invocation, out var selected))
+            return false;
+        outcome = selected.EndIndex < 0 ? new(false, -1, selected.Breach)
+            : new(true, selected.EndIndex + literal.Bytes!.Length, selected.Breach);
+        return true;
+    }
+
     // Keep the family proof's stack storage out of general first-match discovery.
     [MethodImpl(MethodImplOptions.NoInlining)]
     private static Utf8ExecutionLimitKind ScreenFirstExactFamilyFollower(Utf8SliceProgram program,

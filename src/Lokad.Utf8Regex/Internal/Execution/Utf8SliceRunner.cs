@@ -1864,6 +1864,9 @@ internal static partial class Utf8SliceRunner
         var terminalAssertion = prefixContinuation != 0 && !program.RightToLeft &&
             captureStarts.IsEmpty && captureEnds.IsEmpty &&
             TryGetTerminalInlineRepeatAssertion(program, prefixContinuation, out terminalGuard);
+        var boundedDotTail = reuseLeadingPrefix && captureStarts.IsEmpty && captureEnds.IsEmpty && !program.ReadsCaptures &&
+            invocation.CheckpointHook is null && invocation.IsUnmetered
+            ? GetExactPrefixBoundedDotTail(program, prefixContinuation) : default;
         var (prefixRepeatAscii, prefixRepeatFollower, prefixRepeatMinimum) = GetExactPrefixRepeatHead(program, prefixContinuation);
         var terminalRepeat = 0;
         var terminalWordMinimum = -1;
@@ -2155,6 +2158,12 @@ internal static partial class Utf8SliceRunner
                 }
                 else if (provedEnd >= 0)
                     outcome = new(true, provedEnd, invocation.TryReserveWorking(0));
+                else if (boundedDotTail.Dot != 0 && verifiedPrefix.Item1 == prefixContinuation &&
+                    TryCountExactPrefixBoundedDotTail(program, input, position + verifiedPrefix.Item2, prefixContinuation,
+                        boundedDotTail, ref invocation, out outcome))
+                {
+                    // The checked prefix and terminal range need no scalar attempt.
+                }
                 else if (terminalPrefixAccept != 0 && verifiedPrefix.Item1 == terminalPrefixAccept && workspace.Initialized)
                 {
                     // The first attempt admits the workspace. Accept reads no
