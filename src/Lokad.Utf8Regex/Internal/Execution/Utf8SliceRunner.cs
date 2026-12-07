@@ -2288,6 +2288,10 @@ internal static partial class Utf8SliceRunner
         var programIndex = cursor.ProgramIndex;
         var inputIndex = cursor.InputIndex;
         var checkedInlineAssertion = false;
+        // A segment cannot acquire interruption authority while it runs.
+        // Admission and nested execution still report their own failures.
+        var checkProgress = invocation.CheckpointHook is not null || !invocation.IsUnmetered ||
+            invocation.Budget.ObservesCheckpoints || invocation.Budget.LimitBreach != Utf8ExecutionLimitKind.None;
         Utf8ExecutionLimitKind failure;
         Utf8SliceMatchOutcome outcome;
         while (true)
@@ -2298,11 +2302,14 @@ internal static partial class Utf8SliceRunner
                 resumeFailure = false;
                 goto Backtrack;
             }
-            var stepBreach = invocation.CheckProgress();
-            if (stepBreach != Utf8ExecutionLimitKind.None)
+            if (checkProgress)
             {
-                failure = stepBreach;
-                goto Failure;
+                var stepBreach = invocation.CheckProgress();
+                if (stepBreach != Utf8ExecutionLimitKind.None)
+                {
+                    failure = stepBreach;
+                    goto Failure;
+                }
             }
 
             var instruction = instructions[programIndex];

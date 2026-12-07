@@ -35,6 +35,7 @@ internal struct Utf8ExecutionBudget
 
     // Used only by tests and benchmark diagnostics.
     internal ulong DiagnosticCheckpoints;
+    internal bool ObservesCheckpoints => _observeCheckpoints;
 
     // The first resource denial remains authoritative.
     internal Utf8ExecutionLimitKind LimitBreach { get; private set; }
