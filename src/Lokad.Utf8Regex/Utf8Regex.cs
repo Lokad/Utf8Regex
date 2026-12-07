@@ -335,6 +335,10 @@ public sealed partial class Utf8Regex : IDisposable
                 Utf8SearchDiagnosticsSession.Current is null &&
                 emitted(input) is var end && end != Utf8BoundedProgramEmitter.Incomplete)
                 return end >= 0;
+            if (program.Instructions[0] is { Kind: Utf8SliceInstructionKind.Anchor,
+                    A: (int)Utf8SliceAnchorKind.Beginning, B: 0, C: <= 0, D: < 0 } anchor &&
+                !program.ReadsCaptures && TryMatchPreparedOrigin(program, input, anchor, cancellationToken, out var range))
+                return range.Success;
             return OwnedSliceIsMatch(input, program, cancellationToken);
         }
         return IsMatchLiteral(input, cancellationToken);
