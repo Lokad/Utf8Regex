@@ -832,9 +832,11 @@ public sealed partial class Utf8Regex : IDisposable
         {
             var program = _ownedSliceProgram;
             ref readonly var first = ref program.Instructions[0];
-            if (first is { Kind: Utf8SliceInstructionKind.Anchor, B: 0, D: not 0 } &&
+            if ((first is { Kind: Utf8SliceInstructionKind.Anchor, B: 0, D: not 0 } &&
                 (first.A == (int)Utf8SliceAnchorKind.Contiguous ||
-                 first is { A: (int)Utf8SliceAnchorKind.Beginning, C: <= 0, D: < 0 or 1 } && !program.ReadsCaptures) &&
+                 first is { A: (int)Utf8SliceAnchorKind.Beginning, C: <= 0, D: < 0 or 1 } && !program.ReadsCaptures) ||
+                first.Kind == Utf8SliceInstructionKind.Set && program.TerminalRoot == Utf8SliceTerminalRootKind.AsciiSetThenRepeat &&
+                input.Length is > 0 and <= 64) &&
                 TryMatchPreparedOrigin(program, input, first, cancellationToken, out var range))
                 return range;
             return OwnedSliceMatch(input, program, cancellationToken);
@@ -843,9 +845,9 @@ public sealed partial class Utf8Regex : IDisposable
     }
 
     private bool TryMatchPreparedOrigin(Utf8SliceProgram program, ReadOnlySpan<byte> input,
-        in Utf8SliceInstruction anchor, CancellationToken cancellationToken, out Utf8CaptureRange range)
+        in Utf8SliceInstruction entry, CancellationToken cancellationToken, out Utf8CaptureRange range)
     {
-        // This anchor admits byte zero on a call with default offsets.
+        // A call with default offsets can try its prepared entry at byte zero.
         range = default;
         if (HasFiniteExecutionLimits || cancellationToken.CanBeCanceled ||
             MatchTimeout != Regex.InfiniteMatchTimeout ||
@@ -853,23 +855,28 @@ public sealed partial class Utf8Regex : IDisposable
             return false;
 
         int end;
-        if (anchor.A == (int)Utf8SliceAnchorKind.Beginning)
+        if (entry.Kind == Utf8SliceInstructionKind.Set)
         {
-            var inputLimit = anchor.D == 1 ? Utf8SliceRunner.ShortSingleOriginProofInputLimit
+            end = Utf8SliceRunner.MatchAsciiSetRepeatAtZero(program, input);
+            if (end < 0) return false;
+        }
+        else if (entry.A == (int)Utf8SliceAnchorKind.Beginning)
+        {
+            var inputLimit = entry.D == 1 ? Utf8SliceRunner.ShortSingleOriginProofInputLimit
                 : Utf8SliceRunner.SingleOriginPrefixInstructionLimit;
             if (input.Length > inputLimit) return false;
-            end = anchor.C < 0 && input.Length <= Utf8SliceRunner.GetLongSingleOriginProofLimit(input.Length) - 3
+            end = entry.C < 0 && input.Length <= Utf8SliceRunner.GetLongSingleOriginProofLimit(input.Length) - 3
                 ? Utf8SliceRunner.MatchLeadingFoldedRepeat(program, input)
-                : Utf8SliceRunner.MatchBeginningProof(program, input, anchor.D == 1 ? 1 : -anchor.D);
+                : Utf8SliceRunner.MatchBeginningProof(program, input, entry.D == 1 ? 1 : -entry.D);
             if (end == Utf8BoundedProgramEmitter.Incomplete) return false;
         }
-        else if (anchor.C > 0 && input.Length <= Utf8SliceRunner.SingleOriginPrefixInstructionLimit - 3)
-            end = Utf8SliceRunner.MatchLiteralLine(input, program.Instructions.AsSpan(1, anchor.C));
+        else if (entry.C > 0 && input.Length <= Utf8SliceRunner.SingleOriginPrefixInstructionLimit - 3)
+            end = Utf8SliceRunner.MatchLiteralLine(input, program.Instructions.AsSpan(1, entry.C));
         else if (input.Length > Utf8SliceRunner.ShortSingleOriginProofInputLimit)
             return false;
-        else if (anchor.C < 0)
+        else if (entry.C < 0)
             end = Utf8SliceRunner.MatchLeadingFoldedRepeat(program, input);
-        else if (anchor.D == 1 && program.EmittedMatch is { } emitted)
+        else if (entry.D == 1 && program.EmittedMatch is { } emitted)
         {
             end = emitted(input);
             if (end == Utf8BoundedProgramEmitter.Incomplete) return false;

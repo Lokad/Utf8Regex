@@ -85,6 +85,21 @@ public sealed class Utf8ScalarCountPrefixTests
     }
 
     [Fact]
+    public void PreparedFamilyDotWindowKeepsScalarBoundsAndWordBoundaries()
+    {
+        const string pattern = @"\b(?:public|private|internal)\b\s+.{0,80}\bclass\b";
+        var text = new string('.', 300) + "\npublic " + new string('é', 79) + " class\npublic " +
+            new string('x', 80) + " class\nprivate \u2003partial class class\ninternal x\nclass\népublic class\npublic subclass";
+        var input = Encoding.UTF8.GetBytes(text);
+        using var regex = new Utf8Regex(pattern, RegexOptions.Compiled | RegexOptions.CultureInvariant);
+        using var source = new CancellationTokenSource();
+
+        Assert.Equal(2, Regex.Count(text, pattern));
+        Assert.Equal(2, regex.Count(input));
+        Assert.Equal(2, regex.Count(input, source.Token));
+    }
+
+    [Fact]
     public void ExactFamilyCountAdmitsEmptyRepeatsBeforeDisjointFollowers()
     {
         const string pattern = @"\b(?:LogError|LogWarning|LogInformation)\s*\(";

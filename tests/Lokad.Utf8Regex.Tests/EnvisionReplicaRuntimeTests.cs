@@ -179,24 +179,21 @@ show scalar "y" with 2
         Assert.Equal(System.Text.Encoding.UTF8.GetByteCount(input.AsSpan(expected.Index, expected.Length)), (actual.EndOffsetInBytes - actual.StartOffsetInBytes));
     }
 
-    [Fact]
-    public void HelperIdentifierMatchMatchesDotNetOnRepresentativeInput()
+    [Theory]
+    [InlineData("42 ColorPalette+")]
+    [InlineData("ColorPalette😀")]
+    [InlineData("😀ColorPalette9")]
+    public void HelperIdentifierMatchMatchesDotNetOnRepresentativeInput(string input)
     {
         const string pattern = "[a-zA-Z][a-zA-Z0-9]*";
-        const string input = "42 ColorPalette+";
+        using var utf8 = new Utf8Regex(pattern);
+        using var token = new CancellationTokenSource();
+        var expected = Regex.Match(input, pattern);
+        var bytes = Encoding.UTF8.GetBytes(input);
+        var actual = utf8.Match(bytes);
 
-        var utf8 = new Utf8Regex(pattern, options: RegexOptions.None);
-        var dotnet = new Regex(pattern, RegexOptions.None, Regex.InfiniteMatchTimeout);
-
-        var expected = dotnet.Match(input);
-        var actual = utf8.Match(Encoding.UTF8.GetBytes(input));
-
-        Assert.Equal(expected.Success, actual.Success);
-        Assert.Equal(System.Text.Encoding.UTF8.GetByteCount(input.AsSpan(0, expected.Index)), actual.StartOffsetInBytes);
-        Assert.Equal(System.Text.Encoding.UTF8.GetByteCount(input.AsSpan(expected.Index, expected.Length)), (actual.EndOffsetInBytes - actual.StartOffsetInBytes));
-        Assert.True(actual.Success);
-        Assert.Equal(System.Text.Encoding.UTF8.GetByteCount(input.AsSpan(0, expected.Index)), actual.StartOffsetInBytes);
-        Assert.Equal(System.Text.Encoding.UTF8.GetByteCount(input.AsSpan(expected.Index, expected.Length)), (actual.EndOffsetInBytes - actual.StartOffsetInBytes));
+        Utf8MatchSequence.AssertRange(actual, input, expected.Index, expected.Length);
+        Assert.Equal(actual, utf8.Match(bytes, cancellationToken: token.Token));
     }
 
     [Fact]

@@ -504,20 +504,7 @@ internal sealed partial class Utf8LiteralCompiledEngineRuntime
         if (_smallAsciiLiteralFamilyPrimitive is { } primitive &&
             ShouldPreferSmallAsciiLiteralFamilyPrimitive(input, primitive))
         {
-            var primitiveCount = 0;
-            var startIndex = 0;
-            while (startIndex <= input.Length - primitive.ShortestLength)
-            {
-                budget.Step();
-                if (!primitive.TryFindNextNonOverlapping(input, ref startIndex, out _, out _))
-                {
-                    return primitiveCount;
-                }
-
-                primitiveCount++;
-            }
-
-            return primitiveCount;
+            return primitive.Count(input);
         }
 
         if (budget.IsInfinite &&

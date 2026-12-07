@@ -34,7 +34,9 @@ internal static partial class Utf8SliceRunner
     private static bool IsScreenedBoundedDotTail(Utf8SliceProgram program, int index)
     {
         var code = program.Instructions;
-        return code[index] is { Kind: Utf8SliceInstructionKind.RepeatGreedy, HasSingleAtomBody: true, RepeatMaximum: <= 64 } repeat &&
+        // The general scan retains its candidate discovery for mandatory dot runs.
+        return code[index] is { Kind: Utf8SliceInstructionKind.RepeatGreedy, HasSingleAtomBody: true,
+                RepeatMinimum: 0, RepeatMaximum: <= 64 } repeat &&
             code[index + 1].Kind == Utf8SliceInstructionKind.Dot &&
             code[repeat.A - 1].D > 0 && !code[repeat.A].RepeatExitRejectsShorterEndpoints &&
             !program.SkipsTerminalRewind(index);
@@ -301,8 +303,9 @@ internal static partial class Utf8SliceRunner
             !IsUnicodeSpace(program, code[repeatIndex + 1]) || !code[repeat.A].RepeatExitRejectsShorterEndpoints)
             return default;
         var dotIndex = repeat.A + 1;
-        if (code[dotIndex] is not { Kind: Utf8SliceInstructionKind.RepeatGreedy, HasSingleAtomBody: true,
-                RepeatMaximum: <= 64 } dot || code[dotIndex + 1].Kind != Utf8SliceInstructionKind.Dot)
+        // The dot-tail metadata already bounds the repeat and proves its prefix.
+        if (code[dotIndex] is not { Kind: Utf8SliceInstructionKind.RepeatGreedy, HasSingleAtomBody: true } dot ||
+            code[dotIndex + 1].Kind != Utf8SliceInstructionKind.Dot || code[dot.A - 1].D <= 0)
             return default;
         var afterDot = dot.A + 1;
         var hasBoundary = code[afterDot].Kind == Utf8SliceInstructionKind.Boundary;

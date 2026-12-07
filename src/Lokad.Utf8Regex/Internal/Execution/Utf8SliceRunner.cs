@@ -973,6 +973,17 @@ internal static partial class Utf8SliceRunner
             : new(false, -1, -1, outcome.Breach);
     }
 
+    internal static int MatchAsciiSetRepeatAtZero(Utf8SliceProgram program, ReadOnlySpan<byte> input)
+    {
+        var code = program.Instructions;
+        var first = input[0];
+        if (first >= 128 || (program.SetMasks[code[0].A][first >> 3] & (1 << (first & 7))) == 0)
+            return -1;
+
+        var length = ScanAsciiMask(input[1..], program.SetMasks[code[2].A], category: false);
+        return length >= code[1].RepeatMinimum ? length + 1 : -1;
+    }
+
     private static bool TryFindFirstShortAsciiRepeat(Utf8SliceProgram program, ReadOnlySpan<byte> input,
         int fromByte, int minimumLength, bool allowProof, ref Utf8SliceInvocation invocation, out Utf8SliceSearchOutcome result)
     {
@@ -1916,7 +1927,8 @@ internal static partial class Utf8SliceRunner
             TryCountExactWhitespaceWordPair(program, input, fromByte, leadingPrefix, prefixContinuation, ref invocation, out var wordPairs))
             return wordPairs;
 
-        var boundedDotTail = reuseLeadingPrefix && captureStarts.IsEmpty && captureEnds.IsEmpty && !program.ReadsCaptures &&
+        var boundedDotTail = (reuseLeadingPrefix || prefixContinuation != 0 && !familyContinuations.IsEmpty) &&
+            captureStarts.IsEmpty && captureEnds.IsEmpty && !program.ReadsCaptures &&
             invocation.CheckpointHook is null && invocation.IsUnmetered
             ? GetExactPrefixBoundedDotTail(program, prefixContinuation) : default;
         var (prefixRepeatAscii, prefixRepeatFollower, prefixRepeatMinimum) = GetExactPrefixRepeatHead(program, prefixContinuation);
