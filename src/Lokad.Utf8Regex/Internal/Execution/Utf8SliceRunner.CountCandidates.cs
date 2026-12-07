@@ -376,6 +376,41 @@ internal static partial class Utf8SliceRunner
         return length == input.Length ? -1 : 0;
     }
 
+    private static Utf8SliceCountOutcome CountExactFamilyWordTails(Utf8SliceProgram program,
+        ReadOnlySpan<byte> input, in AsciiExactLiteralSearchData search,
+        (Utf8SearchAsciiSet Repeated, Utf8SearchAsciiSet Follower, int Minimum) prefix,
+        bool requireWord, ref int position, ref Utf8SliceInvocation invocation)
+    {
+        var count = 0;
+        var leading = program.Instructions[0];
+        while (PreparedLiteralSetSearch.TryFindFirstMatchSingleLiteralBuckets(input[position..], search,
+            out var relative, out var length))
+        {
+            var start = position + relative;
+            position = start + 1;
+            if (leading.Kind == Utf8SliceInstructionKind.Boundary && !MatchesBoundary(program, leading, input, start))
+                continue;
+
+            var suffix = start + length;
+            var next = ScanExactPrefixRepeatHead(input[suffix..], prefix.Repeated, prefix.Follower, prefix.Minimum);
+            if (next == 0)
+            {
+                // A wider or longer run resumes at the first unproved start.
+                position = start;
+                return new(count, Utf8ExecutionLimitKind.None);
+            }
+            if (next < 0) continue;
+
+            var tail = RunUnboundedAsciiWord(input, suffix + next, requireWord, ref invocation);
+            if (tail.Breach != Utf8ExecutionLimitKind.None) return new(count, tail.Breach);
+            if (tail.EndIndex < 0) continue;
+            count++;
+            position = tail.EndIndex;
+        }
+        position = -1;
+        return new(count, Utf8ExecutionLimitKind.None);
+    }
+
     // These entries leave the input edge unchanged when they succeed. The
     // scanner can reject an impossible consuming byte before the VM runs them.
     private static bool PrecedesRequiredScalar(Utf8SliceInstruction entry) =>

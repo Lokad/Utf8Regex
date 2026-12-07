@@ -1929,6 +1929,21 @@ internal static partial class Utf8SliceRunner
                     terminalWordMinimum = (int)repeat.RepeatMinimum;
             }
         }
+        if (terminalWordMinimum >= 0 && !familyContinuations.IsEmpty && invocation.CheckpointHook is null && invocation.IsUnmetered)
+        {
+            ref readonly var family = ref candidatePlan.AlternateLiteralSearch.SearchData;
+            // A distinct head fixes the literal and its width. Every arm has
+            // the same verified continuation and an exact terminal word run.
+            if (family.Buckets is { Length: 3 or 4 } buckets && buckets.Length == familyContinuations.Length &&
+                family.ShortestLength >= 3 && family.LongestLength <= 16)
+            {
+                var words = CountExactFamilyWordTails(program, input, in family,
+                    (prefixRepeatAscii, prefixRepeatFollower, prefixRepeatMinimum), terminalWordMinimum != 0,
+                    ref position, ref invocation);
+                count += words.Count;
+                if (position < 0 || words.Breach != Utf8ExecutionLimitKind.None) return new(count, words.Breach);
+            }
+        }
         var remaining = program.RightToLeft ? fromByte : input.Length - fromByte;
         if (CanSearchOrdinaryOrdered(program, remaining, candidatePlan, ref invocation) &&
             captureStarts.Length == 0 && !seekLiteral && !seekBeginning && !seekVeryEnd &&

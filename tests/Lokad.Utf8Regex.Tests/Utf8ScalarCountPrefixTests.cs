@@ -106,14 +106,14 @@ public sealed class Utf8ScalarCountPrefixTests
     }
 
     [Theory]
-    [InlineData("*", 4)]
-    [InlineData("+", 2)]
+    [InlineData("*", 5)]
+    [InlineData("+", 3)]
     public void TerminalAsciiWordRepeatStopsAtWideScalarsAndHonorsItsMinimum(string quantifier, int expectedCount)
     {
         var pattern = @"\b(?:record|struct|class)\s+[A-Z][A-Za-z0-9_]" + quantifier;
         const RegexOptions options = RegexOptions.Compiled | RegexOptions.CultureInvariant;
         var first = "class A" + new string('x', 4096);
-        var bytes = Encoding.UTF8.GetBytes(first + "é class Z\u3000 record C123😀 struct Q");
+        var bytes = Encoding.UTF8.GetBytes(first + "é class Z\u3000 record C123😀 class\u2003ZZ struct Q");
         using var ordinary = new Utf8Regex(pattern, options);
         using var finite = new Utf8Regex(pattern, options, new()
         {
