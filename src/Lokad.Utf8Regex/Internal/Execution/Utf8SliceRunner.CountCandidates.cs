@@ -2050,6 +2050,15 @@ internal static partial class Utf8SliceRunner
         return rewindBreach;
     }
 
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    internal static bool IsMatchShortAlignedDecimalWindow(Utf8SliceProgram program, ReadOnlySpan<byte> input)
+    {
+        var invocation = Utf8SliceInvocation.CreateExclusive(Utf8ExecutionLimits.Unlimited, Timeout.InfiniteTimeSpan, default);
+        var result = FindFirstAlignedDecimalWindow(program, input, 0, [], ref invocation, existenceOnly: true);
+        if (result.Breach != Utf8ExecutionLimitKind.None) throw invocation.Budget.CreateResourceFailure();
+        return result.Found;
+    }
+
     private static Utf8SliceSearchOutcome FindFirstAlignedDecimalWindow(Utf8SliceProgram program,
         ReadOnlySpan<byte> input, int position, scoped Span<AttemptWorkspace> workspace,
         ref Utf8SliceInvocation invocation, bool existenceOnly)

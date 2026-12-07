@@ -318,6 +318,10 @@ public sealed partial class Utf8Regex : IDisposable
         if (HasFiniteExecutionLimits || !_preparedRegex.HasLiteralPlan)
         {
             var program = _ownedSliceProgram;
+            if (program.FollowingDecimalContinuation is { Aligned: true, TerminalMax: > 0 } && input.Length < 64 &&
+                !HasFiniteExecutionLimits && !cancellationToken.CanBeCanceled &&
+                MatchTimeout == Regex.InfiniteMatchTimeout && Utf8SearchDiagnosticsSession.Current is null)
+                return Utf8SliceRunner.IsMatchShortAlignedDecimalWindow(program, input);
             // An absolute anchor or a minimum-width decimal match can only
             // start at byte zero. A complete eager proof resolves either
             // result; controlled calls still use their invocation.
