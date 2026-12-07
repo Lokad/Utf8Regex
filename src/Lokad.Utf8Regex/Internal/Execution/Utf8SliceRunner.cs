@@ -1870,6 +1870,11 @@ internal static partial class Utf8SliceRunner
         if (terminalAssertion && straightPrefixStart != 0 && !seekLiteral && whitespaceLiteral < 0 &&
             !program.ReadsCaptures && invocation.CheckpointHook is null && invocation.IsUnmetered)
             return CountExactPrefixTerminalAssertion(program, input, fromByte, leadingPrefix, terminalGuard, ref invocation);
+        if (reuseLeadingPrefix && leadingScalarIndex == 1 && first.Kind == Utf8SliceInstructionKind.Boundary &&
+            captureStarts.IsEmpty && captureEnds.IsEmpty && !program.RightToLeft && !program.ReadsCaptures &&
+            invocation.CheckpointHook is null && invocation.IsUnmetered &&
+            TryCountExactWhitespaceWordPair(program, input, fromByte, leadingPrefix, prefixContinuation, ref invocation, out var wordPairs))
+            return wordPairs;
 
         var boundedDotTail = reuseLeadingPrefix && captureStarts.IsEmpty && captureEnds.IsEmpty && !program.ReadsCaptures &&
             invocation.CheckpointHook is null && invocation.IsUnmetered

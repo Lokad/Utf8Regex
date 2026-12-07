@@ -57,7 +57,7 @@ public sealed class Utf8ScalarCountPrefixTests
     {
         const string pattern = @"\bpublic\s+async\b";
         var subject = new string('x', 2044) + " public async | épublic async | public asyncx | public static | " +
-            "public\u2003async | public" + new string(' ', 16) + "async | public";
+            "public\u2003async | public" + new string(' ', 72) + "\u3000async | public asyncé | public";
         var input = Encoding.UTF8.GetBytes(subject);
         const RegexOptions options = RegexOptions.CultureInvariant;
         Assert.Equal(3, new Regex(pattern, options).Count(subject));
@@ -69,6 +69,19 @@ public sealed class Utf8ScalarCountPrefixTests
         using var source = new CancellationTokenSource();
         Assert.Equal(3, ordinary.Count(input));
         Assert.Equal(3, funded.Count(input, source.Token));
+    }
+
+    [Fact]
+    public void WhitespaceWordPairCountKeepsTheEarliestNonoverlappingStart()
+    {
+        const string pattern = @"\babc\s+abc abc\b";
+        var text = new string('x', 300) + " | abc abc abc abc abc | éabc abc abc | abc abc abc";
+        var bytes = Encoding.UTF8.GetBytes(text);
+        using var regex = new Utf8Regex(pattern, RegexOptions.Compiled | RegexOptions.CultureInvariant);
+        using var source = new CancellationTokenSource();
+        Assert.Equal(2, new Regex(pattern, RegexOptions.CultureInvariant).Count(text));
+        Assert.Equal(2, regex.Count(bytes));
+        Assert.Equal(2, regex.Count(bytes, source.Token));
     }
 
     [Fact]

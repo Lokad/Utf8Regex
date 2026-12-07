@@ -179,6 +179,55 @@ internal static partial class Utf8SliceRunner
             ? (repeated, follower, (int)code[index].RepeatMinimum) : default;
     }
 
+    private static bool TryCountExactWhitespaceWordPair(Utf8SliceProgram program, ReadOnlySpan<byte> input,
+        int floor, ReadOnlySpan<byte> prefix, int repeatIndex, ref Utf8SliceInvocation invocation,
+        out Utf8SliceCountOutcome outcome)
+    {
+        outcome = default;
+        var code = program.Instructions.AsSpan();
+        if (!IsSingleClassRepeat(code, repeatIndex) || Utf8AsciiBytePredicates.IsSixByteWhitespace(prefix[^1]) ||
+            code[repeatIndex] is not { RepeatMinimum: 1, RepeatMaximum: long.MaxValue } repeat)
+            return false;
+        var whitespace = code[repeatIndex + 1];
+        if (!IsUnicodeSpace(program, whitespace) || whitespace.Kind == Utf8SliceInstructionKind.Hybrid &&
+            program.ReadAsciiSetMask(whitespace) is not { Low: Utf8AsciiBytePredicates.WhitespaceMask, High: 0 })
+            return false;
+
+        Span<byte> storage = stackalloc byte[16];
+        var suffix = GetExactLeadingLiteral(program, repeat.A + 1, storage);
+        if (suffix.IsEmpty || repeat.A + 1 + suffix.Length != code.Length - 2 ||
+            Utf8AsciiBytePredicates.IsSixByteWhitespace(suffix[0]) ||
+            code[^2].Kind != Utf8SliceInstructionKind.Boundary || code[^1].Kind != Utf8SliceInstructionKind.Accept)
+            return false;
+
+        var count = 0;
+        var search = floor;
+        var breach = invocation.TryReserveWorking(0);
+        while (breach == Utf8ExecutionLimitKind.None && input[search..].IndexOf(suffix) is >= 0 and var relative)
+        {
+            var start = search + relative;
+            search = start + 1;
+            if (start - floor <= prefix.Length) continue;
+            var previous = input[start - 1];
+            if (previous < 128 && !Utf8AsciiBytePredicates.IsSixByteWhitespace(previous)) continue;
+
+            // Both literal edges exclude whitespace. The end of the run fixes
+            // one possible prefix, and successive suffixes yield ordered starts.
+            var edge = start;
+            breach = TryRewindClassWhitespace(program, input, floor, -1, 0, false, ref edge, ref invocation);
+            var end = start + suffix.Length;
+            if (breach != Utf8ExecutionLimitKind.None || edge == start || edge - floor < prefix.Length ||
+                !input.Slice(edge - prefix.Length, prefix.Length).SequenceEqual(prefix) ||
+                !MatchesBoundary(program, code[0], input, edge - prefix.Length) ||
+                !MatchesBoundary(program, code[^2], input, end)) continue;
+
+            count++;
+            floor = search = end;
+        }
+        outcome = new(count, breach);
+        return true;
+    }
+
     private static (int Class, int Dot, int Boundary) GetExactPrefixBoundedDotTail(Utf8SliceProgram program, int prefix)
     {
         var code = program.Instructions;
