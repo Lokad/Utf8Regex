@@ -379,11 +379,13 @@ public sealed class LokadPublicRouteGuardrailTests
     }
 
     [Theory]
-    [InlineData(RegexOptions.None)]
-    [InlineData(RegexOptions.Compiled)]
-    public void CreditCardAlternativesKeepScalarResults(RegexOptions options)
+    [InlineData(RegexOptions.None, false)]
+    [InlineData(RegexOptions.Compiled, false)]
+    [InlineData(RegexOptions.None, true)]
+    [InlineData(RegexOptions.Compiled, true)]
+    public void CreditCardAlternativesKeepScalarResults(RegexOptions options, bool unicodeDigits)
     {
-        const string pattern = @"([0-9]{4}[- ]){3}[0-9]{3,4}";
+        var pattern = unicodeDigits ? @"(\d{4}[- ]){3}\d{3,4}" : @"([0-9]{4}[- ]){3}[0-9]{3,4}";
         var regex = new Utf8Regex(pattern, options: options);
 
         string[] inputs =
@@ -399,6 +401,7 @@ public sealed class LokadPublicRouteGuardrailTests
             "1234-5678_1234-456",
             "1234-5678-123x-456",
             "١٢٣٤-٥٦٧٨-١٢٣٤-٤٥٦",
+            "1234-5678-1234-45١",
         ];
         foreach (var input in inputs)
         {

@@ -3812,6 +3812,18 @@ internal static partial class Utf8SliceRunner
                     if (proveMatch && singleAtom && (minimum != maximum ||
                         code[index] is not { Kind: Utf8SliceInstructionKind.Set, B: 0, C: 0 }))
                     {
+                        if (minimum == 0 && maximum > 4 && remaining != 0 &&
+                            code[index] is { Kind: Utf8SliceInstructionKind.Hybrid, B: 0, D: 0 } hybrid &&
+                            !code[entry.A].RepeatExitSharesTerminalRun &&
+                            position < input.Length && input[position] is < 128 and var firstByte &&
+                            !MatchesAsciiHybridClass(program.SetMasks[hybrid.A], false, firstByte))
+                        {
+                            // No positive endpoint can compete with the empty run.
+                            // Count the tested byte against the shared proof bound.
+                            remaining--;
+                            index = entry.A + 1;
+                            continue;
+                        }
                         if (maximum <= 4 && code[index].IsDecimalDigitSet &&
                             (minimum == maximum || entry.Kind == Utf8SliceInstructionKind.RepeatGreedy &&
                                 program.SkipsTerminalRewind(index - 1)))

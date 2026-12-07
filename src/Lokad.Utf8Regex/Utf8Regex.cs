@@ -318,14 +318,16 @@ public sealed partial class Utf8Regex : IDisposable
         if (HasFiniteExecutionLimits || !_preparedRegex.HasLiteralPlan)
         {
             var program = _ownedSliceProgram;
-            // An eager proof at absolute byte zero already resolves this short
-            // Boolean operation. Controlled calls still use their invocation.
+            // An absolute anchor or a minimum-width decimal match can only
+            // start at byte zero. A complete eager proof resolves either
+            // result; controlled calls still use their invocation.
             if (program.EmittedMatch is { } emitted &&
                 input.Length <= Utf8SliceRunner.ShortSingleOriginProofInputLimit &&
                 !HasFiniteExecutionLimits && !cancellationToken.CanBeCanceled &&
                 MatchTimeout == Regex.InfiniteMatchTimeout &&
-                program.Instructions[0] is { Kind: Utf8SliceInstructionKind.Anchor,
-                    A: (int)Utf8SliceAnchorKind.Beginning, B: 0, C: 0, D: 1 } &&
+                (program.Instructions[0] is { Kind: Utf8SliceInstructionKind.Anchor,
+                    A: (int)Utf8SliceAnchorKind.Beginning, B: 0, C: 0, D: 1 } ||
+                    program.HasShortDecimalHead && input.Length == _preparedRegex.SearchPlan.MinRequiredLength) &&
                 Utf8SearchDiagnosticsSession.Current is null &&
                 emitted(input) is var end && end != Utf8BoundedProgramEmitter.Incomplete)
                 return end >= 0;
