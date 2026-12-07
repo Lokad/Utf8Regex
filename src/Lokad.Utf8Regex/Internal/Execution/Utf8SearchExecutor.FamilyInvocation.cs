@@ -63,7 +63,8 @@ internal static partial class Utf8SearchExecutor
             input, start, end, reverse, ref invocation, out match, out found);
     }
 
-    private static Utf8ExecutionLimitKind FindPreparedFoldedFamily(in PreparedMultiLiteralSearch search,
+    // PCRE2-INTEGRATION-POINT: the adapter borrows this scan for proved ASCII prefixes.
+    internal static Utf8ExecutionLimitKind FindPreparedFoldedFamily(in PreparedMultiLiteralSearch search,
         ReadOnlySpan<byte> input, int start, int end, int overlap, ref Utf8SliceInvocation invocation,
         out PreparedSearchMatch match, out bool found)
     {

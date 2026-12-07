@@ -965,6 +965,9 @@ internal static class Pcre2CandidateSearchAnalyzer
         IPcre2BacktrackingNode root,
         Pcre2CompileRequest request)
     {
+        if ((request.Options & ~Pcre2CompileOptions.Ucp) == Pcre2CompileOptions.Caseless)
+            return CompileCaselessBranchPrefixes(root, request);
+
         var containsCodeUnit = false;
         if (request.Options != Pcre2CompileOptions.None || ContainsUnsafeCandidateSemantics(root, ref containsCodeUnit))
         {
@@ -1005,6 +1008,55 @@ internal static class Pcre2CandidateSearchAnalyzer
                 { Token: { Kind: Pcre2CharacterTokenKind.WordBoundary, Options: Pcre2CharacterOptions.None } }, ..],
         };
         return Pcre2CandidateSearchProgram.FromBoundedLiteralWindow(windowConstraint, requiresLeadingWordBoundary);
+    }
+
+    private static Pcre2CandidateSearchProgram CompileCaselessBranchPrefixes(
+        IPcre2BacktrackingNode root, Pcre2CompileRequest request)
+    {
+        const int maxPrefixBytes = 32;
+        if (root is not Pcre2AlternationBacktrackingNode { Alternatives.Length: >= 2 and <= 8 } alternate)
+            return default;
+
+        var branches = alternate.Alternatives;
+        var budget = Utf8ConstructionScope.CurrentBudget;
+        Span<byte> storage = stackalloc byte[branches.Length * maxPrefixBytes];
+        Span<int> lengths = stackalloc int[branches.Length];
+        var longest = 0;
+        for (var index = 0; index < branches.Length; index++)
+        {
+            budget.Checkpoint();
+            var branch = branches[index];
+            var nodes = (branch as Pcre2SequenceBacktrackingNode)?.Children;
+            var count = nodes?.Length ?? 1;
+            if (count is 0 or > maxPrefixBytes) return default;
+            var destination = storage.Slice(index * maxPrefixBytes, maxPrefixBytes);
+            var written = 0;
+            for (var position = 0; position < count; position++)
+            {
+                if ((nodes is null ? branch : nodes[position]) is not Pcre2TokenBacktrackingNode
+                    { Token: { Kind: Pcre2CharacterTokenKind.Literal, Literal.IsAscii: true } token } ||
+                    (token.Options & Pcre2CharacterOptions.Caseless) == 0) return default;
+
+                // Stop the prefix at any non-ASCII case equivalent. The
+                // original PCRE2 instructions still verify the complete arm.
+                if (position == written && Pcre2LiteralCompiler.TryFoldAsciiCaseFiber((char)token.Literal.Value, out var value))
+                    destination[written++] = value;
+            }
+            if (written == 0 || request.SkipsCrLfContinuation && destination[0] == '\n') return default;
+            lengths[index] = written;
+            longest = Math.Max(longest, written);
+        }
+
+        var prefixes = budget.AllocateArray<byte[]>(branches.Length, false);
+        for (var index = 0; index < prefixes.Length; index++)
+        {
+            var prefix = budget.AllocateArray<byte>(lengths[index], false);
+            budget.Checkpoint();
+            storage.Slice(index * maxPrefixBytes, prefix.Length).CopyTo(prefix);
+            prefixes[index] = prefix;
+        }
+        var search = new PreparedSearcher(new PreparedMultiLiteralSearch(prefixes, ignoreCase: true));
+        return Pcre2CandidateSearchProgram.FromBranchLeadingLiterals(search, longest);
     }
 
     private static bool TryCompileBranchLeadingLiterals(

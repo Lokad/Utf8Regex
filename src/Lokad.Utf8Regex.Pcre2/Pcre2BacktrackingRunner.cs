@@ -549,6 +549,14 @@ internal static class Pcre2BacktrackingRunner
                     input, state.NextStart, end, false, ref budget.WorkingInvocation, out var match, out var found));
                 candidate = found ? match.Index : -1;
             }
+            else if (search.Searcher.MultiLiteralSearch.Kind == PreparedMultiLiteralKind.AsciiIgnoreCase)
+            {
+                var end = maximumStart + Math.Min(search.MaximumBranchPrefixLength, input.Length - maximumStart);
+                Pcre2SliceDriver.ThrowIfSliceBreached(Utf8SearchExecutor.FindPreparedFoldedFamily(search.Searcher.MultiLiteralSearch,
+                    input, state.NextStart, end, search.MaximumBranchPrefixLength - 1,
+                    ref budget.WorkingInvocation, out var match, out var found));
+                candidate = found ? match.Index : -1;
+            }
             else
             {
                 var literal = search.Searcher.LiteralSearch;

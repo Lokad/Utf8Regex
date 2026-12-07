@@ -139,15 +139,7 @@ internal static class Pcre2LiteralCompiler
                 (token.Options & Pcre2CharacterOptions.Caseless) == 0)
                 return null;
 
-            var value = (char)token.Literal.Value;
-            var folded = AsciiSearch.FoldCase((byte)value);
-            var equivalents = Pcre2CharacterSemantics.GetBmpCaseEquivalents(value);
-            foreach (var equivalent in equivalents)
-                if (equivalent >= 128 || AsciiSearch.FoldCase((byte)equivalent) != folded)
-                    return null;
-            if (char.IsAsciiLetter(value) && !equivalents.Contains((char)(value ^ 0x20)))
-                return null;
-            literal[index] = folded;
+            if (!TryFoldAsciiCaseFiber((char)token.Literal.Value, out literal[index])) return null;
         }
 
         if (request.SkipsCrLfContinuation && literal[0] == '\n') return null;
@@ -156,6 +148,16 @@ internal static class Pcre2LiteralCompiler
         return budget.AllocateObject(bytes, static folded => new Pcre2LiteralProgram(folded,
             Pcre2LiteralAnchor.None, endAnchored: false, hasExplicitEndAssertion: false,
             hasExplicitCrOrLf: folded.AsSpan().IndexOfAny((byte)'\r', (byte)'\n') >= 0, ignoreCase: true));
+    }
+
+    // The caller has proved an ASCII literal token and its caseless option.
+    internal static bool TryFoldAsciiCaseFiber(char value, out byte folded)
+    {
+        folded = AsciiSearch.FoldCase((byte)value);
+        var equivalents = Pcre2CharacterSemantics.GetBmpCaseEquivalents(value);
+        foreach (var equivalent in equivalents)
+            if (equivalent >= 128 || AsciiSearch.FoldCase((byte)equivalent) != folded) return false;
+        return !char.IsAsciiLetter(value) || equivalents.Contains((char)(value ^ 0x20));
     }
 
     // A fully consuming exact literal can prove a leading positive lookahead.
