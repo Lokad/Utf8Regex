@@ -827,7 +827,7 @@ public sealed partial class Utf8Regex : IDisposable
             ref readonly var first = ref program.Instructions[0];
             if (first is { Kind: Utf8SliceInstructionKind.Anchor, B: 0, D: not 0 } &&
                 (first.A == (int)Utf8SliceAnchorKind.Contiguous ||
-                 first is { A: (int)Utf8SliceAnchorKind.Beginning, C: 0, D: < 0 }) &&
+                 first is { A: (int)Utf8SliceAnchorKind.Beginning, C: <= 0, D: < 0 or 1 } && !program.ReadsCaptures) &&
                 TryMatchPreparedOrigin(program, input, first, cancellationToken, out var range))
                 return range;
             return OwnedSliceMatch(input, program, cancellationToken);
@@ -846,9 +846,14 @@ public sealed partial class Utf8Regex : IDisposable
             return false;
 
         int end;
-        if (anchor.A == (int)Utf8SliceAnchorKind.Beginning && input.Length <= Utf8SliceRunner.SingleOriginPrefixInstructionLimit)
+        if (anchor.A == (int)Utf8SliceAnchorKind.Beginning)
         {
-            end = Utf8SliceRunner.MatchBeginningProof(program, input, -anchor.D);
+            var inputLimit = anchor.D == 1 ? Utf8SliceRunner.ShortSingleOriginProofInputLimit
+                : Utf8SliceRunner.SingleOriginPrefixInstructionLimit;
+            if (input.Length > inputLimit) return false;
+            end = anchor.C < 0 && input.Length <= Utf8SliceRunner.GetLongSingleOriginProofLimit(input.Length) - 3
+                ? Utf8SliceRunner.MatchLeadingFoldedRepeat(program, input)
+                : Utf8SliceRunner.MatchBeginningProof(program, input, anchor.D == 1 ? 1 : -anchor.D);
             if (end == Utf8BoundedProgramEmitter.Incomplete) return false;
         }
         else if (anchor.C > 0 && input.Length <= Utf8SliceRunner.SingleOriginPrefixInstructionLimit - 3)

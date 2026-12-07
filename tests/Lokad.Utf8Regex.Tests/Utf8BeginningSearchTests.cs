@@ -17,6 +17,7 @@ public sealed class Utf8BeginningSearchTests
     public void AnchoredFoldedRepeatPreservesScalarFoldingAndTheEndAnchor(string pattern)
     {
         const RegexOptions options = RegexOptions.Compiled | RegexOptions.IgnoreCase | RegexOptions.CultureInvariant;
+        using var direct = new Utf8Regex(pattern, options);
         using var regex = new Utf8Regex(pattern, options, new Utf8RegexPolicy { ResourcePolicy = Policy() });
         using var source = new CancellationTokenSource();
         var oracle = new Regex(pattern, options);
@@ -25,6 +26,7 @@ public sealed class Utf8BeginningSearchTests
             var input = Encoding.UTF8.GetBytes(text);
             var expected = oracle.Match(text);
             var range = expected.Success ? new Utf8CaptureRange(0, Encoding.UTF8.GetByteCount(expected.Value)) : default;
+            Assert.Equal(range, direct.Match(input));
             Assert.Equal(range, regex.Match(input, cancellationToken: source.Token));
             if (input.Length > 0) Assert.False(regex.Match(input, input.Length).Success);
         }
