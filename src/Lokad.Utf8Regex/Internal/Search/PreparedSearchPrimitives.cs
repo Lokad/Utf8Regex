@@ -199,6 +199,13 @@ internal readonly struct PreparedSubstringSearch
     internal int Count(ReadOnlySpan<byte> input)
     {
         if (Length == 0) throw new InvalidOperationException("Prepared counting requires a nonempty needle.");
+#if NET
+        if (IgnoreCase && Length >= 9 && input.Length >= 256 && input.Length - Length >= Vector512<byte>.Count - 1 &&
+            Vector512.IsHardwareAccelerated && _foldedNeedle is { } foldedNeedle &&
+            foldedNeedle[0] < 128 && foldedNeedle[_ignoreCasePreferredCompareIndex] < 128)
+            return ScanFoldedVector512(input, foldedNeedle, _ignoreCasePreferredCompareIndex, firstOnly: false);
+#endif
+
         // The runtime keeps a complete sequence search in flight. Prepared
         // single-byte anchors can produce many more candidates for these lengths.
         if (!IgnoreCase && Length is >= 5 and <= 16) return CountExactSequence(input, Needle);
@@ -551,55 +558,17 @@ internal readonly struct PreparedSubstringSearch
         {
             return false;
         }
+        if (Vector512.IsHardwareAccelerated && input.Length - lastIndex >= Vector512<byte>.Count)
+        {
+            index = ScanFoldedVector512(input, foldedNeedle, preferredCompareIndex, firstOnly: true);
+            return true;
+        }
 
         var maxCandidateStart = input.Length - needleLength;
         // Only letters fold. Punctuation anchors must retain exact byte equality:
         // setting their case bit would also admit aliases such as NUL for space.
         var firstCaseMask = firstFolded is >= (byte)'a' and <= (byte)'z' ? (byte)0x20 : (byte)0;
         var compareCaseMask = compareFolded is >= (byte)'a' and <= (byte)'z' ? (byte)0x20 : (byte)0;
-        if (Vector512.IsHardwareAccelerated && input.Length - lastIndex >= Vector512<byte>.Count)
-        {
-            var firstMask = Vector512.Create(firstCaseMask);
-            var compareMask = Vector512.Create(compareCaseMask);
-            var firstVector = Vector512.Create(firstFolded);
-            var compareVector = Vector512.Create(compareFolded);
-            nint offset = 0;
-            var searchLimit = input.Length - preferredCompareIndex;
-            var finalVectorOffset = searchLimit - Vector512<byte>.Count;
-
-            while (offset <= finalVectorOffset)
-            {
-                var firstCompare = Vector512.Equals(
-                    firstVector,
-                    Vector512.BitwiseOr(MemoryMarshal.Read<Vector512<byte>>(input[(int)offset..]), firstMask));
-                var preferredCompare = Vector512.Equals(
-                    compareVector,
-                    Vector512.BitwiseOr(MemoryMarshal.Read<Vector512<byte>>(input[((int)offset + preferredCompareIndex)..]), compareMask));
-                var candidates = (firstCompare & preferredCompare).ExtractMostSignificantBits();
-                while (candidates != 0)
-                {
-                    var candidateOffset = BitOperations.TrailingZeroCount(candidates);
-                    var candidate = (int)(offset + candidateOffset);
-                    if (candidate <= maxCandidateStart &&
-                        MatchesFoldedTailPreferred(input, candidate, foldedNeedle, preferredCompareIndex))
-                    {
-                        index = candidate;
-                        return true;
-                    }
-
-                    candidates &= candidates - 1;
-                }
-
-                offset += Vector512<byte>.Count;
-                if (offset > finalVectorOffset && offset < searchLimit)
-                {
-                    offset = finalVectorOffset;
-                }
-            }
-
-            return true;
-        }
-
         if (Vector256.IsHardwareAccelerated && input.Length - lastIndex >= Vector256<byte>.Count)
         {
             var firstMask = Vector256.Create(firstCaseMask);
@@ -689,6 +658,70 @@ internal readonly struct PreparedSubstringSearch
 
         return false;
     }
+
+#if NET
+    private static int ScanFoldedVector512(ReadOnlySpan<byte> input, ReadOnlySpan<byte> foldedNeedle,
+        int preferredCompareIndex, bool firstOnly)
+    {
+        var firstFolded = foldedNeedle[0];
+        var compareFolded = foldedNeedle[preferredCompareIndex];
+        var firstMask = Vector512.Create(firstFolded is >= (byte)'a' and <= (byte)'z' ? (byte)0x20 : (byte)0);
+        var compareMask = Vector512.Create(compareFolded is >= (byte)'a' and <= (byte)'z' ? (byte)0x20 : (byte)0);
+        var firstVector = Vector512.Create(firstFolded);
+        var compareVector = Vector512.Create(compareFolded);
+        var preferredInput = input[preferredCompareIndex..];
+        var preferredBlocks = MemoryMarshal.Cast<byte, Vector512<byte>>(preferredInput);
+        var firstBlocks = MemoryMarshal.Cast<byte, Vector512<byte>>(input)[..preferredBlocks.Length];
+        var nextStart = 0;
+        var result = firstOnly ? -1 : 0;
+
+        for (var block = 0; block < preferredBlocks.Length; block++)
+        {
+            var firstCompare = Vector512.Equals(firstVector, firstBlocks[block] | firstMask);
+            var preferredCompare = Vector512.Equals(compareVector, preferredBlocks[block] | compareMask);
+            var candidates = (firstCompare & preferredCompare).ExtractMostSignificantBits();
+            if (candidates != 0 && ConfirmFoldedCandidates(input, foldedNeedle, preferredCompareIndex,
+                block * Vector512<byte>.Count, candidates, firstOnly, ref nextStart, ref result)) return result;
+        }
+
+        if (preferredInput.Length % Vector512<byte>.Count != 0)
+        {
+            // Borrow the last complete windows to cover the remaining starts.
+            // Skip the lanes that belong to previous blocks and any counted match.
+            var offset = preferredInput.Length - Vector512<byte>.Count;
+            var first = MemoryMarshal.Read<Vector512<byte>>(input[offset..]);
+            var preferred = MemoryMarshal.Read<Vector512<byte>>(preferredInput[offset..]);
+            var candidates = (Vector512.Equals(firstVector, first | firstMask) &
+                Vector512.Equals(compareVector, preferred | compareMask)).ExtractMostSignificantBits();
+            nextStart = Math.Max(nextStart, preferredBlocks.Length * Vector512<byte>.Count);
+            ConfirmFoldedCandidates(input, foldedNeedle, preferredCompareIndex, offset, candidates,
+                firstOnly, ref nextStart, ref result);
+        }
+        return result;
+    }
+
+    private static bool ConfirmFoldedCandidates(ReadOnlySpan<byte> input, ReadOnlySpan<byte> foldedNeedle,
+        int preferredCompareIndex, int offset, ulong candidates, bool firstOnly, ref int nextStart, ref int result)
+    {
+        while (candidates != 0)
+        {
+            var candidate = offset + BitOperations.TrailingZeroCount(candidates);
+            if (candidate >= nextStart && candidate <= input.Length - foldedNeedle.Length &&
+                MatchesFoldedTailPreferred(input, candidate, foldedNeedle, preferredCompareIndex))
+            {
+                if (firstOnly)
+                {
+                    result = candidate;
+                    return true;
+                }
+                result++;
+                nextStart = candidate + foldedNeedle.Length;
+            }
+            candidates &= candidates - 1;
+        }
+        return false;
+    }
+#endif
 
     private static int IndexOfIgnoreCaseHorspool(ReadOnlySpan<byte> input, ReadOnlySpan<byte> foldedNeedle, int[] shiftTable)
     {

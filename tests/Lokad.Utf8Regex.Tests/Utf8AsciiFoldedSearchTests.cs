@@ -65,6 +65,30 @@ public sealed class Utf8AsciiFoldedSearchTests
         }
     }
 
+    [Fact]
+    public void PreparedFoldedCountSkipsOverlapsAcrossVectorBlocksAndTheTail()
+    {
+        const string pattern = "abcdefghABC";
+        var encoding = System.Text.Encoding.UTF8;
+        var prepared = new PreparedSubstringSearch(encoding.GetBytes(pattern), ignoreCase: true);
+        using var regex = new Utf8Regex(pattern, System.Text.RegularExpressions.RegexOptions.Compiled |
+            System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.CultureInvariant);
+
+        foreach (var tail in new[] { 0, 1, 15, 31, 63 })
+        {
+            var text = new string('.', 61) + string.Concat(Enumerable.Repeat("ABCDEFGH", 31)) + "abc" +
+                new string('.', tail) + "ABCDEFGHI.abcdefghabc";
+            var prefix = encoding.GetBytes("😀unused");
+            var storage = encoding.GetBytes("😀unused" + text + "unused");
+            var input = storage.AsSpan(prefix.Length, encoding.GetByteCount(text));
+
+            // Every eight-byte start could match, but each accepted match
+            // consumes the next three bytes. The last literal sits at EOF.
+            Assert.Equal(17, prepared.Count(input));
+            Assert.Equal(17, regex.Count(input));
+        }
+    }
+
     [Theory]
     [InlineData(17)]
     [InlineData(24)]
