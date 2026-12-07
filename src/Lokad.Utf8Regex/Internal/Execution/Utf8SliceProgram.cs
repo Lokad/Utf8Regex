@@ -994,7 +994,8 @@ internal sealed class Utf8SliceProgram
                         Utf8SliceRunner.PrepareReverseDelimitedRepeat(instructions, setMasks, pc, budget);
                     else if (forwardBacktracking)
                     {
-                        Utf8SliceRunner.PrepareScalarRepeatContinuation(instructions, setMasks, categorySetMembers, pc, budget);
+                        Utf8SliceRunner.PrepareScalarRepeatContinuation(instructions, setMasks, categorySetMembers,
+                            pc, caseBehavior, budget);
                         if (!hasBalancing && terminalDotTail.Bytes is null &&
                             instructions[pc].HasSingleAtomBody && instructions[pc + 1].Kind == Utf8SliceInstructionKind.Dot &&
                             instructions[instruction.A - 1].D is > 0 and var packedTail)

@@ -1539,7 +1539,8 @@ internal static partial class Utf8SliceRunner
     }
 
     internal static void PrepareScalarRepeatContinuation(Span<Utf8SliceInstruction> code, byte[][] setMasks,
-        Utf8SliceNode.CategorySetMember[][] categories, int repeatIndex, Utf8ConstructionBudget budget)
+        Utf8SliceNode.CategorySetMember[][] categories, int repeatIndex, Utf8ScalarCaseBehavior caseBehavior,
+        Utf8ConstructionBudget budget)
     {
         var repeat = code[repeatIndex];
         if (repeat is { HasSingleAtomBody: true, RepeatMinimum: 0, RepeatMaximum: 1 } &&
@@ -1731,10 +1732,11 @@ internal static partial class Utf8SliceRunner
 
         if (atom is { Kind: Utf8SliceInstructionKind.Set, C: not 0 })
         {
-            // Case folding leaves LF unchanged, so the mask determines
-            // whether a shorter endpoint could satisfy a direct end anchor.
-            if (next is not { Kind: Utf8SliceInstructionKind.Anchor,
-                A: (int)Utf8SliceAnchorKind.End or (int)Utf8SliceAnchorKind.VeryEnd }) return;
+            // Exact literal continuations can use the captured case behavior.
+            // Case folding also leaves LF unchanged at a direct end anchor.
+            if (next is not ({ Kind: Utf8SliceInstructionKind.Literal, B: 0, A: >= 0 and < 128 } or
+                { Kind: Utf8SliceInstructionKind.Anchor, A: (int)Utf8SliceAnchorKind.End or (int)Utf8SliceAnchorKind.VeryEnd }))
+                return;
         }
         else if (next is not ({ Kind: Utf8SliceInstructionKind.Fork or Utf8SliceInstructionKind.Literal, B: 0 } or
                   { Kind: Utf8SliceInstructionKind.Set, B: 0, C: 0 } or
@@ -1749,10 +1751,11 @@ internal static partial class Utf8SliceRunner
         bool excludes;
         if (next is { Kind: Utf8SliceInstructionKind.Literal, B: 0, A: >= 0 and < 128 })
         {
-            // The one-byte tail tests only the corresponding bit in the class.
             var value = next.A;
-            var contains = optionalAsciiLiteral ? value == atom.A :
-                (setMasks[atom.A][value >> 3] & (1 << (value & 7))) != 0;
+            var contains = optionalAsciiLiteral ? value == atom.A
+                : atom is { Kind: Utf8SliceInstructionKind.Set, C: not 0 }
+                    ? Utf8SliceScalarClasses.MatchesMask(new Rune(value), setMasks[atom.A], fold: true, caseBehavior)
+                    : (setMasks[atom.A][value >> 3] & (1 << (value & 7))) != 0;
             excludes = contains == negatedSet;
         }
         else

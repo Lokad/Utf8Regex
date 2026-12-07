@@ -192,6 +192,8 @@ public sealed class Utf8OptionalRepeatTests
     [InlineData(@"\A(?<unit>\d)+\k<unit>\z", "1١١")]
     [InlineData(@"\A(?<unit>[a-z]){2,4}b\z", "Abbb")]
     [InlineData(@"\A([a-z][a-z0-9_]*)$", "AK_19\n")]
+    [InlineData(@"\A(?<part>[a-z]+)/\z", "aK/")]
+    [InlineData(@"\A(?<part>[a-z]+)(?-i:K)\z", "aKK")]
     [InlineData(@"(?m)\A([a-z\n]*)$", "A\nbc\n!")]
     [InlineData(@"\A(?<left>[a-f0-9]{2})(?<right>[a-f0-9]{2})$", "AbF0\n")]
     [InlineData(@"\A#?([a-f0-9]{6}|[a-f0-9]{3})$", "#A0F\n")]
