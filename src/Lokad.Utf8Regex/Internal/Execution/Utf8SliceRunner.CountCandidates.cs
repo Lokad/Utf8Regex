@@ -376,15 +376,14 @@ internal static partial class Utf8SliceRunner
         return length == input.Length ? -1 : 0;
     }
 
-    private static Utf8SliceCountOutcome CountExactFamilyWordTails(Utf8SliceProgram program,
-        ReadOnlySpan<byte> input, in AsciiExactLiteralSearchData search,
+    private static Utf8SliceCountOutcome CountExactFamilyTails(Utf8SliceProgram program,
+        ReadOnlySpan<byte> input, in PreparedLiteralSetSearch search,
         (Utf8SearchAsciiSet Repeated, Utf8SearchAsciiSet Follower, int Minimum) prefix,
-        bool requireWord, ref int position, ref Utf8SliceInvocation invocation)
+        int wordMinimum, ref int position, ref Utf8SliceInvocation invocation)
     {
         var count = 0;
         var leading = program.Instructions[0];
-        while (PreparedLiteralSetSearch.TryFindFirstMatchSingleLiteralBuckets(input[position..], search,
-            out var relative, out var length))
+        while (search.TryFindFirstMatchWithLength(input[position..], out var relative, out var length))
         {
             var start = position + relative;
             position = start + 1;
@@ -401,11 +400,16 @@ internal static partial class Utf8SliceRunner
             }
             if (next < 0) continue;
 
-            var tail = RunUnboundedAsciiWord(input, suffix + next, requireWord, ref invocation);
-            if (tail.Breach != Utf8ExecutionLimitKind.None) return new(count, tail.Breach);
-            if (tail.EndIndex < 0) continue;
+            var end = suffix + next;
+            if (wordMinimum >= 0)
+            {
+                var tail = RunUnboundedAsciiWord(input, end, wordMinimum != 0, ref invocation);
+                if (tail.Breach != Utf8ExecutionLimitKind.None) return new(count, tail.Breach);
+                if (tail.EndIndex < 0) continue;
+                end = tail.EndIndex;
+            }
             count++;
-            position = tail.EndIndex;
+            position = end;
         }
         position = -1;
         return new(count, Utf8ExecutionLimitKind.None);

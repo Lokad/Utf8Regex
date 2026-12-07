@@ -1929,19 +1929,21 @@ internal static partial class Utf8SliceRunner
                     terminalWordMinimum = (int)repeat.RepeatMinimum;
             }
         }
-        if (terminalWordMinimum >= 0 && !familyContinuations.IsEmpty && invocation.CheckpointHook is null && invocation.IsUnmetered)
+        if ((terminalWordMinimum >= 0 || terminalPrefixAccept != 0) && !familyContinuations.IsEmpty &&
+            invocation.CheckpointHook is null && invocation.IsUnmetered)
         {
-            ref readonly var family = ref candidatePlan.AlternateLiteralSearch.SearchData;
-            // A distinct head fixes the literal and its width. Every arm has
-            // the same verified continuation and an exact terminal word run.
-            if (family.Buckets is { Length: 3 or 4 } buckets && buckets.Length == familyContinuations.Length &&
-                family.ShortestLength >= 3 && family.LongestLength <= 16)
+            ref readonly var family = ref candidatePlan.AlternateLiteralSearch;
+            // These prepared searches supply the exact literal width. All
+            // arms have the same continuation through the terminal proof.
+            if (familyContinuations.Length is 3 or 4 &&
+                family.Strategy is PreparedLiteralSetStrategy.SingleLiteralBuckets or PreparedLiteralSetStrategy.SingleBucketPrefix &&
+                family.SearchData is { ShortestLength: >= 3, LongestLength: <= 16 })
             {
-                var words = CountExactFamilyWordTails(program, input, in family,
-                    (prefixRepeatAscii, prefixRepeatFollower, prefixRepeatMinimum), terminalWordMinimum != 0,
+                var matches = CountExactFamilyTails(program, input, in family,
+                    (prefixRepeatAscii, prefixRepeatFollower, prefixRepeatMinimum), terminalWordMinimum,
                     ref position, ref invocation);
-                count += words.Count;
-                if (position < 0 || words.Breach != Utf8ExecutionLimitKind.None) return new(count, words.Breach);
+                count += matches.Count;
+                if (position < 0 || matches.Breach != Utf8ExecutionLimitKind.None) return new(count, matches.Breach);
             }
         }
         var remaining = program.RightToLeft ? fromByte : input.Length - fromByte;
