@@ -35,8 +35,10 @@ public sealed class Utf8BeginningSearchTests
     [InlineData(236)] [InlineData(237)] [InlineData(238)]
     public void ContiguousLineMatchConsumesTheFirstNewlineWithinTheSelectedExtent(int padding)
     {
-        using var regex = new Utf8Regex(@"\G///[^\n]*\n", RegexOptions.Compiled | RegexOptions.Multiline,
-            new Utf8RegexPolicy { ResourcePolicy = Policy() });
+        const string pattern = @"\G///[^\n]*\n";
+        const RegexOptions options = RegexOptions.Compiled | RegexOptions.Multiline;
+        using var regex = new Utf8Regex(pattern, options, new Utf8RegexPolicy { ResourcePolicy = Policy() });
+        using var direct = new Utf8Regex(pattern, options);
         using var source = new CancellationTokenSource();
         const string head = "é";
         var line = "///" + new string('x', padding) + "😀\r\n";
@@ -48,6 +50,26 @@ public sealed class Utf8BeginningSearchTests
         Assert.False(regex.Match(input).Success);
         Assert.Equal(new Utf8CaptureRange(0, 4), regex.Match("///\n///next\n"u8));
         Assert.Equal(2, regex.Count("///\n///next\n"u8));
+        Assert.Equal(new Utf8CaptureRange(0, end - start), direct.Match(input.AsSpan(start)));
+        Assert.False(direct.Match(input.AsSpan(start, end - start - 1)).Success);
+        Assert.False(direct.Match(input).Success);
+    }
+
+    [Theory]
+    [InlineData("KA_9!", 6)]
+    [InlineData("AK_!", 5)]
+    [InlineData("A😀", 1)]
+    [InlineData("_K", 0)]
+    [InlineData("", 0)]
+    public void ShortContiguousFoldedRepeatKeepsByteRanges(string text, int end)
+    {
+        using var regex = new Utf8Regex(@"\G[a-z][a-z0-9_]*",
+            RegexOptions.Compiled | RegexOptions.Multiline | RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+        using var source = new CancellationTokenSource();
+        var input = Encoding.UTF8.GetBytes(text);
+        var expected = end == 0 ? default : new Utf8CaptureRange(0, end);
+        Assert.Equal(expected, regex.Match(input));
+        Assert.Equal(expected, regex.Match(input, cancellationToken: source.Token));
     }
 
     [Theory]

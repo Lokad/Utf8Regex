@@ -906,7 +906,7 @@ internal static partial class Utf8SliceRunner
         return false;
     }
 
-    private static int MatchLeadingFoldedRepeat(Utf8SliceProgram program, ReadOnlySpan<byte> input)
+    internal static int MatchLeadingFoldedRepeat(Utf8SliceProgram program, ReadOnlySpan<byte> input)
     {
         if (input.IsEmpty) return -1;
         var code = program.Instructions;
@@ -925,7 +925,7 @@ internal static partial class Utf8SliceRunner
         return MatchesEndAnchor(input, end, code[6]) ? end : -1;
     }
 
-    private static int MatchLiteralLine(ReadOnlySpan<byte> input, ReadOnlySpan<Utf8SliceInstruction> prefix)
+    internal static int MatchLiteralLine(ReadOnlySpan<byte> input, ReadOnlySpan<Utf8SliceInstruction> prefix)
     {
         if (input.Length <= prefix.Length) return -1;
         for (var i = 0; i < prefix.Length; i++)

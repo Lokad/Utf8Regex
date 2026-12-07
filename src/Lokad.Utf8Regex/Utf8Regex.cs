@@ -824,28 +824,39 @@ public sealed partial class Utf8Regex : IDisposable
         if (HasFiniteExecutionLimits || !_preparedRegex.HasLiteralPlan)
         {
             var program = _ownedSliceProgram;
-            if (program.HasContiguousAnchor && TryMatchShortContiguousProof(program, input, cancellationToken, out var range))
+            if (program.HasContiguousAnchor && TryMatchContiguousProof(program, input, cancellationToken, out var range))
                 return range;
             return OwnedSliceMatch(input, program, cancellationToken);
         }
         return MatchLiteral(input, cancellationToken);
     }
 
-    private bool TryMatchShortContiguousProof(Utf8SliceProgram program, ReadOnlySpan<byte> input,
+    private bool TryMatchContiguousProof(Utf8SliceProgram program, ReadOnlySpan<byte> input,
         CancellationToken cancellationToken, out Utf8CaptureRange range)
     {
         // This anchor admits byte zero on a call with default offsets.
         range = default;
-        if (program.EmittedMatch is not { } emitted ||
-            input.Length > Utf8SliceRunner.ShortSingleOriginProofInputLimit ||
-            HasFiniteExecutionLimits || cancellationToken.CanBeCanceled ||
+        if (HasFiniteExecutionLimits || cancellationToken.CanBeCanceled ||
             MatchTimeout != Regex.InfiniteMatchTimeout ||
             program.Instructions[0] is not { Kind: Utf8SliceInstructionKind.Anchor,
-                A: (int)Utf8SliceAnchorKind.Contiguous, B: 0, C: 0, D: 1 } ||
+                A: (int)Utf8SliceAnchorKind.Contiguous, B: 0, D: not 0 } anchor ||
             Utf8SearchDiagnosticsSession.Current is not null)
             return false;
-        var end = emitted(input);
-        if (end == Utf8BoundedProgramEmitter.Incomplete) return false;
+
+        int end;
+        if (anchor.C > 0 && input.Length <= Utf8SliceRunner.SingleOriginPrefixInstructionLimit - 3)
+            end = Utf8SliceRunner.MatchLiteralLine(input, program.Instructions.AsSpan(1, anchor.C));
+        else if (input.Length > Utf8SliceRunner.ShortSingleOriginProofInputLimit)
+            return false;
+        else if (anchor.C < 0)
+            end = Utf8SliceRunner.MatchLeadingFoldedRepeat(program, input);
+        else if (anchor.D == 1 && program.EmittedMatch is { } emitted)
+        {
+            end = emitted(input);
+            if (end == Utf8BoundedProgramEmitter.Incomplete) return false;
+        }
+        else return false;
+
         if (end >= 0) range = new(0, end);
         return true;
     }

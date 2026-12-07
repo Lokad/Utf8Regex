@@ -4247,7 +4247,7 @@ internal static partial class Utf8SliceRunner
 
     internal const int BranchedPrefixInstructionLimit = 96;
     internal const int ShortSingleOriginProofInputLimit = 32;
-    private const int SingleOriginPrefixInstructionLimit = 256;
+    internal const int SingleOriginPrefixInstructionLimit = 256;
 
     internal static int GetLongSingleOriginProofLimit(int length)
         => length > BranchedPrefixInstructionLimit ? SingleOriginPrefixInstructionLimit : BranchedPrefixInstructionLimit;
