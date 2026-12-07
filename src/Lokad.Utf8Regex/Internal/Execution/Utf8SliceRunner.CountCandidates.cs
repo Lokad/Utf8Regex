@@ -2747,6 +2747,12 @@ internal static partial class Utf8SliceRunner
     {
         ref readonly var first = ref program.Instructions[suffixClasses.First];
         ref readonly var second = ref program.Instructions[suffixClasses.Second];
+        if (input.Length - position <= ShortSingleOriginProofInputLimit && invocation.CheckpointHook is null &&
+            invocation.IsUnmetered && invocation.Budget.LimitBreach == Utf8ExecutionLimitKind.None &&
+            TryFindShortAsciiClassPair(program, input, position, leadingClass, search.Needle,
+                first, second, screenedDelimiter, out var shortResult))
+            return shortResult;
+
         while (true)
         {
             var breach = TrySeekLeadingClassLiteralWindow(program, input, leadingClass, delimiter, search,
@@ -2783,6 +2789,38 @@ internal static partial class Utf8SliceRunner
             position = delimiterStart + 1;
             screenedDelimiter = -1;
         }
+    }
+
+    private static bool TryFindShortAsciiClassPair(Utf8SliceProgram program, ReadOnlySpan<byte> input,
+        int floor, int leadingClass, ReadOnlySpan<byte> needle, in Utf8SliceInstruction first,
+        in Utf8SliceInstruction second, int screenedDelimiter, out Utf8SliceSearchOutcome outcome)
+    {
+        outcome = new(false, -1, -1, Utf8ExecutionLimitKind.None);
+        // A delimiter needs one leading scalar and at least two suffix
+        // bytes. Keep overlapping starts and defer any wider candidate.
+        var end = input.Length - 2;
+        for (var next = floor + 1; next <= end - needle.Length;)
+        {
+            var relative = screenedDelimiter >= next ? screenedDelimiter - next : input[next..end].IndexOf(needle);
+            if (relative < 0 || relative > end - next - needle.Length) return true;
+            var delimiter = next + relative;
+            var suffix = delimiter + needle.Length;
+            if ((input[suffix] | input[suffix + 1]) >= 128) return false;
+            if (MatchesAdjacentAsciiHybridClasses(program, first, second, input[suffix..]))
+            {
+                var leading = input[delimiter - 1];
+                if (leading >= 128 ||
+                    !program.TryGetUnfoldedAsciiSet(program.Instructions[leadingClass], out var ascii, out _))
+                    return false;
+                if (ascii.Contains(leading))
+                {
+                    outcome = new(true, delimiter - 1, suffix + 2, Utf8ExecutionLimitKind.None);
+                    return true;
+                }
+            }
+            next = delimiter + 1;
+        }
+        return true;
     }
 
     internal static Utf8ExecutionLimitKind TrySeekLeadingClassLiteralWindow(Utf8SliceProgram program,
