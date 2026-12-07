@@ -1,11 +1,65 @@
 using System.Text;
 using System.Text.RegularExpressions;
+using Lokad.Utf8Regex.Internal.Execution;
 using Lokad.Utf8Regex.Internal.Diagnostics;
 
 namespace Lokad.Utf8Regex.Tests;
 
 public sealed class Utf8SimpleCursorInvocationTests
 {
+    [Theory]
+    [InlineData(2035)]
+    [InlineData(2036)]
+    [InlineData(2047)]
+    public void ControlledFoldedFamilyKeepsBranchPriorityAcrossWindows(int start)
+    {
+        const string pattern = "orchard shelf|orchard|harvest units";
+        using var regex = new Utf8Regex(pattern, RegexOptions.IgnoreCase | RegexOptions.CultureInvariant,
+            new() { MatchTimeout = TimeSpan.FromSeconds(1) });
+        using var source = new CancellationTokenSource();
+        var input = Encoding.UTF8.GetBytes(new string('.', start) + "OrChArD ShElF " +
+            new string('.', 2020) + "HARVEST UNITS");
+        foreach (var token in new[] { CancellationToken.None, source.Token })
+        {
+            var matches = regex.EnumerateMatches(input, cancellationToken: token);
+            Assert.True(matches.MoveNext());
+            Assert.Equal(new Utf8CaptureRange(start, start + 13), matches.Current);
+            Assert.True(matches.MoveNext());
+            Assert.Equal(new Utf8CaptureRange(input.Length - 13, input.Length), matches.Current);
+            Assert.False(matches.MoveNext());
+        }
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void ControlledFoldedFamilyPollsInsideAnUnsuccessfulSearch(bool expire)
+    {
+        const string pattern = "orchard shelf|orchard|harvest units";
+        using var source = new CancellationTokenSource();
+        using var regex = new Utf8Regex(pattern, RegexOptions.IgnoreCase | RegexOptions.CultureInvariant,
+            new() { MatchTimeout = TimeSpan.FromSeconds(1) });
+        var input = Encoding.UTF8.GetBytes(new string('.', 65_536));
+        var reads = 0;
+        var armed = false;
+        using var clock = Utf8ExecutionDeadline.UseClockForDiagnostics(() =>
+        {
+            if (!armed || ++reads < 4) return 0;
+            if (expire) return 1_001;
+            source.Cancel();
+            return 0;
+        });
+        var matches = regex.EnumerateMatches(input, cancellationToken: expire ? default : source.Token);
+        armed = true;
+
+        Exception? observed = null;
+        try { _ = matches.MoveNext(); } catch (Exception exception) { observed = exception; }
+        Assert.True(reads >= 4);
+        if (expire) Assert.Equal(pattern, Assert.IsType<RegexMatchTimeoutException>(observed).Pattern);
+        else Assert.Equal(source.Token, Assert.IsType<OperationCanceledException>(observed).CancellationToken);
+        Assert.False(matches.Current.Success);
+    }
+
     private static readonly string[] Patterns = [@"ab[0-9]{1,2}d", @"(?:ab[0-9]d|xy[A-Z]z)", @"ab.[0-9]?d",
         @"(?:a[0-9]|ab[0-9])", @"(?:ab[0-9]{1,2}|ab[0-9]x)", @"(?:[A-Z]{2}|[0-9]{3})",
         @"^[A-Z][A-Za-z0-9_]{0,4}$", @"^(?:ab[0-9]d|xy[A-Z]z)$", @"(?<n>ab[0-9]{1,2}d)"];

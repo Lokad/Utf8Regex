@@ -18,6 +18,21 @@ internal static partial class Utf8SearchExecutor
         out bool found)
     {
         var folded = plan.Kind == Utf8SearchKind.AsciiFoldedByteLiterals;
+        if (folded && !reverse && !plan.HasBoundaryRequirements && !plan.HasTrailingLiteralRequirement &&
+            (!invocation.IsUnmetered || invocation.CheckpointHook is not null) &&
+            plan.MultiLiteralSearch.Kind == PreparedMultiLiteralKind.AsciiIgnoreCase &&
+            plan.AlternateLiteralsUtf8 is { Length: >= 2 and <= 8 } foldedLiterals)
+        {
+            var longest = 0;
+            foreach (var literal in foldedLiterals)
+            {
+                if (literal.Length is 0 or > 64) { longest = 0; break; }
+                longest = Math.Max(longest, literal.Length);
+            }
+            if (longest != 0)
+                return FindPreparedFoldedFamily(plan.MultiLiteralSearch, input, start, end, longest - 1,
+                    ref invocation, out match, out found);
+        }
         // Borrow the immutable family tables. An absent exact set has empty
         // search data and cannot contribute a first-byte filter.
         ref readonly var exactSearch = ref plan.AlternateLiteralSearch;
@@ -46,6 +61,39 @@ internal static partial class Utf8SearchExecutor
         return TryFindLiteralFamilyCore(plan.AlternateLiteralsUtf8 ?? [], folded, true,
             firstByteSearch, plan.LeadingBoundary, plan.TrailingBoundary, plan.TrailingLiteralUtf8,
             input, start, end, reverse, ref invocation, out match, out found);
+    }
+
+    private static Utf8ExecutionLimitKind FindPreparedFoldedFamily(in PreparedMultiLiteralSearch search,
+        ReadOnlySpan<byte> input, int start, int end, int overlap, ref Utf8SliceInvocation invocation,
+        out PreparedSearchMatch match, out bool found)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegative(start);
+        ArgumentOutOfRangeException.ThrowIfGreaterThan(end, input.Length);
+        ArgumentOutOfRangeException.ThrowIfGreaterThan(start, end);
+        match = default;
+        found = false;
+        var shortest = search.IgnoreCaseSearch.ShortestLength;
+        for (var position = start; position <= end - shortest;)
+        {
+            var breach = invocation.CheckInput();
+            if (breach != Utf8ExecutionLimitKind.None) return breach;
+            var length = Math.Min(LiteralComparisonWindowBytes, end - position);
+            // Admit starts only where the complete longest alternative fits.
+            // The final window can reject a partial suffix against the real end.
+            var starts = length == end - position ? length : length - overlap;
+            var window = input.Slice(position, length);
+            if (search.TryFindFirstMatch(window, out var relative, out var width, out var literalId) && relative < starts)
+            {
+                breach = invocation.CheckInput();
+                if (breach != Utf8ExecutionLimitKind.None) return breach;
+                Utf8SearchDiagnosticsSession.Current?.CountSearchCandidate();
+                match = new PreparedSearchMatch(position + relative, width, literalId);
+                found = true;
+                return Utf8ExecutionLimitKind.None;
+            }
+            position += starts;
+        }
+        return invocation.CheckInput();
     }
 
     private static Utf8ExecutionLimitKind TryFindDiscriminatedFamily(AsciiExactLiteralBucket bucket, int shortest,

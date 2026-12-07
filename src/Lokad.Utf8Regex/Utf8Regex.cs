@@ -1031,11 +1031,11 @@ public sealed partial class Utf8Regex : IDisposable
         }
     }
 
-    /// <summary>Enumerates non-overlapping matches in the well-formed UTF-8 input, observing cancellation when enumeration begins.</summary>
+    /// <summary>Enumerates non-overlapping matches under the original deadline and token.</summary>
     /// <param name="input">The well-formed UTF-8 input to match against.</param>
     /// <param name="cancellationToken">The token to observe when enumeration begins.</param>
     /// <exception cref="OperationCanceledException">Cancellation was requested through the supplied token.</exception>
-    private Utf8ValueMatchEnumerator EnumerateMatchesWithToken(ReadOnlySpan<byte> input, CancellationToken cancellationToken)
+    private Utf8ValueMatchEnumerator EnumerateMatchesWithControl(ReadOnlySpan<byte> input, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
         if (HasFiniteExecutionLimits)
@@ -1097,9 +1097,11 @@ public sealed partial class Utf8Regex : IDisposable
     {
         cancellationToken.ThrowIfCancellationRequested();
         using var programUse = _programMemory?.Enter();
+        var controlled = cancellationToken.CanBeCanceled || MatchTimeout != Regex.InfiniteMatchTimeout &&
+            _preparedRegex.ExecutionKind == NativeExecutionKind.AsciiLiteralIgnoreCaseLiterals;
         var cursor = startOffsetInBytes is { } start
             ? CreateOwnedByteOffsetEnumerator(input, start, cancellationToken)
-            : cancellationToken.CanBeCanceled ? EnumerateMatchesWithToken(input, cancellationToken) : EnumerateMatchesWithoutToken(input);
+            : controlled ? EnumerateMatchesWithControl(input, cancellationToken) : EnumerateMatchesWithoutToken(input);
         return cursor.WithProgramMemory(_programMemory);
     }
     /// <summary>Enumerates at most the requested number of split segments.</summary>
