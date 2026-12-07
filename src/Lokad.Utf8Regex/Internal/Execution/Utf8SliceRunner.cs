@@ -1821,6 +1821,7 @@ internal static partial class Utf8SliceRunner
             ? GetExactLeadingLiteral(program, leadingScalarIndex, prefixStorage[..16])
             : default;
         scoped ReadOnlySpan<byte> linePrefix = default;
+        var lineProofOffset = 0;
         if (leadingPrefix.IsEmpty && verifiedLinePrefix.Item1 != 0 && input.Length - fromByte >= 256)
         {
             var literal = GetExactLeadingLiteral(program, 1, prefixStorage[1..]);
@@ -1829,6 +1830,19 @@ internal static partial class Utf8SliceRunner
                 prefixStorage[0] = (byte)'\n';
                 linePrefix = prefixStorage[..(literal.Length + 1)];
                 verifiedLinePrefix = (1 + literal.Length, literal.Length);
+                // The line seek already verifies these bytes. A complete
+                // suffix proof can avoid creating an attempt for Count.
+                if (lineProofStart == 0 && program.Instructions.Length <= 64 &&
+                    1 + literal.Length < program.Instructions.Length &&
+                    captureStarts.IsEmpty && captureEnds.IsEmpty && !program.ReadsCaptures &&
+                    invocation.CheckpointHook is null && invocation.IsUnmetered &&
+                    program.Instructions[1 + literal.Length] is { Kind: Utf8SliceInstructionKind.RepeatGreedy,
+                        HasSingleAtomBody: true, RepeatMaximum: long.MaxValue } repeat &&
+                    program.Instructions[repeat.A].RepeatExitRejectsShorterEndpoints)
+                {
+                    lineProofStart = 1 + literal.Length;
+                    lineProofOffset = literal.Length;
+                }
             }
         }
         byte tailFirst = 0, tailLast = 0;
@@ -2033,7 +2047,8 @@ internal static partial class Utf8SliceRunner
                 invocation.Budget.ThrowIfCancellationRequested();
                 if (lineProofStart != 0)
                 {
-                    if (!MayMatchBranchedAsciiPrefix(program, input, position, lineProofStart, out var lineEnd, proveMatch: true))
+                    if (!MayMatchBranchedAsciiPrefix(program, input, position + lineProofOffset, lineProofStart,
+                        out var lineEnd, proveMatch: true, BranchedPrefixInstructionLimit - lineProofOffset))
                     {
                         position = AdvancePastScalar(input, position, reverse: false);
                         if (position < 0) break;

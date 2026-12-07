@@ -21,6 +21,11 @@ import shared "_Navigation" as Navigation
         var dotnet = new Regex(pattern, RegexOptions.Multiline, Regex.InfiniteMatchTimeout);
 
         Assert.Equal(dotnet.Count(input), utf8.Count(Encoding.UTF8.GetBytes(input)));
+        var sparse = new string('x', 2046) + "\n" + input + "\nimport \"é😀\"\nimport \"bad\\path\"";
+        var bytes = Encoding.UTF8.GetBytes(sparse);
+        using var source = new CancellationTokenSource();
+        Assert.Equal(dotnet.Count(sparse), utf8.Count(bytes));
+        Assert.Equal(dotnet.Count(sparse), utf8.Count(bytes, source.Token));
     }
 
     [Fact]

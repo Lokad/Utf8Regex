@@ -3968,11 +3968,17 @@ internal static partial class Utf8SliceRunner
         var categories = program.GetCompleteAsciiCategoryMask(atom);
         var completeCategory = categories != 0;
         var negatedHybrid = atom is { Kind: Utf8SliceInstructionKind.Hybrid, B: not 0, D: 0 };
+        var unboundedSingleScalarMinimum = repeatMaximum == long.MaxValue && repeat.RepeatMinimum <= 1;
+        var dotLine = unboundedSingleScalarMinimum && atom.Kind == Utf8SliceInstructionKind.Dot;
+        byte stopFirst = 0, stopSecond = 0;
+        var excludedAsciiBytes = unboundedSingleScalarMinimum && atom is { Kind: Utf8SliceInstructionKind.Set, B: 1, C: 0 } &&
+            TryGetAsciiRepeatStops(program, atom, out stopFirst, out stopSecond);
         ref readonly var exit = ref program.Instructions[repeat.A];
         // A greedy run with an unconditional empty tail can keep its
         // longest endpoint. Verify the tail in order for the final range.
         if (repeat.Kind != Utf8SliceInstructionKind.RepeatGreedy ||
-            available > remaining && (remaining < repeat.RepeatMinimum || !completeCategory &&
+            available > remaining && (remaining < repeat.RepeatMinimum ||
+                !completeCategory && !dotLine && !excludedAsciiBytes &&
                 atom is not ({ Kind: Utf8SliceInstructionKind.Set, B: 0, C: 0 } or
                     { Kind: Utf8SliceInstructionKind.Hybrid, D: 0 })) ||
             !(exit.RepeatExitRejectsShorterEndpoints || exit.RepeatExitSharesTerminalRun ||
@@ -3984,8 +3990,10 @@ internal static partial class Utf8SliceRunner
 
         var candidate = input.Slice(position, (int)Math.Min(remaining, available));
         int stop;
-        if (atom.Kind == Utf8SliceInstructionKind.Dot && repeat.RepeatMinimum <= 1 && repeatMaximum == long.MaxValue)
+        if (dotLine)
             stop = atom.A == 0 ? candidate.IndexOf((byte)'\n') : -1;
+        else if (excludedAsciiBytes)
+            stop = IndexOfRepeatStop(candidate, dotAll: false, stopFirst, stopSecond);
         else if (GetUnfoldedAsciiRange(atom, out var last) is >= 0 and var first)
             stop = candidate.IndexOfAnyExceptInRange((byte)first, last);
         else if (completeCategory || atom is { Kind: Utf8SliceInstructionKind.Set, B: 0 } or
