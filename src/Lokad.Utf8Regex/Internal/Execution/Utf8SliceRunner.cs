@@ -1867,6 +1867,10 @@ internal static partial class Utf8SliceRunner
         var terminalAssertion = prefixContinuation != 0 && !program.RightToLeft &&
             captureStarts.IsEmpty && captureEnds.IsEmpty &&
             TryGetTerminalInlineRepeatAssertion(program, prefixContinuation, out terminalGuard);
+        if (terminalAssertion && straightPrefixStart != 0 && !seekLiteral && whitespaceLiteral < 0 &&
+            !program.ReadsCaptures && invocation.CheckpointHook is null && invocation.IsUnmetered)
+            return CountExactPrefixTerminalAssertion(program, input, fromByte, leadingPrefix, terminalGuard, ref invocation);
+
         var boundedDotTail = reuseLeadingPrefix && captureStarts.IsEmpty && captureEnds.IsEmpty && !program.ReadsCaptures &&
             invocation.CheckpointHook is null && invocation.IsUnmetered
             ? GetExactPrefixBoundedDotTail(program, prefixContinuation) : default;

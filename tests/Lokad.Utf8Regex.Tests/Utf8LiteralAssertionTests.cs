@@ -145,6 +145,23 @@ public sealed class Utf8LiteralAssertionTests
     }
 
     [Theory]
+    [InlineData(@"HttpClient(?=\s+client)")]
+    [InlineData(@"HttpClient(?!\s+client)")]
+    [InlineData(@"HttpClient(?=[ab]+client)")]
+    public void TerminalRepeatAssertionCountKeepsExactPrefixAndScalarVerification(string pattern)
+    {
+        var text = new string('x', 2045) + "HttpClient handler HttpClient\tclient HttpClient\u2003client " +
+            "HttpClient\nclient HttpClient clientX HttpClientaabclient HttpClient😀client HttpClient";
+        const RegexOptions options = RegexOptions.Compiled | RegexOptions.CultureInvariant;
+        using var regex = new Utf8Regex(pattern, options);
+        using var source = new CancellationTokenSource();
+        var input = Encoding.UTF8.GetBytes(text);
+        var expected = new Regex(pattern, options).Count(text);
+        Assert.Equal(expected, regex.Count(input, source.Token));
+        Assert.Equal(expected, regex.Count(input));
+    }
+
+    [Theory]
     [InlineData(false)]
     [InlineData(true)]
     public void RepeatLookaheadObservesInterruptionWithinAClassRun(bool expire)

@@ -303,6 +303,40 @@ internal static partial class Utf8SliceRunner
             guard.A + guard.D == code.Length - 1 && code[^1].Kind == Utf8SliceInstructionKind.Accept;
     }
 
+    private static Utf8SliceCountOutcome CountExactPrefixTerminalAssertion(Utf8SliceProgram program,
+        ReadOnlySpan<byte> input, int floor, ReadOnlySpan<byte> prefix, in Utf8SliceInstruction guard,
+        ref Utf8SliceInvocation invocation)
+    {
+        var repeatIndex = prefix.Length + 1;
+        var code = program.Instructions;
+        var needsWhitespace = code[repeatIndex].RepeatMinimum > 0 && IsUnicodeSpace(program, code[repeatIndex + 1]);
+        var positive = guard.D != 0;
+        var breach = invocation.CheckInput();
+        var count = 0;
+        while (breach == Utf8ExecutionLimitKind.None)
+        {
+            var relative = input[floor..].IndexOf(prefix);
+            if (relative < 0) break;
+            var start = floor + relative;
+            var end = start + prefix.Length;
+            var matched = false;
+            // A required whitespace run cannot start here. Wider scalars and
+            // possible whitespace still use the full assertion verifier.
+            if (!needsWhitespace || end < input.Length && (input[end] >= 128 ||
+                Utf8AsciiBytePredicates.IsSixByteWhitespace(input[end])))
+                breach = TryMatchInlineRepeatAssertion(program, repeatIndex, guard.A - 2,
+                    input, end, depth: 1, ref invocation, out matched);
+            if (breach != Utf8ExecutionLimitKind.None) break;
+            if (matched == positive)
+            {
+                count++;
+                floor = end;
+            }
+            else floor = start + 1;
+        }
+        return new(count, breach);
+    }
+
     private static Utf8SliceMatchOutcome MatchTerminalInlineRepeatAssertion(Utf8SliceProgram program,
         int repeatIndex, in Utf8SliceInstruction guard, ReadOnlySpan<byte> input, int position,
         ref Utf8SliceInvocation invocation)
