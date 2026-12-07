@@ -1,5 +1,5 @@
-using System.Runtime.CompilerServices;
 using System.Text;
+using System.Text.RegularExpressions;
 using Lokad.Utf8Regex.Internal;
 using Lokad.Utf8Regex.Internal.Diagnostics;
 using Lokad.Utf8Regex.Internal.Execution;
@@ -9,26 +9,17 @@ namespace Lokad.Utf8Regex.Posix.Tests;
 public sealed class PosixWorkspaceTests
 {
     [Fact]
-    public void OnlyExistenceUsesTheLiteralBranchTier()
+    public void PreparedLiteralExistencePreservesLongestSelection()
     {
         const string pattern = "ab|abc";
         var prefix = Encoding.UTF8.GetBytes(string.Concat(Enumerable.Repeat("axé😀 ", 128)));
         byte[] input = [.. prefix, .. "abc abc"u8];
         using var regex = new Utf8PosixRegex(pattern);
-        var program = regex.ScalarProgram;
-        var dynamicCode = RuntimeFeature.IsDynamicCodeSupported && RuntimeFeature.IsDynamicCodeCompiled;
-        Assert.Equal(dynamicCode, program.ObservesProofWork);
+        Assert.False(regex.ScalarProgram.ObservesProofWork);
 
         using var source = new CancellationTokenSource();
-        for (var i = 0; i < 512; i++)
-        {
-            Assert.True(regex.IsMatch(input, source.Token));
-            Assert.Equal(2, regex.Count(input));
-        }
-        Assert.Null(program.TieredProof);
-        for (var i = 0; i < 8192 && program.ObservesProofWork; i++)
-            Assert.True(regex.IsMatch(input));
-        Assert.Equal(dynamicCode, program.TieredProof is not null);
+        Assert.True(regex.IsMatch(input, source.Token));
+        Assert.True(regex.IsMatch(input));
         Assert.False(regex.IsMatch(prefix));
         Assert.Equal(new Utf8CaptureRange(prefix.Length, prefix.Length + 3), regex.Match(input));
         Assert.Equal(2, regex.Count(input));
@@ -41,6 +32,32 @@ public sealed class PosixWorkspaceTests
         using var anchor = new Utf8PosixRegex("(ab|abc)$");
         Assert.False(anchor.ScalarProgram.ObservesProofWork);
         Assert.False(anchor.IsMatch("abc\n"u8));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void PreparedLiteralExistencePollsWhileSearching(bool expire)
+    {
+        const string pattern = "branch|orchard|harvest|🐈";
+        using var regex = new Utf8PosixRegex(pattern, policy: new() { MatchTimeout = TimeSpan.FromSeconds(1) });
+        using var source = new CancellationTokenSource();
+        var crossing = Encoding.UTF8.GetBytes(new string('.', 2046) + "🐈");
+        Assert.True(regex.IsMatch(crossing, source.Token));
+        Assert.Equal(new Utf8CaptureRange(2046, 2050), regex.Match(crossing));
+
+        var miss = Encoding.UTF8.GetBytes(new string('.', 65_536));
+        var reads = 0;
+        using var clock = Utf8ExecutionDeadline.UseClockForDiagnostics(() =>
+        {
+            if (++reads < 8) return 0;
+            if (expire) return 1_001;
+            source.Cancel();
+            return 0;
+        });
+        if (expire) Assert.Equal(pattern, Assert.Throws<RegexMatchTimeoutException>(() => regex.IsMatch(miss)).Pattern);
+        else Assert.Equal(source.Token, Assert.Throws<OperationCanceledException>(() => regex.IsMatch(miss, source.Token)).CancellationToken);
+        Assert.True(reads >= 8);
     }
 
     [Fact]

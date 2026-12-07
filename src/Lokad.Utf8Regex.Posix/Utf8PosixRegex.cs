@@ -122,25 +122,50 @@ public sealed class Utf8PosixRegex : IDisposable
             {
                 InitializeInvocation(out invocation, cancellationToken, workingMemoryAllowance);
                 CheckStart(input, 0);
-                var scalar = ScalarProgram;
-                // POSIX's small-input loop avoids the shared search setup.
-                if (input.Length > Utf8SliceRunner.ShortSingleOriginProofInputLimit &&
-                    (scalar.ObservesProofWork || scalar.TieredProof is not null) &&
-                    invocation.IsUnmetered && invocation.CheckpointHook is null)
+                if (_program.ExistenceLiterals is { } literals)
+                    found = HasLiteralAlternative(input, literals, ref invocation);
+                else
                 {
-                    var result = Utf8SliceRunner.TryFindFirst(scalar, input, 0, [], [], false, ref invocation, existenceOnly: true);
-                    if (result.Breach != Utf8ExecutionLimitKind.None) throw invocation.Budget.CreateResourceFailure();
-                    return result.Found;
+                    var scalar = ScalarProgram;
+                    // POSIX's small-input loop avoids the shared search setup.
+                    if (input.Length > Utf8SliceRunner.ShortSingleOriginProofInputLimit &&
+                        (scalar.ObservesProofWork || scalar.TieredProof is not null) &&
+                        invocation.IsUnmetered && invocation.CheckpointHook is null)
+                    {
+                        var result = Utf8SliceRunner.TryFindFirst(scalar, input, 0, [], [], false, ref invocation, existenceOnly: true);
+                        if (result.Breach != Utf8ExecutionLimitKind.None) throw invocation.Budget.CreateResourceFailure();
+                        return result.Found;
+                    }
+                    InitializeWorkspace(out workspace, ref invocation, captureHistory: false);
+                    Span<int> state = workspace.StateLength <= StackStateLimit ? stackalloc int[workspace.StateLength] : new int[workspace.StateLength];
+                    found = workspace.Find(input, state, 0, true, ref invocation, out _, out _);
                 }
-                InitializeWorkspace(out workspace, ref invocation, captureHistory: false);
-                Span<int> state = workspace.StateLength <= StackStateLimit ? stackalloc int[workspace.StateLength] : new int[workspace.StateLength];
-                found = workspace.Find(input, state, 0, true, ref invocation, out _, out _);
             }
             finally { ReleaseSynchronous(ref workspace, ref invocation, programMemory); }
             PosixWorkspace.Finish(ref invocation);
             return found;
         }
         catch (Utf8ExecutionDeadlineExpiredException) { throw CreateTimeout(); }
+    }
+
+    private static bool HasLiteralAlternative(ReadOnlySpan<byte> input, byte[][] literals, ref Utf8SliceInvocation invocation)
+    {
+        // Existence has no endpoint preference. Each exact UTF-8 literal
+        // starts at a scalar boundary on the caller-valid subject.
+        var blockLimit = invocation.IsUnmetered && invocation.CheckpointHook is null && !invocation.Budget.ObservesCheckpoints
+            ? input.Length : Utf8SearchExecutor.LiteralComparisonWindowBytes;
+        foreach (var literal in literals)
+        {
+            for (var position = 0; input.Length - position >= literal.Length;)
+            {
+                if (invocation.CheckInput() != Utf8ExecutionLimitKind.None) throw invocation.Budget.CreateResourceFailure();
+                var length = Math.Min(blockLimit, input.Length - position);
+                if (input.Slice(position, length).IndexOf(literal) >= 0) return true;
+                if (length == input.Length - position) break;
+                position += length - literal.Length + 1;
+            }
+        }
+        return false;
     }
 
     /// <summary>Finds the selected match and writes available capture slots zero onward into caller-owned storage.</summary>

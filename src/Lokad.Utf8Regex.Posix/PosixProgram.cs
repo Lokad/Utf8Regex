@@ -1,3 +1,4 @@
+using System.Text;
 using Lokad.Utf8Regex.Internal;
 using Lokad.Utf8Regex.Internal.Execution;
 using Lokad.Utf8Regex.Internal.FrontEnd;
@@ -16,7 +17,7 @@ internal sealed partial class PosixProgram
     private PosixProgram(Utf8SliceProgram scalar, int[] parents, int[] captureTags, bool firstAcceptanceIsLongest, bool directGreedyRuns,
         bool useCaptureOffsets, bool startsAtInputStart,
         int firstRequiredRunAtom, int terminalLineEndRepeat,
-        ChartNode[] chart, Utf8SliceNode.CategorySetNode[] chartClasses)
+        ChartNode[] chart, Utf8SliceNode.CategorySetNode[] chartClasses, byte[][]? existenceLiterals)
     {
         Scalar = scalar; Parents = parents; CaptureTags = captureTags;
         FirstAcceptanceIsLongest = firstAcceptanceIsLongest; DirectGreedyRuns = directGreedyRuns;
@@ -25,6 +26,7 @@ internal sealed partial class PosixProgram
         FirstRequiredRunAtom = firstRequiredRunAtom;
         TerminalLineEndRepeat = terminalLineEndRepeat;
         Chart = chart; ChartClasses = chartClasses;
+        ExistenceLiterals = existenceLiterals;
     }
 
     internal Utf8SliceProgram Scalar { get; }
@@ -38,6 +40,7 @@ internal sealed partial class PosixProgram
     internal int TerminalLineEndRepeat { get; }
     internal ChartNode[] Chart { get; }
     internal Utf8SliceNode.CategorySetNode[] ChartClasses { get; }
+    internal byte[][]? ExistenceLiterals { get; }
 
     internal static PosixProgram Compile(string pattern, PosixCompileOptions options, bool enableExistenceTier = false,
         PosixParser.Dialect dialect = PosixParser.Dialect.Extended)
@@ -45,6 +48,8 @@ internal sealed partial class PosixProgram
         using var construction = Utf8ConstructionScope.Enter();
         var budget = construction.Budget;
         var (root, groups, hasBackreferences) = PosixParser.Parse(pattern, options, dialect);
+        var existenceLiterals = (options & PosixCompileOptions.IgnoreCase) == 0
+            ? PrepareExistenceLiterals(root, budget) : null;
         var captureTags = budget.AllocateArray<int>(checked(groups + 1), false);
         using var parents = Utf8ConstructionBuffer<int>.Create(budget);
         using var frames = Utf8ConstructionFrames<Frame>.Create(budget, new(root, -1));
@@ -128,7 +133,8 @@ internal sealed partial class PosixProgram
         }
         var scalar = Utf8SliceLowerer.Lower(completed!, null, false,
             (options & PosixCompileOptions.IgnoreCase) != 0, false, null, false, false, Utf8ScalarCaseBehavior.Invariant,
-            false, proofCompilation: enableExistenceTier && !hasBackreferences ? Utf8BoundedProgramEmitter.Compilation.TieredLiteralExistence : default,
+            false, proofCompilation: enableExistenceTier && !hasBackreferences && existenceLiterals is null
+                ? Utf8BoundedProgramEmitter.Compilation.TieredLiteralExistence : default,
             budget: budget)
             ?? throw new InvalidOperationException("The admitted POSIX tree could not be lowered.");
         var capturesOpenOnce = false;
@@ -171,11 +177,73 @@ internal sealed partial class PosixProgram
             parents.Dispose();
         }
         var result = budget.AllocateObject((scalar, parentTags, captureTags, firstAcceptanceIsLongest, directGreedyRuns, useCaptureOffsets, firstRequiredRunAtom,
-                startsAtInputStart, terminalLineEndRepeat, chart.Nodes, chart.Classes),
+                startsAtInputStart, terminalLineEndRepeat, chart.Nodes, chart.Classes, existenceLiterals),
             static x => new PosixProgram(x.scalar, x.parentTags, x.captureTags, x.firstAcceptanceIsLongest, x.directGreedyRuns, x.useCaptureOffsets,
-                x.startsAtInputStart, x.firstRequiredRunAtom, x.terminalLineEndRepeat, x.Nodes, x.Classes));
+                x.startsAtInputStart, x.firstRequiredRunAtom, x.terminalLineEndRepeat, x.Nodes, x.Classes, x.existenceLiterals));
         construction.Complete();
         return result;
+    }
+
+    private static byte[][]? PrepareExistenceLiterals(Utf8SliceNode root, Utf8ConstructionBudget budget)
+    {
+        const int maxLiteralBytes = 64;
+        const int maxAlternatives = 8;
+        if (root is not Utf8SliceNode.AlternationNode) return null;
+
+        Span<byte> storage = stackalloc byte[maxAlternatives * maxLiteralBytes];
+        Span<int> lengths = stackalloc int[maxAlternatives];
+        var count = 0;
+        var remaining = 2 * maxAlternatives - 1;
+        if (!CollectBranches(root, storage, lengths, ref count, ref remaining, budget)) return null;
+
+        var literals = budget.AllocateArray<byte[]>(count, false);
+        for (var index = 0; index < literals.Length; index++)
+        {
+            var literal = budget.AllocateArray<byte>(lengths[index], false);
+            budget.Checkpoint();
+            storage.Slice(index * maxLiteralBytes, literal.Length).CopyTo(literal);
+            literals[index] = literal;
+        }
+        return literals;
+
+        static bool CollectBranches(Utf8SliceNode node, Span<byte> storage, Span<int> lengths,
+            ref int count, ref int remaining, Utf8ConstructionBudget budget)
+        {
+            // The parser preserves binary alternations and concatenations for
+            // selection. These separate visit limits bound both walks here.
+            if (remaining-- == 0) return false;
+            budget.Checkpoint();
+            if (node is Utf8SliceNode.AlternationNode alternate)
+            {
+                foreach (var branch in alternate.Branches)
+                    if (!CollectBranches(branch, storage, lengths, ref count, ref remaining, budget)) return false;
+                return true;
+            }
+            if (count == lengths.Length) return false;
+            var destination = storage.Slice(count * maxLiteralBytes, maxLiteralBytes);
+            var written = 0;
+            var literalVisits = 2 * maxLiteralBytes - 1;
+            if (!WriteLiteral(node, destination, ref written, ref literalVisits, budget) || written == 0) return false;
+            lengths[count++] = written;
+            return true;
+        }
+
+        static bool WriteLiteral(Utf8SliceNode node, Span<byte> destination, ref int written,
+            ref int remaining, Utf8ConstructionBudget budget)
+        {
+            if (remaining-- == 0) return false;
+            budget.Checkpoint();
+            if (node is Utf8SliceNode.ConcatNode concat)
+            {
+                foreach (var child in concat.Children)
+                    if (!WriteLiteral(child, destination, ref written, ref remaining, budget)) return false;
+                return true;
+            }
+            if (node is not Utf8SliceNode.LiteralNode { FoldCase: false } literal ||
+                !new Rune(literal.Value).TryEncodeToUtf8(destination[written..], out var width)) return false;
+            written += width;
+            return true;
+        }
     }
 
     private static void PrepareDirectCaptureSlots(Span<Utf8SliceInstruction> code, Utf8ConstructionBuffer<int> tags,
