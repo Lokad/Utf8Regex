@@ -764,17 +764,27 @@ internal static partial class Utf8SliceRunner
         return outcome;
     }
 
-    internal static int ProbeEagerAsciiBranchAtStart(Utf8SliceProgram program, Utf8BoundedProgramEmitter.Match emitted,
-        ReadOnlySpan<byte> input, ref Utf8SliceInvocation invocation)
+    internal static int ProbeShortAsciiBranchSearch(Utf8SliceProgram program, Utf8BoundedProgramEmitter.Match emitted,
+        ReadOnlySpan<byte> input, int minimumLength, ref Utf8SliceInvocation invocation)
     {
         if (input.Length is < 1 or > ShortSingleOriginProofInputLimit ||
-            !program.HasCaptureFreeAsciiBranch || program.IgnoreCase || program.HasContiguousAnchor ||
-            input[0] >= 128 || invocation.CheckpointHook is not null || !invocation.IsUnmetered)
+            minimumLength <= 0 || !program.HasCaptureFreeAsciiBranch || program.CanMatchEmpty ||
+            program.IgnoreCase || program.HasContiguousAnchor || invocation.CheckpointHook is not null || !invocation.IsUnmetered)
             return Utf8BoundedProgramEmitter.Incomplete;
 
+        // The emitted branch has no leading anchor or lookbehind. Check
+        // each possible ASCII origin, and leave wider candidates to the VM.
         var branch = program.LeadingByteCandidate;
-        return MayStartAtByte(input[0], branch.First, branch.Last, branch.SparsePair, false)
-            ? emitted(input) : Utf8BoundedProgramEmitter.Incomplete;
+        var lastStart = input.Length - minimumLength;
+        for (var start = 0; start <= lastStart; start++)
+        {
+            var value = input[start];
+            if (value >= 128) return Utf8BoundedProgramEmitter.Incomplete;
+            if (!MayStartAtByte(value, branch.First, branch.Last, branch.SparsePair, false)) continue;
+            var end = emitted(input[start..]);
+            if (end != -1) return end;
+        }
+        return -1;
     }
 
     private static Utf8SliceSearchOutcome TryFindFirstAtSingleOrigin(

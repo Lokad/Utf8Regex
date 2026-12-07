@@ -425,9 +425,8 @@ public sealed partial class Utf8Regex : IDisposable
         }
         if (program.EmittedMatch is { } emitted && startByte == 0 && search.HasRequiredPrefilter && !search.CanGuideFallbackStarts)
         {
-            var end = Utf8SliceRunner.ProbeEagerAsciiBranchAtStart(program, emitted, input, ref invocation);
-            if (end >= 0) return true;
-            if (end == -1) startByte = 1; // The rejected origin starts with one ASCII byte.
+            var end = Utf8SliceRunner.ProbeShortAsciiBranchSearch(program, emitted, input, search.MinRequiredLength, ref invocation);
+            if (end != Utf8BoundedProgramEmitter.Incomplete) return end >= 0;
         }
         if (RejectMissingRequiredInput(input, program, ref invocation, out var screenedLiteral)) return false;
         if (program.IsNonBacktracking && program.NonBacktrackingEpsilonAncestors.Length != 0 ||
