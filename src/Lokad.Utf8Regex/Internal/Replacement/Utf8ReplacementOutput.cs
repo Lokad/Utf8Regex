@@ -55,10 +55,12 @@ internal struct Utf8ReplacementOutputLength
 internal ref struct Utf8ReplacementOutputSink
 {
     private readonly Span<byte> _destination;
+    private readonly bool _copyDirect;
 
-    internal Utf8ReplacementOutputSink(Span<byte> destination)
+    internal Utf8ReplacementOutputSink(Span<byte> destination, bool copyDirect = false)
     {
         _destination = destination;
+        _copyDirect = copyDirect;
         BytesWritten = 0;
     }
 
@@ -67,7 +69,9 @@ internal ref struct Utf8ReplacementOutputSink
     internal void Append<TControl>(ReadOnlySpan<byte> value, scoped TControl control)
         where TControl : IUtf8InvocationBufferControl, allows ref struct
     {
-        Utf8InvocationOutput.Copy(value, _destination[BytesWritten..], control);
+        var target = _destination[BytesWritten..];
+        if (_copyDirect) value.CopyTo(target);
+        else Utf8InvocationOutput.Copy(value, target, control);
         BytesWritten += value.Length;
     }
 
@@ -88,7 +92,7 @@ internal static class Utf8ReplacementOutput
         ReadOnlySpan<Utf8ReplacementRange> matches, bool reverse, scoped Utf8InvocationBufferControl control)
     {
         var sourcePosition = 0;
-        var sink = new Utf8ReplacementOutputSink(destination);
+        var sink = new Utf8ReplacementOutputSink(destination, copyDirect: control.CanCopyDirect);
         // Matching order is preserved during discovery. Emit in subject order,
         // including the empty RTL match before a nonempty range with that start.
         for (var index = 0; index < matches.Length; index++)

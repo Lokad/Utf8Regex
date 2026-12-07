@@ -1,3 +1,5 @@
+using Lokad.Utf8Regex.Internal.Diagnostics;
+
 namespace Lokad.Utf8Regex.Internal.Execution;
 
 // PCRE2-INTEGRATION-POINT: shared working buffers borrow the existing profile
@@ -16,6 +18,8 @@ internal readonly ref struct Utf8InvocationBufferControl(ref Utf8SliceInvocation
 {
     private readonly ref Utf8SliceInvocation _invocation = ref invocation;
     public bool CanRetainWorkspace => _invocation.HasUnlimitedWorkingMemory;
+    internal bool CanCopyDirect => _invocation.IsUnmetered && _invocation.CheckpointHook is null &&
+        _invocation.Budget.LimitBreach == Utf8ExecutionLimitKind.None && Utf8SearchDiagnosticsSession.Current is null;
 
     public Utf8ExecutionLimitKind TryReserveWorking(ulong bytes)
         => _invocation.TryReserveWorking(bytes);
