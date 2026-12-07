@@ -149,6 +149,7 @@ public sealed class Utf8OptionalRepeatTests
     {
         const string pattern = @"^\s*(\[\|\s*)?///\s?(?<doc>.*)$";
         const RegexOptions options = RegexOptions.Compiled | RegexOptions.CultureInvariant;
+        using var direct = new Utf8Regex(pattern, options);
         using var regex = new Utf8Regex(pattern, options, new()
         {
             ResourcePolicy = new() { MaxWorkingBytes = 1 << 14 }
@@ -165,6 +166,7 @@ public sealed class Utf8OptionalRepeatTests
         var actual = regex.Match(input, cancellationToken: source.Token);
         Assert.Equal(expected.Success, actual.Success);
         if (expected.Success) Utf8MatchSequence.AssertRange(actual, text, expected.Index, expected.Length);
+        Assert.Equal(actual, direct.Match(input));
         Utf8MatchSequence.AssertCaptures(expected,
             Utf8MatchSequence.First(regex.CreateMatchCursor(input, cancellationToken: source.Token)), input, text);
     }

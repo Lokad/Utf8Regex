@@ -871,23 +871,12 @@ internal static partial class Utf8SliceRunner
                 possible = length >= 0;
                 acceptedEnd = possible ? fromByte + length : -1;
             }
-            else if (emitted is not null && emitted(fromByte == 0 ? input : input[fromByte..]) is var end &&
-                end != Utf8BoundedProgramEmitter.Incomplete)
+            else
             {
-                possible = end >= 0;
-                acceptedEnd = possible ? fromByte + end : -1;
-            }
-            else if (tiered)
-            {
-                var remaining = proofLimit;
-                var probeEnd = ProbeBranchedAsciiPrefix(program, input, fromByte, proofStart, ref remaining, proveMatch: true);
+                var probeEnd = ProbeSingleOrigin(program, input, fromByte, proofStart, proofLimit, emitted, tiered, out visits);
                 possible = probeEnd != BranchedPrefixRejected;
                 acceptedEnd = Math.Max(BranchedPrefixUndecided, probeEnd);
-                visits = proofLimit - remaining;
             }
-            else
-                possible = MayMatchBranchedAsciiPrefix(program, input, fromByte, proofStart, out acceptedEnd,
-                    proveMatch: true, instructionLimit: proofLimit);
             if (!possible || acceptedEnd >= 0)
             {
                 // The proof acquires no storage. Any enclosing loan was
@@ -904,6 +893,32 @@ internal static partial class Utf8SliceRunner
         }
         result = default;
         return false;
+    }
+
+    private static int ProbeSingleOrigin(Utf8SliceProgram program, ReadOnlySpan<byte> input, int fromByte,
+        int proofStart, int proofLimit, Utf8BoundedProgramEmitter.Match? emitted, bool tiered, out int visits)
+    {
+        visits = 0;
+        if (emitted is not null && emitted(fromByte == 0 ? input : input[fromByte..]) is var end &&
+            end != Utf8BoundedProgramEmitter.Incomplete)
+            return end < 0 ? BranchedPrefixRejected : fromByte + end;
+
+        var remaining = proofLimit;
+        var result = ProbeBranchedAsciiPrefix(program, input, fromByte, proofStart, ref remaining, proveMatch: true);
+        if (tiered) visits = proofLimit - remaining;
+        return result;
+    }
+
+    // The caller established byte zero, an absolute beginning anchor and an
+    // invocation with no interruption, limits or observed captures.
+    internal static int MatchBeginningProof(Utf8SliceProgram program, ReadOnlySpan<byte> input, int proofStart)
+    {
+        var emitted = program.EmittedMatch ?? program.TieredProof;
+        var end = ProbeSingleOrigin(program, input, 0, proofStart, GetLongSingleOriginProofLimit(input.Length),
+            emitted, emitted is null && program.ObservesProofWork, out var visits);
+        if (end < 0 && end != BranchedPrefixRejected) return Utf8BoundedProgramEmitter.Incomplete;
+        if (visits != 0) program.ObserveProofWork(visits);
+        return end < 0 ? -1 : end;
     }
 
     internal static int MatchLeadingFoldedRepeat(Utf8SliceProgram program, ReadOnlySpan<byte> input)
