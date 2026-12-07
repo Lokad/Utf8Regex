@@ -2619,6 +2619,38 @@ internal static partial class Utf8SliceRunner
                             // tail allows the greedy range path to keep its maximum
                             // run. Boolean calls can still stop at the minimum.
                             var exit = instructions[instruction.A];
+                            var rewindStarts = exit.RepeatExitRewindStarts;
+                            if (rewindStarts != 0 && !checkProgress && !program.RightToLeft &&
+                                input.Length - inputIndex <= 256 && cursor.RequiredEnd is null &&
+                                instruction is { Kind: Utf8SliceInstructionKind.RepeatGreedy, HasSingleAtomBody: true,
+                                    RepeatMinimum: 0, RepeatMaximum: long.MaxValue } &&
+                                instructions[programIndex + 1] is { Kind: Utf8SliceInstructionKind.Dot } dot)
+                            {
+                                // Every viable endpoint starts with a proved ASCII byte.
+                                // Keep the terminal position available even when it is LF.
+                                var remaining = input[inputIndex..];
+                                var newline = dot.A == 0 ? remaining.IndexOf((byte)'\n') : -1;
+                                if (newline >= 0) remaining = remaining[..(newline + 1)];
+                                var first = (byte)rewindStarts;
+                                var second = (byte)(rewindStarts >> 8);
+                                var third = (byte)(rewindStarts >> 16);
+                                var endpoint = remaining.LastIndexOfAny(first, second, third);
+                                if (endpoint < 0) { failed = true; break; }
+                                if (remaining[..endpoint].ContainsAny(first, second, third) && !stacks.PushFrame(new Utf8SliceFrame
+                                {
+                                    ResumeKind = Utf8SliceResumeKind.ScalarRepeatRewind,
+                                    Target = instruction.A + 1,
+                                    InputIndex = inputIndex + endpoint,
+                                    TrailCount = stacks.TrailCount,
+                                    Aux = inputIndex,
+                                    Count = rewindStarts,
+                                    JournalCount = stacks.JournalCount,
+                                }, ref invocation))
+                                { failure = stacks.Breach; goto Failure; }
+                                inputIndex += endpoint;
+                                programIndex = instruction.A + 1;
+                                break;
+                            }
                             if (exit.RepeatExitBeforeTerminalDot && instruction.RepeatMinimum == 1 &&
                                 captureStarts.IsEmpty && cursor.RequiredEnd is null &&
                                 input.Length - inputIndex <= 256 && invocation.CheckpointHook is null && invocation.IsUnmetered &&
@@ -2766,7 +2798,6 @@ internal static partial class Utf8SliceRunner
                                     failed = true;
                                 }
                                 var endpoint = run.EndIndex;
-                                var rewindStarts = exit.RepeatExitRewindStarts;
                                 if (rewindStarts != 0)
                                 {
                                     var firstByte = endpoint < input.Length ? input[endpoint] : -1;

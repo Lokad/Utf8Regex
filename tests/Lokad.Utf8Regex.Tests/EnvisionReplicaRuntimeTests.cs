@@ -378,16 +378,23 @@ show scalar "y" with 2
     [InlineData("See https://go.testing.lokad.com/DEMO/d/123?t=overview for details")]
     [InlineData("See ~/DEKO/d/١٢٣?t=overview")]
     [InlineData("See ~/DE😀O/d/123?t=overview")]
+    [InlineData("See ~/DEMO/d/123?t=overview ~invalid")]
+    [InlineData("See here\n~/DEMO/d/123?t=overview")]
     public void DashboardUrlMatchKeepsScalarRanges(string input)
     {
         const string pattern = "^(?<before>.*)(https://go(\\.testing)?\\.lokad.com|~)(?<trigram>/[a-zA-Z0-9]+)?/d/(?<topicId>\\d+)/?\\?t=(?<tab>[^ ?]+)(?<rest>.*)$";
         const RegexOptions options = RegexOptions.IgnoreCase | RegexOptions.Compiled | RegexOptions.CultureInvariant;
         using var utf8 = new Utf8Regex(pattern, options: options);
         var expected = new Regex(pattern, options).Match(input);
-        var actual = utf8.Match(Encoding.UTF8.GetBytes(input));
+        var bytes = Encoding.UTF8.GetBytes(input);
+        var actual = utf8.Match(bytes);
 
         Assert.Equal(expected.Success, actual.Success);
-        if (expected.Success) Utf8MatchSequence.AssertRange(actual, input, expected.Index, expected.Length);
+        if (expected.Success)
+        {
+            Utf8MatchSequence.AssertRange(actual, input, expected.Index, expected.Length);
+            Utf8MatchSequence.AssertCaptures(expected, Utf8MatchSequence.First(utf8.CreateMatchCursor(bytes)), bytes, input);
+        }
     }
 
     [Fact]
