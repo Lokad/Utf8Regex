@@ -298,6 +298,9 @@ Assert.Equal(0ul, owner.Budget.PeakBytes); Assert.Equal(0ul, owner.Budget.PeakDe
             foreach (var part in regex.EnumerateSplits(input, 2))
                 parts.Add(Encoding.UTF8.GetString(part.GetValueBytes()));
             var first = reference.Match(text);
+            var actual = regex.Match(input);
+            Assert.Equal(first.Success, actual.Success);
+            if (first.Success) Utf8MatchSequence.AssertRange(actual, text, first.Index, first.Length);
             var expectedParts = first.Success ? new[] { text[..first.Index], text[(first.Index + first.Length)..] } : [text];
             Assert.Equal(expectedParts, parts);
         }

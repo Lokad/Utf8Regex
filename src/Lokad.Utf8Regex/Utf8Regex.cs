@@ -822,12 +822,44 @@ public sealed partial class Utf8Regex : IDisposable
     private Utf8CaptureRange MatchCore(ReadOnlySpan<byte> input, CancellationToken cancellationToken)
     {
         if (HasFiniteExecutionLimits || !_preparedRegex.HasLiteralPlan)
-            return OwnedSliceMatch(input, _ownedSliceProgram, cancellationToken);
+        {
+            var program = _ownedSliceProgram;
+            if (program.HasContiguousAnchor && TryMatchShortContiguousProof(program, input, cancellationToken, out var range))
+                return range;
+            return OwnedSliceMatch(input, program, cancellationToken);
+        }
         return MatchLiteral(input, cancellationToken);
+    }
+
+    private bool TryMatchShortContiguousProof(Utf8SliceProgram program, ReadOnlySpan<byte> input,
+        CancellationToken cancellationToken, out Utf8CaptureRange range)
+    {
+        // This anchor admits byte zero on a call with default offsets.
+        range = default;
+        if (program.EmittedMatch is not { } emitted ||
+            input.Length > Utf8SliceRunner.ShortSingleOriginProofInputLimit ||
+            HasFiniteExecutionLimits || cancellationToken.CanBeCanceled ||
+            MatchTimeout != Regex.InfiniteMatchTimeout ||
+            program.Instructions[0] is not { Kind: Utf8SliceInstructionKind.Anchor,
+                A: (int)Utf8SliceAnchorKind.Contiguous, B: 0, C: 0, D: 1 } ||
+            Utf8SearchDiagnosticsSession.Current is not null)
+            return false;
+        var end = emitted(input);
+        if (end == Utf8BoundedProgramEmitter.Incomplete) return false;
+        if (end >= 0) range = new(0, end);
+        return true;
     }
 
     private Utf8CaptureRange MatchLiteral(ReadOnlySpan<byte> input, CancellationToken cancellationToken)
     {
+        if (!cancellationToken.CanBeCanceled && TryGetSmallAsciiLiteralFamilySearch(out var family) &&
+            !_ownedSliceProgram.IsNonBacktracking && Utf8SearchDiagnosticsSession.Current is null)
+        {
+            var floor = 0;
+            return family.TryFindNextNonOverlapping(input, ref floor, out var start, out var length)
+                ? new(start, start + length) : default;
+        }
+
         if (CanStartNativeLiteralInvocation(cancellationToken))
             return MatchNativeLiteral(input, cancellationToken);
         if (input.Length > MaximumFoldedSearchLiteralLength && _requiresKelvinSignFallback &&

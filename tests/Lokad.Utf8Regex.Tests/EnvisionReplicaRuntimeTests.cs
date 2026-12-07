@@ -260,14 +260,16 @@ show scalar "y" with 2
         Assert.Equal(new Utf8CaptureRange(0, end), regex.Match(Encoding.UTF8.GetBytes(subject), cancellationToken: source.Token));
     }
 
-    [Fact]
-    public void LexerOperatorRunStopsBeforeNonOperatorTail()
+    [Theory]
+    [InlineData(RegexOptions.None)]
+    [InlineData(RegexOptions.Compiled)]
+    public void LexerOperatorRunStopsBeforeNonOperatorTail(RegexOptions options)
     {
         const string pattern = "\\G[=+\\-^*/.*<>~!&|?]+";
         const string input = ">>=value";
 
-        var utf8 = new Utf8Regex(pattern, options: RegexOptions.CultureInvariant);
-        var dotnet = new Regex(pattern, RegexOptions.CultureInvariant, Regex.InfiniteMatchTimeout);
+        var utf8 = new Utf8Regex(pattern, options: options | RegexOptions.CultureInvariant);
+        var dotnet = new Regex(pattern, options | RegexOptions.CultureInvariant, Regex.InfiniteMatchTimeout);
 
         var expected = dotnet.Match(input);
         var actual = utf8.Match(Encoding.UTF8.GetBytes(input));
@@ -372,24 +374,20 @@ show scalar "y" with 2
         Assert.Equal(System.Text.Encoding.UTF8.GetByteCount(input.AsSpan(expected.Index, expected.Length)), (actual.EndOffsetInBytes - actual.StartOffsetInBytes));
     }
 
-    [Fact]
-    public void DashboardUrlMatchRemainsByteAlignedOnAsciiInput()
+    [Theory]
+    [InlineData("See https://go.testing.lokad.com/DEMO/d/123?t=overview for details")]
+    [InlineData("See ~/DEKO/d/١٢٣?t=overview")]
+    [InlineData("See ~/DE😀O/d/123?t=overview")]
+    public void DashboardUrlMatchKeepsScalarRanges(string input)
     {
         const string pattern = "^(?<before>.*)(https://go(\\.testing)?\\.lokad.com|~)(?<trigram>/[a-zA-Z0-9]+)?/d/(?<topicId>\\d+)/?\\?t=(?<tab>[^ ?]+)(?<rest>.*)$";
-        const string input = "See https://go.testing.lokad.com/DEMO/d/123?t=overview for details";
-
-        var utf8 = new Utf8Regex(pattern, options: RegexOptions.IgnoreCase);
-        var dotnet = new Regex(pattern, RegexOptions.IgnoreCase, Regex.InfiniteMatchTimeout);
-
-        var expected = dotnet.Match(input);
+        const RegexOptions options = RegexOptions.IgnoreCase | RegexOptions.Compiled | RegexOptions.CultureInvariant;
+        using var utf8 = new Utf8Regex(pattern, options: options);
+        var expected = new Regex(pattern, options).Match(input);
         var actual = utf8.Match(Encoding.UTF8.GetBytes(input));
 
         Assert.Equal(expected.Success, actual.Success);
-        Assert.Equal(System.Text.Encoding.UTF8.GetByteCount(input.AsSpan(0, expected.Index)), actual.StartOffsetInBytes);
-        Assert.Equal(System.Text.Encoding.UTF8.GetByteCount(input.AsSpan(expected.Index, expected.Length)), (actual.EndOffsetInBytes - actual.StartOffsetInBytes));
-        Assert.True(actual.Success);
-        Assert.Equal(System.Text.Encoding.UTF8.GetByteCount(input.AsSpan(0, expected.Index)), actual.StartOffsetInBytes);
-        Assert.Equal(System.Text.Encoding.UTF8.GetByteCount(input.AsSpan(expected.Index, expected.Length)), (actual.EndOffsetInBytes - actual.StartOffsetInBytes));
+        if (expected.Success) Utf8MatchSequence.AssertRange(actual, input, expected.Index, expected.Length);
     }
 
     [Fact]

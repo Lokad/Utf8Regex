@@ -9,6 +9,8 @@ public sealed class Utf8PlainForkViabilityTests
     [InlineData(@"^(?:(?<left>ab)|(?<right>cd))$", "cd")]
     [InlineData(@"^(?:(?<left>ab)|(?<right>cd))$", "ab")]
     [InlineData(@"^(?:(?<x>a)b|a)c$", "ac")]
+    [InlineData(@"^(?<arms>[ab]x|a)c$", "ac")]
+    [InlineData(@"^(?<arms>[ab]x|a)c$", "axc")]
     [InlineData(@"^(?:(?<x>a)b|c)d$", "cd")]
     [InlineData(@"^(?:(?<x>a)b|c)d$", "ad")]
     [InlineData(@"^(?:(?<x>a)|(?<y>b))+c$", "ababc")]

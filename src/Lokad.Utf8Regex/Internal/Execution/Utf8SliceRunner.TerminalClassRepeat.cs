@@ -2048,12 +2048,13 @@ internal static partial class Utf8SliceRunner
             return;
         }
 
-        if (first is not { Kind: Utf8SliceInstructionKind.Set, B: 1, C: 0 } ||
+        if (first is not { Kind: Utf8SliceInstructionKind.Set, B: 0 or 1, C: 0 } ||
             code[fork.A] is not { Kind: Utf8SliceInstructionKind.Literal, B: 0, A: >= 0 and < 128 } alternate)
             return;
         budget.Checkpoint();
         var mask = setMasks[first.A];
-        if (mask.Length == 16 && (mask[alternate.A >> 3] & (1 << (alternate.A & 7))) != 0)
+        // Either polarity can exclude the alternate's only starter.
+        if (mask.Length == 16 && ((mask[alternate.A >> 3] & (1 << (alternate.A & 7))) != 0) == (first.B != 0))
             fork = new(fork.Kind, fork.A, 0, ~alternate.A, 0);
     }
 
@@ -2699,7 +2700,7 @@ internal static partial class Utf8SliceRunner
             input.Length - start >= 32 && (BinaryPrimitives.ReadUInt32LittleEndian(input[start..]) & 0x80808080u) == 0 &&
             IsAsciiWordMask(program.SetMasks[atom.A]);
         var asciiWord = wordCategory || !unboundedAsciiSet && !hybrid && !exactAsciiMask.IsEmpty && IsAsciiWordMask(exactAsciiMask);
-        if (unbounded && (unboundedAsciiSet || hybrid || asciiWord))
+        if (unbounded && (!exactAsciiMask.IsEmpty || asciiWord))
         {
             var blockSize = asciiWord ? 2048 : 64;
             // The complete word mask includes all ASCII folds. Hybrid and

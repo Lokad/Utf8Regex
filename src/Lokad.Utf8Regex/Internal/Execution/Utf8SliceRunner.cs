@@ -1466,8 +1466,11 @@ internal static partial class Utf8SliceRunner
 
     // -1 is the exhausted sentinel in either direction; avoid Length + 1 overflow.
     internal static int AdvancePastScalar(ReadOnlySpan<byte> input, int position, bool reverse)
-        => TryReadScalar(input, position, reverse, out _, out var width)
+    {
+        if (!reverse && (uint)position < (uint)input.Length && input[position] < 128) return position + 1;
+        return TryReadScalar(input, position, reverse, out _, out var width)
             ? position + (reverse ? -width : width) : -1;
+    }
 
     private static bool StartsWithSingleScalarBackreference(Utf8SliceProgram program)
     {
