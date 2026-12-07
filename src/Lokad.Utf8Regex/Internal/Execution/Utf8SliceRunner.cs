@@ -1586,6 +1586,12 @@ internal static partial class Utf8SliceRunner
             // Retain enough overlap to discover starts across charged blocks.
             ReadOnlySpan<byte> pair = stackalloc byte[] { (byte)'\n', (byte)leadingLiteral };
             scoped ReadOnlySpan<byte> needle = linePrefix.IsEmpty ? pair : linePrefix;
+            if (invocation.IsUnmetered && invocation.CheckpointHook is null && !invocation.Budget.ObservesCheckpoints)
+            {
+                var relative = input[position..].IndexOf(needle);
+                position = relative < 0 ? -1 : position + relative + 1;
+                return Utf8ExecutionLimitKind.None;
+            }
             var overlap = needle.Length - 1;
             while (input.Length - position > overlap)
             {
@@ -1753,6 +1759,15 @@ internal static partial class Utf8SliceRunner
             }
         }
         var splitFamilyTails = prefixContinuation == 0 && !familyContinuations.IsEmpty;
+        if (splitFamilyTails && familyContinuations is [var firstTail, var secondTail] &&
+            program.GroupCount == 0 && program.Assertions.Length == 0 && captureStarts.IsEmpty && captureEnds.IsEmpty &&
+            invocation.CheckpointHook is null && invocation.IsUnmetered && !invocation.Budget.ObservesCheckpoints &&
+            candidatePlan.AlternateLiteralsUtf8 is { } exactPair &&
+            IsScreenedBoundedDotTail(program, firstTail) && IsScreenedBoundedDotTail(program, secondTail))
+        {
+            var pair = CountExactPrefixPairDotTails(program, input, position, exactPair, familyContinuations, ref invocation);
+            return new(count + pair.Count, pair.Breach);
+        }
         // A direct beginning anchor already owns bounded line/prefix discovery.
         // Keep one candidate search rather than scanning its prefix twice.
         var (leadingFirst, leadingLast, leadingSecond, leadingSecondLast, leadingScalarIndex, _, sparsePair) = seekLiteral

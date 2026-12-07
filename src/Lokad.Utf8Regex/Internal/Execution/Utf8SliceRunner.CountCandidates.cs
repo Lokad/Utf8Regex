@@ -13,6 +13,69 @@ namespace Lokad.Utf8Regex.Internal.Execution;
 
 internal static partial class Utf8SliceRunner
 {
+    private static PreparedSearchMatch SeekExactPrefixPair(ReadOnlySpan<byte> input, byte[][] literals, int position,
+        ref (int First, int Second) next)
+    {
+        if (next.First < position)
+        {
+            var relative = input[position..].IndexOf(literals[0]);
+            next.First = relative < 0 ? int.MaxValue : position + relative;
+        }
+        if (next.Second < position)
+        {
+            var relative = input[position..].IndexOf(literals[1]);
+            next.Second = relative < 0 ? int.MaxValue : position + relative;
+        }
+        if (next.First <= next.Second)
+            return next.First == int.MaxValue ? default : new(next.First, literals[0].Length, 0);
+        return new(next.Second, literals[1].Length, 1);
+    }
+
+    private static bool IsScreenedBoundedDotTail(Utf8SliceProgram program, int index)
+    {
+        var code = program.Instructions;
+        return code[index] is { Kind: Utf8SliceInstructionKind.RepeatGreedy, HasSingleAtomBody: true, RepeatMaximum: <= 64 } repeat &&
+            code[index + 1].Kind == Utf8SliceInstructionKind.Dot &&
+            code[repeat.A - 1].D > 0 && !code[repeat.A].RepeatExitRejectsShorterEndpoints &&
+            !program.SkipsTerminalRewind(index);
+    }
+
+    private static Utf8SliceCountOutcome CountExactPrefixPairDotTails(Utf8SliceProgram program, ReadOnlySpan<byte> input,
+        int position, byte[][] literals, scoped ReadOnlySpan<int> continuations, ref Utf8SliceInvocation invocation)
+    {
+        var next = (First: -1, Second: -1);
+        var workspace = new AttemptWorkspace();
+        var code = program.Instructions;
+        var count = 0;
+        try
+        {
+            while (SeekExactPrefixPair(input, literals, position, ref next) is { Length: > 0 } match)
+            {
+                position = match.Index + 1;
+                if (code[0].Kind == Utf8SliceInstructionKind.Boundary && !MatchesBoundary(program, code[0], input, match.Index))
+                    continue;
+
+                var index = continuations[match.LiteralId];
+                var repeat = code[index];
+                if (!MayMatchPreparedDotTail(program, input, match.Index + match.Length, code[repeat.A - 1].D,
+                    (int)repeat.RepeatMaximum, code[index + 1].A != 0, ref invocation, out var breach))
+                {
+                    if (breach != Utf8ExecutionLimitKind.None) return new(count, breach);
+                    continue;
+                }
+
+                var outcome = TryMatchAt(program, input, match.Index, [], [], false, false, true,
+                    ref workspace, ref invocation, verifiedPrefix: (index, match.Length), dotTailChecked: true);
+                if (outcome.Breach != Utf8ExecutionLimitKind.None) return new(count, outcome.Breach);
+                if (!outcome.IsMatch) continue;
+                count++;
+                invocation.AnchorOriginByte = position = outcome.EndIndex;
+            }
+            return new(count, invocation.CheckInput());
+        }
+        finally { workspace.Release(ref invocation); }
+    }
+
     private static bool TryFindExactFamilyContinuations(ReadOnlySpan<Utf8SliceInstruction> code, byte[][] literals,
         Span<int> continuations, out int commonContinuation)
     {
