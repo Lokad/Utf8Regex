@@ -174,6 +174,49 @@ public sealed class Pcre2InvalidUtf8RunnerTests
     }
 
     [Theory]
+    [InlineData(2047)]
+    [InlineData(2048)]
+    [InlineData(2049)]
+    public void LongContinuationRunKeepsTheNextValidCaptureAtItsByteOffset(int size)
+    {
+        using var regex = new Utf8Pcre2Regex("(?<hit>界)", Pcre2CompileOptions.MatchInvalidUtf8);
+        var input = new byte[size + 3];
+        input.AsSpan(0, size).Fill(0xbf);
+        "界"u8.CopyTo(input.AsSpan(size));
+        Span<Utf8Pcre2CaptureRange> slots = stackalloc Utf8Pcre2CaptureRange[2];
+
+        var match = regex.Match(input, captures: slots);
+        Assert.True(match.Success);
+        Assert.Equal((size, size + 3), (slots[1].StartOffsetInBytes, slots[1].EndOffsetInBytes));
+        Assert.False(regex.IsMatch(input.AsSpan(0, size)));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void LongContinuationRunObservesCancellationAndDeadlineBetweenBlocks(bool timeout)
+    {
+        var program = Compile("a");
+        var input = new byte[64 * 1024];
+        input.AsSpan().Fill(0x80);
+        using var cancellation = new CancellationTokenSource();
+        var polls = 0;
+        using var clock = Utf8ExecutionDeadline.UseClockForDiagnostics(() =>
+        {
+            if (++polls < 9) return 0;
+            if (timeout) return 50;
+            cancellation.Cancel();
+            return 0;
+        });
+        var budget = new Pcre2ResourceBudget(
+            program.Request with { MatchTimeout = TimeSpan.FromMilliseconds(20) }, cancellation.Token);
+
+        var failure = Record.Exception(() => Pcre2BacktrackingRunner.SkipContinuations(input, 0, ref budget));
+        if (timeout) Assert.Equal(Pcre2ErrorKind.Timeout, Assert.IsType<Pcre2MatchException>(failure).ErrorKind);
+        else Assert.Equal(cancellation.Token, Assert.IsType<OperationCanceledException>(failure).CancellationToken);
+    }
+
+    [Theory]
     [InlineData("F09F9880", 4)]
     [InlineData("F09F9880FF", 4)]
     [InlineData("F09F98", 0)]

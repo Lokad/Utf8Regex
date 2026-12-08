@@ -344,12 +344,19 @@ internal static class Pcre2BacktrackingRunner
 
     internal static int SkipContinuations(ReadOnlySpan<byte> input, int offset, ref Pcre2ResourceBudget budget)
     {
-        var start = offset;
-        while (offset < input.Length && (input[offset] & 0xC0) == 0x80)
+        if (offset >= input.Length || (input[offset] & 0xC0) != 0x80) return offset;
+        do
         {
-            if (((offset - start) & 2047) == 0) budget.CheckWorkspace();
-            offset++;
-        }
+            budget.CheckWorkspace();
+            // Return directly for the common one-continuation case.
+            var start = offset++;
+            if (offset == input.Length || (input[offset] & 0xC0) != 0x80) return offset;
+
+            var end = start + Math.Min(2048, input.Length - start);
+            var next = input[offset..end].IndexOfAnyExceptInRange((byte)0x80, (byte)0xBF);
+            if (next >= 0) return offset + next;
+            offset = end;
+        } while (offset < input.Length && (input[offset] & 0xC0) == 0x80);
         return offset;
     }
 
