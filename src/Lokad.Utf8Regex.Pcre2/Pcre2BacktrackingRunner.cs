@@ -1100,6 +1100,19 @@ internal static class Pcre2BacktrackingRunner
                     case Pcre2BacktrackingInstructionKind.PossessiveTokenRepeat:
                     case Pcre2BacktrackingInstructionKind.GreedyScalarRepeat:
                         var canRetryRun = instruction.Kind == Pcre2BacktrackingInstructionKind.GreedyScalarRepeat;
+                        // The subject (or the current fragment) is valid UTF-8. A
+                        // preceding code-unit token can still leave us inside a scalar.
+                        if (!canRetryRun && !collectsDiagnostics && instruction.Maximum == int.MaxValue &&
+                            instruction.Minimum <= 1 &&
+                            Pcre2CharacterSemantics.TryGetDotRunMode(instruction.Token, program.Request.Settings.Newline, out var stopsAtLineFeed) &&
+                            (inputIndex == input.Length || (input[inputIndex] & 0xC0) != 0x80))
+                        {
+                            var dotEnd = FindDotRunEnd(input, inputIndex, stopsAtLineFeed, ref budget);
+                            if (dotEnd == inputIndex && instruction.Minimum != 0) break;
+                            inputIndex = dotEnd;
+                            instructionIndex++;
+                            continue;
+                        }
                         var runCount = 0;
                         var meterRun = !budget.IsUnmetered;
                         var asciiByteSet =
@@ -1859,6 +1872,27 @@ internal static class Pcre2BacktrackingRunner
         mark = null;
         reportedStartOffsetInBytes = -1;
         return isNegative;
+    }
+
+    private static int FindDotRunEnd(ReadOnlySpan<byte> input, int start, bool stopsAtLineFeed, ref Pcre2ResourceBudget budget)
+    {
+        budget.CheckWorkspace();
+        if (!stopsAtLineFeed) return input.Length;
+        if (budget.IsUnmetered)
+        {
+            var relative = input[start..].IndexOf((byte)'\n');
+            return relative < 0 ? input.Length : start + relative;
+        }
+
+        for (var position = start; position < input.Length;)
+        {
+            var length = Math.Min(2048, input.Length - position);
+            var relative = input.Slice(position, length).IndexOf((byte)'\n');
+            if (relative >= 0) return position + relative;
+            position += length;
+            budget.CheckWorkspace();
+        }
+        return input.Length;
     }
 
     private static bool CanEnterRequiredClass(in Pcre2BacktrackingInstruction next, ReadOnlySpan<byte> input, int position)

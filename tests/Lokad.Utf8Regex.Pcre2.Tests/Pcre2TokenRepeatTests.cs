@@ -1,4 +1,5 @@
 using System.Text;
+using Lokad.Utf8Regex.Internal.Execution;
 
 namespace Lokad.Utf8Regex.Pcre2.Tests;
 
@@ -21,6 +22,62 @@ public sealed class Pcre2TokenRepeatTests
     {
         var regex = new Utf8Pcre2Regex(pattern);
         Assert.Equal(expected, System.Text.Encoding.UTF8.GetString(regex.Match(Encoding.UTF8.GetBytes(inputText)).GetValueBytes()));
+    }
+
+    [Theory]
+    [InlineData(Pcre2CompileOptions.None, "\\A(?<body>.++)(*MARK:line)", false)]
+    [InlineData(Pcre2CompileOptions.DotAll, "\\A(?<body>.*+)(*MARK:line)", true)]
+    [InlineData(Pcre2CompileOptions.MatchInvalidUtf8, "\\A(?<body>.+)", false)]
+    public void BacktrackingDotRunPreservesCaptureAndFragmentEnds(
+        Pcre2CompileOptions options, string pattern, bool includesNewline)
+    {
+        using var regex = new Utf8Pcre2Regex(pattern, options);
+        var text = new string('a', 2047) + "😀é\n後";
+        var input = Encoding.UTF8.GetBytes(text);
+        if (options == Pcre2CompileOptions.MatchInvalidUtf8) input[2051] = 0xff;
+        var expectedEnd = includesNewline ? input.Length : options == Pcre2CompileOptions.MatchInvalidUtf8 ? 2051 : 2053;
+        Span<Utf8Pcre2CaptureRange> slots = stackalloc Utf8Pcre2CaptureRange[2];
+
+        var match = regex.Match(input, captures: slots);
+        Assert.True(match.Success);
+        Assert.Equal(expectedEnd, match.EndOffsetInBytes);
+        Assert.Equal((0, expectedEnd), (slots[1].StartOffsetInBytes, slots[1].EndOffsetInBytes));
+    }
+
+    [Fact]
+    public void PossessiveDotAfterCodeUnitDoesNotConsumeAContinuationByte()
+    {
+        using var regex = new Utf8Pcre2Regex(@"\A\C(?<body>.*+)(*MARK:unit)", Pcre2CompileOptions.None,
+            new Utf8Pcre2CompileSettings { BackslashC = Pcre2BackslashCPolicy.Allow }, new Utf8RegexPolicy());
+        Span<Utf8Pcre2CaptureRange> slots = stackalloc Utf8Pcre2CaptureRange[2];
+
+        var match = regex.Match("éx"u8, captures: slots);
+        Assert.True(match.Success);
+        Assert.Equal(1, match.EndOffsetInBytes);
+        Assert.Equal((1, 1), (slots[1].StartOffsetInBytes, slots[1].EndOffsetInBytes));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void BacktrackingDotSearchChecksTheOriginalAuthorityDuringALongLine(bool timeout)
+    {
+        using var cancellation = new CancellationTokenSource();
+        using var regex = new Utf8Pcre2Regex(@"\A(?<body>.++)(*MARK:line)", Pcre2CompileOptions.None, default,
+            new Utf8RegexPolicy { MatchTimeout = TimeSpan.FromMilliseconds(20) });
+        var input = Encoding.UTF8.GetBytes(new string('a', 64 * 1024) + "\n");
+        var polls = 0;
+        using var clock = Utf8ExecutionDeadline.UseClockForDiagnostics(() =>
+        {
+            if (++polls < 9) return 0;
+            if (timeout) return 50;
+            cancellation.Cancel();
+            return 0;
+        });
+
+        var failure = Record.Exception(() => regex.Match(input, cancellationToken: cancellation.Token));
+        if (timeout) Assert.Equal(Pcre2ErrorKind.Timeout, Assert.IsType<Pcre2MatchException>(failure).ErrorKind);
+        else Assert.Equal(cancellation.Token, Assert.IsType<OperationCanceledException>(failure).CancellationToken);
     }
 
     [Fact]

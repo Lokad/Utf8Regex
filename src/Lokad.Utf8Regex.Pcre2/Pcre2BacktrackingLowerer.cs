@@ -429,20 +429,22 @@ internal sealed class Pcre2BacktrackingLowerer
                     // reach the subject end or turn an empty match into a hit.
                     // Match-boundary resets can make the reported start
                     // differ from the consumed start, so decline them.
+                    var bulkDotRun = repeat is { Minimum: <= 1, Maximum: int.MaxValue,
+                        Body: Pcre2TokenBacktrackingNode dot } &&
+                        Pcre2CharacterSemantics.TryGetDotRunMode(dot.Token, _request.Settings.Newline, out _);
                     var finalTokenRun = followedByMatchAccept && !_usesMatchBoundaryReset && !_hasSubroutineCalls &&
                         repeat is
                         {
                             Minimum: > 0,
                             Preference: Pcre2RepeatPreference.Greedy,
-                            Body: Pcre2TokenBacktrackingNode
-                            {
-                                Token.Kind: Pcre2CharacterTokenKind.Literal or Pcre2CharacterTokenKind.CharacterClass
-                            }
-                        };
+                            Body: Pcre2TokenBacktrackingNode terminal
+                        } && (bulkDotRun || terminal.Token.Kind is
+                            Pcre2CharacterTokenKind.Literal or Pcre2CharacterTokenKind.CharacterClass);
                     var autoPossessive = repeat.Preference == Pcre2RepeatPreference.Greedy &&
                         requiredFollowingToken is { } followingToken &&
                         CanAutoPossess(repeat, followingToken);
-                    if (finalTokenRun || autoPossessive || IsSmallFixedTokenRepeat(repeat))
+                    if (finalTokenRun || autoPossessive || IsSmallFixedTokenRepeat(repeat) ||
+                        bulkDotRun && repeat.Preference == Pcre2RepeatPreference.Possessive)
                         EmitPossessiveTokenRepeat(repeat);
                     else if (TryEmitSmallFixedSequence(repeat, budget))
                         return;

@@ -1464,6 +1464,15 @@ internal static class Pcre2GraphemeClusterSemantics
 
 internal static class Pcre2CharacterSemantics
 {
+    internal static bool TryGetDotRunMode(in Pcre2CharacterToken token, Pcre2NewlineConvention newline,
+        out bool stopsAtLineFeed)
+    {
+        stopsAtLineFeed = token.Kind != Pcre2CharacterTokenKind.Any ||
+            (token.Options & Pcre2CharacterOptions.DotAll) == 0;
+        return token.Kind is (Pcre2CharacterTokenKind.Any or Pcre2CharacterTokenKind.AnyNotNewline) &&
+            (!stopsAtLineFeed || newline is Pcre2NewlineConvention.Default or Pcre2NewlineConvention.Lf);
+    }
+
     internal static bool IsSkippedCrLfCandidate(bool skipsCrLfContinuation, ReadOnlySpan<byte> input,
         int candidate, int searchStart) => skipsCrLfContinuation &&
         candidate > searchStart && candidate > 0 && candidate < input.Length &&
