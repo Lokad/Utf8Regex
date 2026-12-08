@@ -1,6 +1,11 @@
 # Release notes
 
-## 0.6.0
+## 0.6.0 — 2026-12-08
+
+Published on NuGet. [Core](https://www.nuget.org/packages/Lokad.Utf8Regex/0.6.0) ·
+[PythonRe](https://www.nuget.org/packages/Lokad.Utf8Regex.PythonRe/0.6.0) ·
+[PCRE2](https://www.nuget.org/packages/Lokad.Utf8Regex.Pcre2/0.6.0) ·
+[POSIX](https://www.nuget.org/packages/Lokad.Utf8Regex.Posix/0.6.0)
 
 ### Upgrading from 0.5.0
 
@@ -70,7 +75,7 @@ semantics.
 - Core can miss `ab` for the string pattern `(?x)(a b)`.
 - Core can match `ABx` for `(?i)a(?-i)bx` despite the case-sensitive suffix.
 
-Both are fixed in [0.6.0](#060).
+Both are fixed in [0.6.0](#060--2026-12-08).
 
 ## 0.4.0 — 2026-10-27
 
