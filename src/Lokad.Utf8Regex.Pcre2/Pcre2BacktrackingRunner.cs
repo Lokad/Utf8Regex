@@ -358,21 +358,18 @@ internal static class Pcre2BacktrackingRunner
         while (offset < input.Length)
         {
             budget.CheckWorkspace();
-            var count = Math.Min(2048, input.Length - offset);
-            var end = offset + count;
-            var nonAscii = input.Slice(offset, count).IndexOfAnyExceptInRange((byte)0, (byte)0x7F);
-            if (nonAscii < 0)
+            var end = offset + Math.Min(2048, input.Length - offset);
+            if (end < input.Length && (input[end] & 0xC0) == 0x80)
             {
-                offset = end;
-                continue;
+                // Defer a scalar crossing the block boundary to the next block.
+                // Four consecutive continuation bytes cannot belong to one scalar.
+                var boundary = end - 1;
+                while (boundary > end - 3 && (input[boundary] & 0xC0) == 0x80) boundary--;
+                if ((input[boundary] & 0xC0) != 0x80) end = boundary;
             }
-            offset += nonAscii;
-            while (offset < end)
-            {
-                if (Rune.DecodeFromUtf8(input[offset..], out _, out var width) != OperationStatus.Done)
-                    return offset;
-                offset += width;
-            }
+            if (!Utf8Validation.TryValidateOnly(input[offset..end], out var errorOffset))
+                return offset + errorOffset;
+            offset = end;
         }
         return offset;
     }

@@ -173,6 +173,34 @@ public sealed class Pcre2InvalidUtf8RunnerTests
         Assert.Equal((2047, 2051), (result.StartOffsetInBytes, result.EndOffsetInBytes));
     }
 
+    [Theory]
+    [InlineData("F09F9880", 4)]
+    [InlineData("F09F9880FF", 4)]
+    [InlineData("F09F98", 0)]
+    [InlineData("C2A2808080", 2)]
+    [InlineData("80808080", 0)]
+    [InlineData("C241", 0)]
+    [InlineData("E08080", 0)]
+    [InlineData("F4908080", 0)]
+    public void FragmentScanFindsTheFirstMalformedScalarAroundABlockBoundary(string hex, int validTailBytes)
+    {
+        var program = Compile(".");
+        var tail = Convert.FromHexString(hex);
+        const int start = 13;
+        for (var delta = -4; delta <= 4; delta++)
+        {
+            var prefixLength = start + 2048 + delta;
+            var input = new byte[prefixLength + tail.Length];
+            input.AsSpan(start, prefixLength - start).Fill((byte)'a');
+            for (var index = start; index <= prefixLength - 3; index += 3)
+                "界"u8.CopyTo(input.AsSpan(index));
+            tail.CopyTo(input, prefixLength);
+
+            var budget = new Pcre2ResourceBudget(program.Request, CancellationToken.None);
+            Assert.Equal(prefixLength + validTailBytes, Pcre2BacktrackingRunner.FindFragmentEnd(input, start, ref budget));
+        }
+    }
+
     [Fact]
     public void RepeatedMatchesReuseTheExtentOfTheSameSubject()
     {
