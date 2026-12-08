@@ -5,9 +5,9 @@
 ### Upgrading from 0.5.0
 
 - Remove `MaxWorkSteps` from execution and construction policies and
-  `MatchLimit` from PCRE2's managed limits. Use a cancellation token for
-  cooperative interruption. Timeouts, depth limits and storage admission
-  remain available.
+  `MatchLimit` from PCRE2's managed limits. Remove handlers for the deleted
+  `Pcre2ErrorKind.MatchLimit` member. Use a cancellation token for cooperative
+  interruption. Timeouts, depth limits and storage admission remain available.
 - Core and PythonRe matching timeouts always leave
   `RegexMatchTimeoutException.Input` empty to avoid copying the subject after
   expiry. The exception still carries the pattern and timeout.
