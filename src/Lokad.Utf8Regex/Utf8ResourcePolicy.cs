@@ -2,7 +2,7 @@ namespace Lokad.Utf8Regex;
 
 /// <summary>Invocation resource budgets shared by the regex profiles.</summary>
 /// <remarks>Every budget is nullable with <see langword="null"/> meaning unlimited. Zero is never a valid budget: use <see langword="null"/> (or <see cref="Unlimited"/>) for no cap. Profiles enforce only the budgets they implement and reject the rest loudly instead of silently relaxing them.
-/// Core and PythonRe leave <see cref="System.Text.RegularExpressions.RegexMatchTimeoutException.Input"/> empty, avoiding a subject-sized decode after expiry.</remarks>
+/// Core and the Python-compatible adapter leave <see cref="System.Text.RegularExpressions.RegexMatchTimeoutException.Input"/> empty, avoiding a subject-sized decode after expiry.</remarks>
 public readonly record struct Utf8ResourcePolicy
 {
     /// <summary>Gets the maximum live backtracking/continuation frames or pending linear alternatives, or <see langword="null"/> for no cap.</summary>
