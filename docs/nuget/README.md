@@ -82,9 +82,11 @@ profile.
 
 When upgrading from 0.5, remove `MaxWorkSteps` from construction and
 execution policies and `MatchLimit` from PCRE2 limits. Remove handlers for
-the deleted `Pcre2ErrorKind.MatchLimit` member. Use cancellation tokens to
-interrupt work and timeouts to set elapsed-time limits. Recheck finite depth,
-instruction-capacity and byte limits when upgrading.
+`Utf8ResourceLimitKind.ConstructionWorkSteps`,
+`Utf8ResourceLimitKind.ExecutionWorkSteps` and `Pcre2ErrorKind.MatchLimit`.
+Use cancellation tokens and timeouts to interrupt work. Recheck finite
+depth, instruction-capacity and byte limits. Core and PythonRe always
+leave `RegexMatchTimeoutException.Input` empty.
 
 NuGet's project-website link leads to the repository specifications, release
 notes, profile examples and benchmark tables. Those tables identify the measured

@@ -1,7 +1,8 @@
 # Lokad.Utf8Regex
 
-Fully managed regular expressions over UTF-8 spans for **.NET 10 and .NET 11**.
-Match, count, enumerate and replace without decoding the subject to a string.
+Managed regular expressions over UTF-8 for **.NET 10 and .NET 11**. Match
+Unicode scalars, get byte ranges, and replace text directly in UTF-8.
+[Upgrade guide and release history](CHANGELOG.md)
 
 ## Quick start
 
@@ -12,20 +13,16 @@ using System.Text.RegularExpressions;
 var regex = new Utf8Regex(@"[A-Z]{2}\d{4}", RegexOptions.CultureInvariant);
 ReadOnlySpan<byte> input = "Order AB1234 is ready."u8;
 
-bool found = regex.IsMatch(input);              // true
-int count = regex.Count(input);                 // 1
-Utf8CaptureRange first = regex.Match(input, 0, []); // bytes [6, 12)
-byte[] redacted = regex.Replace(input, "[order]"u8);
+bool found = regex.IsMatch(input);                 // true
+int count = regex.Count(input);                    // 1
+Utf8CaptureRange first = regex.Match(input);       // bytes [6, 12)
+byte[] redacted = regex.Replace(input, "[order]"u8); // Order [order] is ready.
 ```
 
-Use `EnumerateMatches` to visit whole matches and `CreateMatchCursor` over
-`ReadOnlyMemory<byte>` for groups and capture history. Use match ranges directly
-with UTF-8 slices. `EnumerateMatches(input, startOffsetInBytes, cancellationToken)` searches
-from a scalar-aligned byte position while retaining full context for assertions.
-The byte-start `Match` can fill caller-owned `Utf8CaptureRange` slots; slot zero
-is the whole match and `GroupNumberFromCaptureSlot` resolves sparse group numbers.
-Copy a slot's name into caller storage with `TryCopyGroupNameUtf8`; metadata
-collections and text decoding belong to the host.
+Use `EnumerateMatches` for whole-match ranges, `Match` with caller-provided
+slots for group ranges, and `CreateMatchCursor` over `ReadOnlyMemory<byte>`
+for capture history. Start offsets are byte positions at scalar boundaries.
+[Core matching and capture APIs](docs/SPEC.md#matching-and-coordinates)
 
 ## Choose a profile
 
@@ -36,20 +33,19 @@ collections and text decoding belong to the host.
 | [Lokad.Utf8Regex.Pcre2](src/Lokad.Utf8Regex.Pcre2/README.md) | Managed PCRE2-style grammar, capture slots, substitution and partial probing |
 | [Lokad.Utf8Regex.Posix](src/Lokad.Utf8Regex.Posix/README.md) | POSIX ERE subset with leftmost-longest selection, hierarchical capture priority and opt-in GNU backreferences |
 
-Adapters require the matching Core package version. Their specifications
-define the supported grammar and operation boundaries.
+Install adapters with the exact same version of `Lokad.Utf8Regex`. Each
+profile documents its supported grammar and operations.
 
 ## Subject input contract
 
-Matching uses **Unicode scalars**. For example,
-`new Utf8Regex(".").Count("A😀"u8)` returns 2. The emoji occupies four bytes.
-Match and capture ranges use byte coordinates.
+The pattern `.` finds two scalar matches in `"A😀"u8`, with byte ranges
+`[0, 1)` and `[1, 5)`.
 
-All profiles require valid UTF-8 by default. Use `System.Text.Unicode.Utf8.IsValid` where
-external bytes become text. Regex operations trust that guarantee. Pattern,
-replacement-template and assembled-output checks follow their own rules.
-Keep borrowed input unchanged and its owner alive during use. Owned snapshots
-remain valid after cursor advance or disposal.
+Matching trusts caller-valid UTF-8 by default. Validate external bytes where
+they become text, for example with `System.Text.Unicode.Utf8.IsValid`. Keep
+borrowed bytes unchanged and their owner alive during use. Owned snapshots
+remain valid after cursor advance or disposal. Pattern, replacement-template
+and assembled-output checks have separate rules.
 [Input contract](docs/SPEC.md#subject-input-contract)
 
 PCRE2 offers `Pcre2CompileOptions.MatchInvalidUtf8` for searching valid
@@ -58,8 +54,8 @@ fragments of a malformed subject with original byte offsets.
 
 ## Cancellation and limits
 
-Instances accept cancellation tokens, timeouts and optional limits on depth,
-working capacity and result capacity.
+Pass a cancellation token to the operation. Set deadlines and optional
+depth and byte limits through `Utf8RegexPolicy`.
 
 ```csharp
 var bounded = new Utf8Regex(
@@ -70,30 +66,20 @@ var bounded = new Utf8Regex(
         ResourcePolicy = new Utf8ResourcePolicy
         {
             MaxDepth = 256,
-            MaxWorkingBytes = 1_048_576, MaxResultBytes = 1_048_576
+            MaxWorkingBytes = 1_048_576,
+            MaxResultBytes = 1_048_576
         }
     });
 
 using var cancellation = new CancellationTokenSource();
-int count = bounded.Count("café tea"u8, cancellation.Token); // 2
+int words = bounded.Count("café tea"u8, cancellation.Token); // 2
 ```
 
-Core operations have optional cancellation parameters. IsMatch/Count also accept
-`workingMemoryAllowance:` for shared temporary-storage admission. Omitting it or
-passing null keeps numeric limits and inherits program funding when selected;
-a refused non-null account fails
-without retry. For span enumeration, name the token `cancellationToken:`.
-
-These caps are examples. Defaults have unlimited invocation
-budgets. Byte limits cover modeled engine/result capacities, not total process
-memory. Constructors and `Compile` accept immutable `Utf8RegexPolicy` construction
-controls and optional program funding. Dispose funded expressions. Span enumerators
-borrow an open regex; persistent cursors can retain admission after it closes.
-See the [resource contract](docs/SPEC.md#cancellation-deadlines-and-resource-limits)
-for failure, deadline and ownership details.
-
-See the release notes for upgrade instructions and published versions.
-[Upgrading from 0.5.0](CHANGELOG.md#upgrading-from-050) · [Release history](CHANGELOG.md)
+Numeric invocation limits default to unlimited. Byte limits cover modeled
+working and result capacities. `Utf8RegexPolicy` also provides separate
+construction controls and optional program funding. Dispose funded
+expressions when finished.
+[Cancellation, limits and ownership](docs/SPEC.md#cancellation-deadlines-and-resource-limits)
 
 ## Runtime support
 
@@ -102,16 +88,11 @@ Benchmarks use .NET 11. [Pinned SDK](global.json)
 
 ## Benchmarks
 
-The measured operations start with valid, unchanged UTF-8 and include the required
-result materialization. The Core summary records the measured sources, runtimes,
-qualification and snapshot identity. The benchmark guide covers ordinary patterns
-and calls with finite limits, deadlines and cancellation.
-[Core summary](bench/Snapshots/Core.json) · [Benchmark guide](docs/BENCHMARKS.md)
-
-Ordinary and compiled rows use matching .NET compilation flags. All tables rank
-`Utf8Regex / .NET predecoded` ratios from highest to lowest; lower is better.
-The `common/match-word` and Lokad prefix-loop rows compare the first
-whole-match range on both sides.
+All 178 rows in the Core snapshot are at or below **1.0×** against .NET 11
+with predecoded input. Ordinary and compiled rows use corresponding .NET
+options and materialize the same public result. The tables rank
+`Utf8Regex / .NET predecoded` from highest to lowest. Lower is better.
+[Core snapshot and source revisions](bench/Snapshots/Core.json) · [Benchmark guide](docs/BENCHMARKS.md)
 
 Profile comparisons are in the
 [PythonRe](src/Lokad.Utf8Regex.PythonRe/README.md#benchmarks),

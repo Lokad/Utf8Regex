@@ -4,55 +4,32 @@
 
 ### Upgrading from 0.5.0
 
+- Upgrade Core and any adapters together. Every adapter requires the same
+  Core version.
 - Remove `MaxWorkSteps` from execution and construction policies and
-  `MatchLimit` from PCRE2's managed limits. Remove handlers for the deleted
-  `Pcre2ErrorKind.MatchLimit` member. Use a cancellation token for cooperative
-  interruption. Timeouts, depth limits and storage admission remain available.
-- Core and PythonRe matching timeouts always leave
-  `RegexMatchTimeoutException.Input` empty to avoid copying the subject after
-  expiry. The exception still carries the pattern and timeout.
+  `MatchLimit` from PCRE2 limits. Remove handlers for
+  `Utf8ResourceLimitKind.ConstructionWorkSteps`,
+  `Utf8ResourceLimitKind.ExecutionWorkSteps` and `Pcre2ErrorKind.MatchLimit`.
+  Use cancellation tokens and timeouts to interrupt work. Depth and storage
+  limits remain available.
+- Core and PythonRe always leave `RegexMatchTimeoutException.Input` empty.
+  The exception still carries the pattern and timeout.
 
-### Fixes and performance
+### Changes
 
-- Fix Core's inline option handling for free-spacing groups and for
-  case-sensitive suffixes after `(?-i)`.
-- Check deadlines during Core's anchored span enumeration with the default
-  start offset, including before returning a hit or miss.
-- Speed up Core search and counting for terminal literal alternatives that
-  share a repeated ASCII class, including suffixes that extend beyond the run.
-- Speed up short compiled `IsMatch` calls for absolute-start patterns.
-- Reduce Core construction work and temporary storage for ordinary patterns
-  by sharing common class and capture data, eliminating temporary buffers,
-  and ending unusable prefix analysis early. Reduce preparation for wide
-  invariant case-insensitive ASCII alternatives and bound traversal depth
-  when rendering long, flat literal prefixes.
-- Check cancellation and construction timeouts at bounded intervals while
-  classifying native literal patterns.
-- POSIX reports recognized syntax outside its ERE subset through
-  `PosixUnsupportedSyntaxException`, a subtype of `ArgumentException`.
-- Accept a literal hyphen as a bracket range endpoint in POSIX, as in
-  `[--@]` and `[%--]`.
-- Add opt-in GNU basic and extended backreferences to POSIX longest matching.
-- Observe cancellation and deadlines after POSIX `IsMatch`, `Match` and
-  `Count` refund caller-funded storage.
-- Observe cancellation and deadlines after PythonRe matching, counting,
-  splitting and substitution refund caller-funded storage. Clear requested
-  capture slots or refund any unpublished retained result on failure.
-- Check cancellation and deadlines after final caller-funded refunds in Core
-  and PCRE2 matching and replacement, including Core cursor completion and
-  PCRE2 partial probes.
-- Align PCRE2 `\X` boundaries with native 10.47 for Indic conjuncts,
-  regional indicators followed by marks or joiners, and `Prepend` before pictographs.
-- Preserve regional-indicator pairing when PCRE2 `\X` starts inside a run.
-- Accept numbered PCRE2 callouts without callbacks.
-- Keep subject anchors, boundaries and nested lookaheads visible inside
-  PCRE2 lookbehind assertions.
-- Reuse retry storage for variable-length PCRE2 lookbehind and reduce
-  retry allocations for bounded literal repeats.
-- Add PCRE2 `MatchInvalidUtf8` to search valid fragments of malformed subjects
-  with original byte offsets.
-- Align PCRE2 nested extended substitution delimiters after braced scalar
-  escapes with native 10.47.
+- **Core** fixes free-spacing inside groups and case-sensitive suffixes after
+  `(?-i)`. Construction, search, counting and enumeration with a timeout are
+  faster on measured workloads.
+- **Cancellation and deadlines** are checked after caller-funded temporary
+  storage is refunded across the profiles.
+- **POSIX** adds opt-in GNU basic and extended backreferences, accepts
+  literal hyphen range endpoints, and reports recognized unsupported syntax
+  with `PosixUnsupportedSyntaxException`. Literal alternation `IsMatch` is faster.
+- **PCRE2** adds `MatchInvalidUtf8` to search valid fragments with original
+  byte offsets. It accepts numbered callouts without callbacks and improves
+  grapheme boundaries, lookbehind context and extended substitution.
+  Caseless alternation search, long dot repeats and malformed-input scans
+  are faster on measured workloads.
 
 ## 0.5.0 — 2026-11-27
 
@@ -93,7 +70,7 @@ semantics.
 - Core can miss `ab` for the string pattern `(?x)(a b)`.
 - Core can match `ABx` for `(?i)a(?-i)bx` despite the case-sensitive suffix.
 
-Both fixes are on `master`.
+Both are fixed in [0.6.0](#060).
 
 ## 0.4.0 — 2026-10-27
 
