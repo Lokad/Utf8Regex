@@ -35,7 +35,7 @@ as in `[--@]` or `[%--]`. Escape braces outside valid
 intervals. Descending ranges, malformed intervals, adjacent quantifiers and
 repetition of anchors are errors.
 
-The fixed C-locale classes are `alnum`, `alpha`, `blank`, `cntrl`, `digit`,
+The default ERE uses fixed C-locale classes `alnum`, `alpha`, `blank`, `cntrl`, `digit`,
 `graph`, `lower`, `print`, `punct`, `space`, `upper` and `xdigit`.
 `space` includes HT/LF/VT/FF/CR/space. `blank` includes HT and space.
 `cntrl` includes DEL. `graph` covers U+0021–U+007E and `print`
@@ -54,10 +54,10 @@ edges. It excludes LF from dot and negated brackets. With default options
 dot and negated brackets can include LF and `$` means true end. CR has no
 special meaning.
 
-Collating or equivalence elements, assertions other than `^` and `$`,
-shorthand or property escapes, extended groups and lazy or possessive
-repetition suffixes are outside the supported syntax. The default ERE
-also excludes BRE operators and backreferences.
+Collating or equivalence elements, property escapes, extended groups and lazy
+or possessive repetition suffixes are outside the supported syntax. Default
+ERE also excludes shorthand escapes, assertions other than `^` and `$`, BRE
+operators and backreferences.
 
 The constructor and `Compile` throw `PosixUnsupportedSyntaxException`
 when the parser encounters an extended group such as `a(?=b)`, a collating
@@ -67,13 +67,55 @@ possessive repetition suffix. A malformed ERE such as `(a` throws
 the UTF-16 pattern offset in the diagnostic. Classification uses the
 first parser error in the POSIX grammar.
 
-### GNU backreference syntax
+### GNU syntax
 
 Choose `PosixCompileOptions.GnuExtended` for ERE with `\1` through `\9`, or
 `PosixCompileOptions.GnuBasic` for the same references with BRE spelling.
 The two options are mutually exclusive and compose with `IgnoreCase` and
 `Newline`. GNU BRE uses escaped grouping, alternation, `+`, `?` and interval
 delimiters. `^`, `$` and an initial `*` follow their BRE context rules.
+
+#### GNU escapes
+
+Both GNU dialects recognize the following escapes outside brackets.
+
+| Expression | Meaning |
+| --- | --- |
+| `\w`, `\W` | One word scalar or its complement. Equivalent positive bracket `[[:alnum:]_]`. |
+| `\s`, `\S` | One whitespace scalar or its complement. Equivalent positive bracket `[[:space:]]`. |
+| `\b`, `\B` | Exactly one adjacent scalar is a word character, or the complement of that test. |
+| `\<`, `\>` | Start or end of a word. |
+| `` \` ``, `\'` | Absolute subject start or end, even with `Newline`. |
+
+Classification is fixed to [Unicode 16.0](https://www.unicode.org/Public/16.0.0/ucd/)
+and checked against GNU grep 3.12 with glibc 2.42 under `LC_ALL=C.UTF-8`.
+The host locale has no effect. Other versions of the reference can use
+different Unicode data. Only `alnum` and `space` gain non-ASCII members in GNU
+mode. Other named classes, including `alpha` and `digit`, keep the profile's
+ASCII definitions. This is a subset of GNU locale support.
+
+- `alnum` includes the Unicode Alphabetic property and decimal digits (Nd).
+  Underscore also belongs to `\w`. Thus `é`, `Ⅰ`, `١` and U+0345 are word
+  characters. `²`, U+0301 and U+203F are outside the set.
+- `space` adds U+1680, U+2000–U+2006, U+2008–U+200A, U+2028, U+2029,
+  U+205F and U+3000. It excludes U+0085, U+00A0, U+2007 and U+202F.
+  `IgnoreCase` leaves both classifications unchanged.
+- `Newline` keeps `\W` and `\S` exact complements. LF matches `\W` and
+  `\s`. A negated bracket still excludes LF.
+
+Assertions consume no bytes. Missing neighbors count as non-word, so `\B`
+matches the empty subject. Starting at byte 2 of `écat`, `\Bcat` matches
+`[2,5)` because `é` is still the preceding scalar. The subject can span
+multiple lines, unlike grep's default line-oriented input.
+
+Backslash remains ordinary inside brackets. `[\w]` accepts backslash or
+`w`, and `\\s` matches a literal backslash followed by `s`. After an escaped
+assertion GNU BRE reads `*`, `\+` and `\?` as literal characters. GNU ERE
+accepts `*`, `+` and `?` there and still requires the assertion. Thus
+`cat\b*` on `cat*` selects all four bytes in BRE and three in ERE.
+An interval directly on an assertion remains outside this subset.
+
+#### GNU backreference syntax
 
 A reference requires a group that has already closed in the current branch
 scope. Groups inside a completed enclosing expression can be referenced
@@ -154,6 +196,12 @@ deadline before each block of at most 64 bytes. This includes brackets
 containing only ASCII digits or punctuation under `IgnoreCase`. Discovery can
 use the same bounded scan to skip rejected ASCII starts when the first
 required atom proves their exclusion.
+GNU word and space runs, including their complements and whole words such
+as `\b\w+\b`, can use the same bounded ASCII scans. Wider scalars use
+fixed predicates. Eligible runs use workspace independent of subject length.
+A single terminal word assertion can select an earlier scalar boundary
+without storing a retry for every scalar. Ambiguous repetitions and
+backreferences retain general execution and its resource limits.
 Depth covers live alternatives and capture
 dependencies. General capture workspace can grow quadratically in subject
 boundaries. It requires working admission, including growth overlap.

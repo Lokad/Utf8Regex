@@ -11,6 +11,7 @@ internal sealed partial class PosixProgram
 {
     // Core uses positive values in these fields for terminal byte bounds.
     internal const int RepeatExitWithoutRewind = -1;
+    internal const int RepeatExitAtWordAssertion = -2;
     internal const int ForkTargetFirst = -1;
     internal const int ForkSelectSingleLiteral = -2;
 
@@ -480,6 +481,45 @@ internal sealed partial class PosixProgram
         return true;
     }
 
+    [Flags]
+    private enum Wide : byte { None = 0, Word = 1, Space = 2, Other = 4, All = Word | Space | Other }
+
+    // Project the admitted run atom onto ASCII and the three disjoint
+    // non-ASCII classes. Arbitrary ranges still need general execution.
+    private static bool TryGetRunMask(Utf8SliceProgram program, Utf8SliceInstruction atom,
+        Span<byte> mask, out Wide wide, out bool fold)
+    {
+        wide = Wide.None;
+        fold = false;
+        if (atom is { Kind: Utf8SliceInstructionKind.Literal, B: 0 or 1 } && (uint)atom.A < 128)
+        {
+            mask.Clear();
+            mask[atom.A >> 3] = (byte)(1 << (atom.A & 7));
+            fold = atom.B != 0;
+            return true;
+        }
+        if (atom is not { Kind: Utf8SliceInstructionKind.CategorySet, C: 0 } ||
+            program.SetMasks[atom.A].Length != mask.Length) return false;
+        program.SetMasks[atom.A].CopyTo(mask);
+        var members = program.CategorySetMembers[atom.D];
+        if (members.Length == 0 && atom.B is 0 or 2)
+        {
+            fold = atom.B != 0;
+            return true;
+        }
+        if (atom.B is not (0 or 1) ||
+            members is not [{ Negated: false, Table.ScalarPredicate: { } predicate }]) return false;
+        if (predicate == PosixGnuClasses.WideWord) wide = Wide.Word;
+        else if (predicate == PosixGnuClasses.WideSpace) wide = Wide.Space;
+        else return false;
+        if (atom.B != 0)
+        {
+            wide ^= Wide.All;
+            for (var i = 0; i < mask.Length; i++) mask[i] = (byte)~mask[i];
+        }
+        return true;
+    }
+
     private static bool CanSelectGreedyRuns(Utf8SliceProgram program, ReadOnlySpan<int> publicTags, Utf8ConstructionBudget budget,
         out bool canReplayDirectly, out int firstRequiredRunAtom, out int terminalLineEndRepeat)
     {
@@ -494,10 +534,18 @@ internal sealed partial class PosixProgram
         terminalLineEndRepeat = -1;
         Span<byte> seen = stackalloc byte[16];
         seen.Clear();
-        Span<byte> literalMask = stackalloc byte[16];
+        Span<byte> mask = stackalloc byte[16];
+        var seenWide = Wide.None;
+        var seenFold = false;
+        var precedingExit = -1;
+        var wordExit = -1;
+        var wordAnchor = -1;
+        var completesWord = false;
+        var simpleTail = true;
         var pieces = 0;
         var hasAnchor = false;
         var hasLineEndAnchor = false;
+        var repeatsLineFeed = false;
         var hasNullableRun = false;
         var canRewindAtLineStart = false;
         var precedingLineFeedRepeat = -1;
@@ -509,9 +557,23 @@ internal sealed partial class PosixProgram
             budget.Checkpoint();
             var instruction = code[index];
             if (instruction.Kind is Utf8SliceInstructionKind.CaptureStart or Utf8SliceInstructionKind.CaptureEnd) continue;
+            if (wordExit >= 0 && instruction.Kind != Utf8SliceInstructionKind.Accept)
+                canReplayDirectly = false;
             if (instruction.Kind == Utf8SliceInstructionKind.Anchor)
             {
                 hasAnchor = true;
+                if (pieces > 0 && (precedingExit < 0 || instruction.A == (int)Utf8SliceAnchorKind.Beginning))
+                    simpleTail = false;
+                // A terminal assertion can require an earlier exit even for
+                // an ASCII run, e.g. [a-z]+\B on abc!. Interior assertions
+                // retain the normal rewind path.
+                if (instruction.A >= (int)Utf8SliceAnchorKind.WordBoundary && pieces > 0)
+                {
+                    if (precedingExit < 0) canReplayDirectly = false;
+                    wordExit = precedingExit;
+                    wordAnchor = index;
+                }
+                precedingExit = -1;
                 var lineEnd = instruction.A == (int)Utf8SliceAnchorKind.End && instruction.B != 0;
                 // Only a sole line end after a repeat, with no later assertion
                 // or consuming piece, can use that repeat's last legal exit.
@@ -527,13 +589,30 @@ internal sealed partial class PosixProgram
             if (instruction.Kind == Utf8SliceInstructionKind.Accept)
             {
                 // Nullable pieces can require rewind to satisfy an interior
-                // anchor, e.g. (a*)^(a*). Keep all such anchored programs general.
+                // anchor, e.g. (a*)^(a*). A lone GNU run with at most one
+                // trailing word or end assertion has no competing split.
                 // Positive disjoint runs have unique intervening boundaries.
                 // A sole terminal line end needs only the final run's latest
                 // eligible LF/EOF exit. Other line ends can require rewind.
-                if (hasLineEndAnchor && terminalLineEndRepeat < 0 && (seen[lineFeedOctet] & lineFeedBit) != 0)
+                if (hasLineEndAnchor && terminalLineEndRepeat < 0 && repeatsLineFeed)
                     canReplayDirectly = false;
-                return pieces > 0 && index == code.Length - 1 && !(hasAnchor && hasNullableRun);
+                if (pieces == 0 || index != code.Length - 1) return false;
+                if (hasAnchor && hasNullableRun &&
+                    (pieces != 1 || seenWide == Wide.None || !simpleTail || !canReplayDirectly)) return false;
+                if (canReplayDirectly && wordExit >= 0)
+                {
+                    // A nonempty maximal word already ends at both \b and \>.
+                    // Otherwise select the last legal exit before publishing
+                    // enclosing captures. In either case the check is complete.
+                    var kind = (Utf8SliceAnchorKind)code[wordAnchor].A;
+                    if (!completesWord || kind is not (Utf8SliceAnchorKind.WordBoundary or Utf8SliceAnchorKind.WordEnd))
+                    {
+                        var exit = code[wordExit];
+                        code[wordExit] = new(exit.Kind, exit.A, RepeatExitAtWordAssertion, (int)kind, 0);
+                    }
+                    code[wordAnchor] = new(Utf8SliceInstructionKind.Jump, wordAnchor + 1, 0, 0, 0);
+                }
+                return true;
             }
             terminalLineEndRepeat = -1;
             var repeated = instruction.Kind == Utf8SliceInstructionKind.RepeatGreedy;
@@ -564,50 +643,49 @@ internal sealed partial class PosixProgram
                     return false;
             }
             var atom = code[atomIndex];
-            scoped ReadOnlySpan<byte> mask;
-            bool fold;
-            if (atom is { Kind: Utf8SliceInstructionKind.Literal, B: 0 or 1 } && (uint)atom.A < 128)
-            {
-                literalMask.Clear();
-                literalMask[atom.A >> 3] = (byte)(1 << (atom.A & 7));
-                mask = literalMask;
-                fold = atom.B != 0;
-            }
-            else if (atom is { Kind: Utf8SliceInstructionKind.CategorySet, B: 0 or 2, C: 0 } &&
-                program.CategorySetMembers[atom.D].Length == 0)
-            { mask = program.SetMasks[atom.A]; fold = atom.B != 0; }
-            else return false;
-            if (mask.Length != seen.Length) return false;
+            precedingExit = repeated ? exitIndex : -1;
+            if (!TryGetRunMask(program, atom, mask, out var wide, out var fold)) return false;
+            completesWord = wide == Wide.Word && required && repeated && instruction.RepeatMaximum == long.MaxValue &&
+                mask.SequenceEqual(Utf8SliceCategoryTable.UnicodeWordAsciiMask);
+            // Folded ASCII-origin sets may have wide partners. Keep that
+            // existing proof separate from the wide partition above.
+            if (required && ((wide & seenWide) != 0 || wide != Wide.None && seenFold || fold && seenWide != Wide.None))
+                return false;
             if (fold)
             {
                 // For ASCII-origin members, invariant lowercase-fiber closures
                 // intersect exactly when these ASCII case keys intersect. Their
                 // Unicode partners still require ordinary scalar consumption.
-                mask.CopyTo(literalMask);
                 budget.Checkpoint();
                 for (var upper = (int)'A'; upper <= 'Z'; upper++)
                 {
                     var lower = upper + ('a' - 'A');
-                    if ((literalMask[upper >> 3] & (1 << (upper & 7))) == 0 &&
-                        (literalMask[lower >> 3] & (1 << (lower & 7))) == 0) continue;
-                    literalMask[upper >> 3] |= (byte)(1 << (upper & 7));
-                    literalMask[lower >> 3] |= (byte)(1 << (lower & 7));
+                    if ((mask[upper >> 3] & (1 << (upper & 7))) == 0 &&
+                        (mask[lower >> 3] & (1 << (lower & 7))) == 0) continue;
+                    mask[upper >> 3] |= (byte)(1 << (upper & 7));
+                    mask[lower >> 3] |= (byte)(1 << (lower & 7));
                 }
-                mask = literalMask;
             }
             var nonempty = false;
-            var hasOtherByte = false;
+            var hasOtherByte = wide != Wide.None;
+            // A mandatory disjoint separator fixes the preceding split. A
+            // later word can use the same alphabet again, as in \w+\s+\w+.
+            var separates = wide != Wide.None && !hasNullableRun;
             for (var octet = 0; octet < seen.Length; octet++)
             {
                 budget.Checkpoint();
                 if (required && (seen[octet] & mask[octet]) != 0) return false;
                 nonempty |= mask[octet] != 0;
                 hasOtherByte |= (octet == lineFeedOctet ? mask[octet] & ~lineFeedBit : mask[octet]) != 0;
+                if (separates) seen[octet] = 0;
                 if (repeated) seen[octet] |= mask[octet];
             }
             if (!nonempty) return false;
-            var canShortenAtLineFeed = repeated && instruction.RepeatMinimum < instruction.RepeatMaximum &&
-                (mask[lineFeedOctet] & lineFeedBit) != 0;
+            if (separates) seenWide = Wide.None;
+            if (repeated) { seenWide |= wide; seenFold |= fold; }
+            var includesLineFeed = repeated && (mask[lineFeedOctet] & lineFeedBit) != 0;
+            repeatsLineFeed |= includesLineFeed;
+            var canShortenAtLineFeed = includesLineFeed && instruction.RepeatMinimum < instruction.RepeatMaximum;
             precedingLineFeedRepeat = canShortenAtLineFeed ? index : -1;
             canRewindAtLineStart = canShortenAtLineFeed && hasOtherByte;
             if (pieces == 0 && required) firstRequiredRunAtom = atomIndex;

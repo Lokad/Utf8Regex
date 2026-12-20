@@ -1,5 +1,11 @@
 # Release notes
 
+## Unreleased
+
+- **POSIX** adds [GNU word, whitespace and boundary escapes](docs/SPEC-POSIX.md#gnu-escapes)
+  and absolute subject anchors. In both GNU modes, `[[:alnum:]]` and
+  `[[:space:]]` now include non-ASCII scalars. Default ERE is unchanged.
+
 ## 0.6.0 — 2026-12-08
 
 Published on NuGet. [Core](https://www.nuget.org/packages/Lokad.Utf8Regex/0.6.0) ·

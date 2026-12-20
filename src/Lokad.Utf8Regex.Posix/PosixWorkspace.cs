@@ -77,51 +77,49 @@ internal partial struct PosixWorkspace
         var firstAtomIndex = _program.FirstRequiredRunAtom;
         var firstAtom = firstAtomIndex >= 0 ? _program.Scalar.Instructions[firstAtomIndex] : default;
         var lastCandidate = _program.StartsAtInputStart ? 0 : input.Length;
-        var canSkipAscii = firstAtomIndex >= 0 && firstAtom.B == 0 && lastCandidate - fromByte >= AsciiScanBlockSize &&
+        var negatedStarter = firstAtom is { Kind: Utf8SliceInstructionKind.CategorySet, B: 1 };
+        var canSkipAscii = firstAtomIndex >= 0 && (firstAtom.B == 0 || negatedStarter) && lastCandidate - fromByte >= AsciiScanBlockSize &&
             (firstAtom.Kind == Utf8SliceInstructionKind.Literal || PreparedByteSetState.CanScanAsciiMask);
-        // This case-sensitive run proof admits an ASCII literal or a positive
-        // ASCII mask. A wide scalar cannot satisfy either predicate.
+        // A mask proves ASCII membership only. Always resume scalar discovery
+        // at a wide lead, including one just beyond a block of rejected starts.
         ReadOnlySpan<byte> starterMask = canSkipAscii && firstAtom.Kind == Utf8SliceInstructionKind.CategorySet
             ? _program.Scalar.SetMasks[firstAtom.A] : default;
         var rejectedAsciiStarts = 0;
         for (var candidate = fromByte; candidate <= lastCandidate;)
         {
             Checkpoint(ref invocation);
-            // The first atom is required. Its decoded width is useful both
-            // when the candidate fails and when its folded run can consume it.
-            var firstWidth = 0;
+            // A proved starter can be consumed without decoding it again.
+            // A failed initial run can sometimes skip more than one scalar.
+            var candidateStep = 0;
             var possible = firstAtomIndex < 0;
-            if (canSkipAscii && candidate < input.Length)
+            if (canSkipAscii && candidate < input.Length && input[candidate] < 128)
             {
                 var firstByte = input[candidate];
-                if (firstByte < 128)
-                {
-                    firstWidth = 1;
-                    possible = starterMask.IsEmpty ? firstByte == firstAtom.A :
-                        (starterMask[firstByte >> 3] & (1 << (firstByte & 7))) != 0;
-                }
+                candidateStep = 1;
+                possible = starterMask.IsEmpty ? firstByte == firstAtom.A :
+                    ((starterMask[firstByte >> 3] & (1 << (firstByte & 7))) != 0) != negatedStarter;
             }
             else if (!possible && Rune.DecodeFromUtf8(input[candidate..], out var firstScalar, out var width) == OperationStatus.Done)
             {
-                firstWidth = width;
+                candidateStep = width;
                 possible = firstAtom.Kind == Utf8SliceInstructionKind.Literal ? MatchesLiteral(firstScalar, firstAtom.A) :
                     MatchesClass(firstScalar, firstAtom, ref invocation);
             }
             if (canSkipAscii)
             {
-                if (possible || firstWidth != 1) rejectedAsciiStarts = 0;
+                if (possible || candidateStep != 1) rejectedAsciiStarts = 0;
                 else if (++rejectedAsciiStarts == 4 && lastCandidate - candidate > AsciiScanBlockSize)
                 {
                     // Dense starts use scalar discovery. After several rejected
                     // ASCII starts, search from the next untested boundary.
                     var literal = starterMask.IsEmpty ? firstAtom.A : -1;
                     candidate += 1 + ScanAsciiRun(input[(candidate + 1)..], literal, starterMask,
-                        ref invocation, negated: true);
+                        ref invocation, negated: !negatedStarter);
                     rejectedAsciiStarts = 0;
                     continue;
                 }
             }
-            if (possible && MatchAt(input, state, candidate, firstWidth, existenceOnly, captureHistory && !generalCaptures, ref invocation, out end))
+            if (possible && MatchAt(input, state, candidate, ref candidateStep, existenceOnly, captureHistory && !generalCaptures, ref invocation, out end))
             {
                 start = candidate;
                 if (generalCaptures)
@@ -144,13 +142,13 @@ internal partial struct PosixWorkspace
                 return true;
             }
             if (candidate == lastCandidate) break;
-            candidate = firstWidth == 0 ? Utf8SliceRunner.AdvancePastScalar(input, candidate, false) : candidate + firstWidth;
+            candidate = candidateStep == 0 ? Utf8SliceRunner.AdvancePastScalar(input, candidate, false) : candidate + candidateStep;
         }
         start = end = -1;
         return false;
     }
 
-    private bool MatchAt(ReadOnlySpan<byte> input, scoped Span<int> state, int start, int firstWidth, bool existenceOnly, bool captureHistory,
+    private bool MatchAt(ReadOnlySpan<byte> input, scoped Span<int> state, int start, ref int candidateStep, bool existenceOnly, bool captureHistory,
         ref Utf8SliceInvocation invocation, out int end)
     {
         var directGreedyRuns = _program.DirectGreedyRuns;
@@ -178,13 +176,7 @@ internal partial struct PosixWorkspace
                     if (hit) { at += width; pc++; } else failed = true;
                     break;
                 case Utf8SliceInstructionKind.Anchor:
-                    hit = (Utf8SliceAnchorKind)instruction.A switch
-                    {
-                        Utf8SliceAnchorKind.Beginning => at == 0 || instruction.B != 0 && input[at - 1] == '\n',
-                        Utf8SliceAnchorKind.VeryEnd => at == input.Length,
-                        Utf8SliceAnchorKind.End => at == input.Length || instruction.B != 0 && input[at] == '\n',
-                        _ => throw new InvalidOperationException("Unsupported POSIX anchor."),
-                    };
+                    hit = MatchesAnchor(input, at, (Utf8SliceAnchorKind)instruction.A, instruction.B != 0);
                     if (hit) pc++; else failed = true;
                     break;
                 case Utf8SliceInstructionKind.Fork:
@@ -205,7 +197,7 @@ internal partial struct PosixWorkspace
                     {
                         // The compiler proves greedy endpoints for these runs:
                         // required successors are disjoint, overlapping ones are
-                        // nullable, and nullable programs have no anchors. No
+                        // nullable, and terminal assertions select local exits. No
                         // alternative exit/counter undo can improve selection.
                         // Keep ordinary public capture events around each run.
                         // A single proved private wrapper has no public observer.
@@ -218,7 +210,23 @@ internal partial struct PosixWorkspace
                         var trackLineEnd = pc == _program.TerminalLineEndRepeat;
                         var lastLineEnd = -1;
                         var consumed = 0;
-                        if (atom.B == 0 && !trackLineEnd)
+                        var wide = literal < 0 && _program.Scalar.CategorySetMembers[atom.D].Length != 0;
+                        if (wide)
+                        {
+                            var isFirstRun = atomIndex == _program.FirstRequiredRunAtom;
+                            if (isFirstRun)
+                            {
+                                at += candidateStep;
+                                consumed = 1;
+                            }
+                            consumed += ScanWideRun(input, ref at, limit - consumed, atom, mask, ref invocation);
+                            // A later start inside the first mandatory unbounded
+                            // run can only remove possible exits. On failure skip
+                            // the whole run, even if a terminal assertion rewinds.
+                            if (isFirstRun && instruction.RepeatMaximum == long.MaxValue)
+                                candidateStep = at - start;
+                        }
+                        else if (atom.B == 0 && !trackLineEnd)
                         {
                             consumed = ScanAsciiRun(input.Slice(at, limit), literal, mask, ref invocation);
                             at += consumed;
@@ -243,9 +251,9 @@ internal partial struct PosixWorkspace
                             // The candidate step proved this scalar against
                             // the same required atom at the original start.
                             // Its run minimum precludes an earlier line exit.
-                            if (firstWidth != 0 && at == start && atomIndex == _program.FirstRequiredRunAtom)
+                            if (candidateStep != 0 && at == start && atomIndex == _program.FirstRequiredRunAtom)
                             {
-                                at += firstWidth;
+                                at += candidateStep;
                                 consumed = 1;
                             }
                             while (consumed < limit && at < input.Length)
@@ -260,7 +268,20 @@ internal partial struct PosixWorkspace
                             }
                         }
                         if (consumed < runMinimum) { failed = true; break; }
-                        if (trackLineEnd && at != input.Length && input[at] != '\n')
+                        var exit = code[instruction.A];
+                        if (exit.B == PosixProgram.RepeatExitAtWordAssertion || wide && trackLineEnd)
+                        {
+                            var kind = trackLineEnd ? Utf8SliceAnchorKind.End : (Utf8SliceAnchorKind)exit.C;
+                            while (!MatchesAnchor(input, at, kind, trackLineEnd))
+                            {
+                                if (consumed == runMinimum) { failed = true; break; }
+                                Checkpoint(ref invocation);
+                                at = Utf8SliceRunner.AdvancePastScalar(input, at, true);
+                                consumed--;
+                            }
+                            if (failed) break;
+                        }
+                        else if (trackLineEnd && at != input.Length && input[at] != '\n')
                         {
                             if (lastLineEnd < 0) { failed = true; break; }
                             at = lastLineEnd;
@@ -492,15 +513,8 @@ internal partial struct PosixWorkspace
                         pending |= following | (1UL << instruction.A);
                         break;
                     case Utf8SliceInstructionKind.Anchor:
-                        var allows = (Utf8SliceAnchorKind)instruction.A switch
-                        {
-                            Utf8SliceAnchorKind.Beginning => at == 0 || instruction.B != 0 && input[at - 1] == '\n',
-                            Utf8SliceAnchorKind.VeryEnd => at == input.Length,
-                            Utf8SliceAnchorKind.End => at == input.Length || instruction.B != 0 && input[at] == '\n',
-                            _ => false,
-                        };
-                        if (instruction.A is < 0 or > (int)Utf8SliceAnchorKind.VeryEnd) return input.Length;
-                        if (allows) pending |= following;
+                        if (MatchesAnchor(input, at, (Utf8SliceAnchorKind)instruction.A, instruction.B != 0))
+                            pending |= following;
                         break;
                     default: return input.Length;
                 }
@@ -546,6 +560,31 @@ internal partial struct PosixWorkspace
         return consumed;
     }
 
+    private int ScanWideRun(ReadOnlySpan<byte> input, ref int at, int limit, Utf8SliceInstruction atom,
+        ReadOnlySpan<byte> mask, ref Utf8SliceInvocation invocation)
+    {
+        var predicate = _program.Scalar.CategorySetMembers[atom.D][0].Table.ScalarPredicate!;
+        var negated = atom.B != 0;
+        var consumed = 0;
+        while (consumed < limit && at < input.Length)
+        {
+            if (input[at] < 128)
+            {
+                var length = Math.Min(input.Length - at, limit - consumed);
+                var ascii = ScanAsciiRun(input.Slice(at, length), -1, mask, ref invocation, negated);
+                at += ascii;
+                consumed += ascii;
+                if (ascii == length || input[at] < 128) break;
+            }
+            Checkpoint(ref invocation);
+            if (Rune.DecodeFromUtf8(input[at..], out var scalar, out var width) != OperationStatus.Done ||
+                predicate(scalar.Value) == negated) break;
+            at += width;
+            consumed++;
+        }
+        return consumed;
+    }
+
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private bool TryConsumeAtom(ReadOnlySpan<byte> suffix, Utf8SliceInstruction instruction,
         ref Utf8SliceInvocation invocation, out int width)
@@ -558,6 +597,15 @@ internal partial struct PosixWorkspace
             _ => MatchesClass(scalar, instruction, ref invocation),
         };
     }
+
+    private static bool MatchesAnchor(ReadOnlySpan<byte> input, int at, Utf8SliceAnchorKind kind, bool multiline)
+        => kind switch
+        {
+            Utf8SliceAnchorKind.Beginning => at == 0 || multiline && input[at - 1] == '\n',
+            Utf8SliceAnchorKind.VeryEnd => at == input.Length,
+            Utf8SliceAnchorKind.End => at == input.Length || multiline && input[at] == '\n',
+            _ => PosixGnuClasses.AtWordEdge(input, at, kind),
+        };
 
     private bool MatchesLiteral(Rune scalar, int value)
         => scalar.Value == value || _program.Scalar.IgnoreCase &&

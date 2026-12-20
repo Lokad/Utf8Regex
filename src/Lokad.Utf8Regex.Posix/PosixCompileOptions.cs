@@ -10,8 +10,8 @@ public enum PosixCompileOptions
     Newline = 1,
     /// <summary>Use the invariant Unicode scalar case relation without changing POSIX selection or original byte coordinates.</summary>
     IgnoreCase = 2,
-    /// <summary>Enable the supported GNU basic syntax, including single-digit backreferences.</summary>
+    /// <summary>Use GNU basic syntax with character escapes, assertions and single-digit backreferences.</summary>
     GnuBasic = 4,
-    /// <summary>Enable single-digit backreferences in extended syntax.</summary>
+    /// <summary>Use extended syntax with GNU character escapes, assertions and single-digit backreferences.</summary>
     GnuExtended = 8,
 }

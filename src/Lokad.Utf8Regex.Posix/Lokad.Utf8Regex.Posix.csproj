@@ -6,6 +6,7 @@
     <PackageTags>regex;utf8;posix;ere;span</PackageTags>
   </PropertyGroup>
   <ItemGroup>
+    <None Include="..\..\UNICODE-LICENSE.txt" Pack="true" PackagePath="\" Visible="false" />
     <ProjectReference Include="..\Lokad.Utf8Regex\Lokad.Utf8Regex.csproj" />
   </ItemGroup>
 </Project>

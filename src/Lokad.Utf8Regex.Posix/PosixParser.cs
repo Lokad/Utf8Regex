@@ -54,6 +54,7 @@ internal sealed class PosixParser
         var needsAtom = true;
         var canRepeat = false;
         var afterBeginningAnchor = false;
+        var afterGnuAssertion = false;
         var opened = 0;
         try
         {
@@ -61,6 +62,19 @@ internal sealed class PosixParser
             {
                 _budget.Checkpoint();
                 var next = SyntaxAt(_position, out var tokenWidth);
+                if (afterGnuAssertion && next is '*' or '+' or '?')
+                {
+                    // GNU ERE still requires the assertion, even for '*'.
+                    // BRE instead reads the operator as a literal character.
+                    if (_dialect == Dialect.GnuExtended)
+                    {
+                        _position += tokenWidth;
+                        afterGnuAssertion = false;
+                        continue;
+                    }
+                    next = tokenWidth == 1 ? '\0' : '\\';
+                }
+                afterGnuAssertion = false;
                 if (_dialect == Dialect.GnuBasic &&
                     (next == '^' && !needsAtom || next == '$' && _position + 1 < _pattern.Length &&
                         SyntaxAt(_position + 1, out _) is not ('|' or ')') ||
@@ -152,6 +166,28 @@ internal sealed class PosixParser
                     case '\\':
                         _position++;
                         var escaped = ReadScalar();
+                        if (_dialect != Dialect.Extended && escaped is 'w' or 'W' or 's' or 'S')
+                        {
+                            var word = escaped is 'w' or 'W';
+                            node = NewClass(word ? Utf8SliceCategoryTable.UnicodeWordAsciiMask : PosixGnuClasses.SpaceAsciiMask,
+                                escaped is 'W' or 'S', false, null, word, !word);
+                            break;
+                        }
+                        if (_dialect != Dialect.Extended && escaped is 'b' or 'B' or '<' or '>' or '`' or '\'')
+                        {
+                            var kind = escaped switch
+                            {
+                                'b' => Utf8SliceAnchorKind.WordBoundary,
+                                'B' => Utf8SliceAnchorKind.NonWordBoundary,
+                                '<' => Utf8SliceAnchorKind.WordStart,
+                                '>' => Utf8SliceAnchorKind.WordEnd,
+                                '`' => Utf8SliceAnchorKind.Beginning,
+                                _ => Utf8SliceAnchorKind.VeryEnd,
+                            };
+                            node = _budget.AllocateObject(kind, static x => new Utf8SliceNode.AnchorNode(x, false));
+                            afterGnuAssertion = true;
+                            break;
+                        }
                         if (_dialect != Dialect.Extended && escaped is >= '1' and <= '9')
                         {
                             var slot = escaped - '0';
@@ -167,7 +203,7 @@ internal sealed class PosixParser
                     default: node = NewLiteral(ReadScalar()); break;
                 }
                 nodes.Push(node);
-                needsAtom = false; canRepeat = next is not ('^' or '$');
+                needsAtom = false; canRepeat = node is not Utf8SliceNode.AnchorNode;
             }
             if (opened != 0) throw Error("Unclosed group");
             if (needsAtom) nodes.Push(NewEmpty());
@@ -254,6 +290,8 @@ internal sealed class PosixParser
         _position++;
         var negated = Take('^');
         using var ranges = Utf8ConstructionBuffer<(int Start, int End)>.Create(_budget);
+        var wideWord = false;
+        var wideSpace = false;
         var first = true;
         while (_position < _pattern.Length && (_pattern[_position] != ']' || first))
         {
@@ -266,7 +304,7 @@ internal sealed class PosixParser
             if (_pattern[_position] == '[' && _position + 1 < _pattern.Length && _pattern[_position + 1] is ':' or '.' or '=')
             {
                 if (_pattern[_position + 1] != ':') throw Unsupported("Locale collation is unsupported");
-                ReadNamedClass(ranges);
+                ReadNamedClass(ranges, ref wideWord, ref wideSpace);
                 if (_position + 1 < _pattern.Length && _pattern[_position] == '-' && _pattern[_position + 1] != ']')
                     throw Error("A named class cannot be a range endpoint");
                 continue;
@@ -325,18 +363,25 @@ internal sealed class PosixParser
         merged.Truncate(retained);
         // Use the existing ASCII representation; keep only non-ASCII ranges in
         // the table. ASCII-only brackets need no category-table descriptor.
-        Utf8SliceNode.CategorySetMember[] members = [];
-        if (merged.Count != 0)
-        {
-            var table = Utf8SliceCategoryTable.ForScalarRanges(merged.Take());
-            members = _budget.AllocateArray<Utf8SliceNode.CategorySetMember>(1, false);
-            members[0] = new Utf8SliceNode.CategorySetMember(table, false);
-        }
+        // The entire alnum set is already case-closed. Keep explicit wider
+        // ranges on the ordinary folding path when the bracket mixes them in.
+        return NewClass(mask, negated, fold && (!wideWord || merged.Count != 0),
+            merged.Count != 0 ? merged.Take() : null, wideWord, wideSpace);
+    }
+
+    private Utf8SliceNode NewClass(byte[] mask, bool negated, bool fold, int[]? ranges, bool wideWord, bool wideSpace)
+    {
+        var count = (ranges is null ? 0 : 1) + (wideWord ? 1 : 0) + (wideSpace ? 1 : 0);
+        Utf8SliceNode.CategorySetMember[] members = count == 0 ? [] :
+            _budget.AllocateArray<Utf8SliceNode.CategorySetMember>(count, false);
+        if (ranges is not null) members[--count] = new(Utf8SliceCategoryTable.ForScalarRanges(ranges), false);
+        if (wideWord) members[--count] = new(Utf8SliceCategoryTable.ForScalarPredicate(PosixGnuClasses.WideWord), false);
+        if (wideSpace) members[--count] = new(Utf8SliceCategoryTable.ForScalarPredicate(PosixGnuClasses.WideSpace), false);
         return _budget.AllocateObject((mask, negated, members, fold),
             static x => new Utf8SliceNode.CategorySetNode(x.mask, x.negated, [], x.members, x.fold));
     }
 
-    private void ReadNamedClass(Utf8ConstructionBuffer<(int Start, int End)> ranges)
+    private void ReadNamedClass(Utf8ConstructionBuffer<(int Start, int End)> ranges, ref bool wideWord, ref bool wideSpace)
     {
         _position += 2;
         var start = _position;
@@ -345,6 +390,11 @@ internal sealed class PosixParser
         if (!Take(':') || !Take(']')) throw Error("Unclosed named class");
         if (!(name is "alnum" or "alpha" or "blank" or "cntrl" or "digit" or "graph" or "lower" or
             "print" or "punct" or "space" or "upper" or "xdigit")) throw Error("Unknown named class");
+        if (_dialect != Dialect.Extended)
+        {
+            wideWord |= name is "alnum";
+            wideSpace |= name is "space";
+        }
         var run = -1;
         for (var value = 0; value <= 128; value++)
         {

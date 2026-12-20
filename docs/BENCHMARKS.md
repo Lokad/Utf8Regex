@@ -165,6 +165,12 @@ byte ranges before timing. They cover Count and cursor operation costs, includin
 token, finite/deadline and caller-funded lanes. These focused commands are part of
 the Generality refresh phase.
 
+For GNU word scans run `./tools/bench.ps1 -Job Short -Filter '*PosixGnuWordBenchmarks*' -ExtraArgs '--inProcess'`
+in PowerShell. This compares `Count` for `\w+` and `\b\w+\b` from byte zero
+on ASCII, mixed and no-match input. Setup checks the cursor ranges and counts.
+The in-process option runs on the .NET 11 host with the pinned BenchmarkDotNet
+version.
+
 This DFA reference uses PCRE.NET's predecoded **16-bit** public API, not its 8-bit
 reusable match buffer. The byte-coordinate map is prepared outside timing and
 the native API's substantial per-match workspace/result allocations remain in

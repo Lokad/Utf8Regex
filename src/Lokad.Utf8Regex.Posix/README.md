@@ -17,8 +17,11 @@ start offsets and capture ranges use byte coordinates.
 `Newline` enables LF line anchors and excludes LF from dot and negated
 brackets. The profile excludes locale collation and lookaround.
 The default ERE subset is suitable for callers that reject backreferences.
-Select `GnuBasic` for BRE spelling or `GnuExtended` for ERE with single-digit
-backreferences. [Grammar and options](../../docs/SPEC-POSIX.md#input-and-syntax) ·
+Select `GnuBasic` for BRE spelling or `GnuExtended` for ERE. Both enable
+single-digit backreferences and [GNU escapes](../../docs/SPEC-POSIX.md#gnu-escapes)
+for words, whitespace, boundaries and absolute anchors. In these modes
+`[:alnum:]` and `[:space:]` use fixed Unicode 16 data.
+[Grammar and options](../../docs/SPEC-POSIX.md#input-and-syntax) ·
 [GNU reference rules and limitations](../../docs/SPEC-POSIX.md#gnu-backreference-syntax)
 
 ## Example
@@ -34,6 +37,9 @@ var match = regex.Match("aaa"u8, captures: groups);
 
 var repeated = new Utf8PosixRegex(@"(a|aa)\1", PosixCompileOptions.GnuExtended);
 var longest = repeated.Match("aaaa"u8); // [0,4)
+
+var words = new Utf8PosixRegex(@"\b\w+\b", PosixCompileOptions.GnuExtended);
+var first = words.Match("!café!"u8); // [1,6)
 ```
 
 `Match` writes as many slots as fit, starting with slot zero for the whole

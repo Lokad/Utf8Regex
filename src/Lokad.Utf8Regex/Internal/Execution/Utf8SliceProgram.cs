@@ -37,6 +37,12 @@ internal enum Utf8SliceAnchorKind : byte
     End = 1,
     VeryEnd = 2,
     Contiguous = 3,
+    // Transported by the scalar lowerer for the POSIX runner. The profile
+    // owns the word predicate, including its directional assertions.
+    WordBoundary,
+    NonWordBoundary,
+    WordStart,
+    WordEnd,
 }
 
 /// <summary>Immutable scalar node lowered into a slice program.</summary>

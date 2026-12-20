@@ -81,13 +81,7 @@ internal partial struct PosixWorkspace
     {
         if (node.Kind == ChartKind.Empty) return key.Start == key.End;
         if (node.Kind == ChartKind.Anchor)
-            return key.Start == key.End && ((Utf8SliceAnchorKind)node.A switch
-            {
-                Utf8SliceAnchorKind.Beginning => key.Start == 0 || node.B != 0 && input[key.Start - 1] == '\n',
-                Utf8SliceAnchorKind.VeryEnd => key.Start == input.Length,
-                Utf8SliceAnchorKind.End => key.Start == input.Length || node.B != 0 && input[key.Start] == '\n',
-                _ => throw new InvalidOperationException("Unsupported POSIX anchor."),
-            });
+            return key.Start == key.End && MatchesAnchor(input, key.Start, (Utf8SliceAnchorKind)node.A, node.B != 0);
         if (Rune.DecodeFromUtf8(input.Slice(key.Start, key.End - key.Start), out var scalar, out var width) != OperationStatus.Done ||
             width != key.End - key.Start) return false;
         if (node.Kind == ChartKind.Literal) return MatchesLiteral(scalar, node.A);
